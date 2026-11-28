@@ -881,7 +881,6 @@ export class SeoAuditService {
         // Only the number of question marks is read from a page body here, so count them once, not a lowercased copy of every body.
         const questionsById = new Map(entryMeta.map((e) => { let n = 0; for (let i = e.text.indexOf("?"); i >= 0 && n < 3; i = e.text.indexOf("?", i + 1)) n++; return [e.id, n] as const; }));
         const schemaPages: Record<"article" | "faq" | "org" | "service", IssuePage[]> = { article: [], faq: [], org: [], service: [] };
-        let seen = 0;
         for (const e of indexable) {
             await slice();
             const d = e.data;
