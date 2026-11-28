@@ -165,15 +165,23 @@ export async function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOpt
                 await slice(); // a page can match hundreds of phrases
                 if (taken.some(([a, b]) => f.from < b && f.to > a)) continue;
                 const best = new Map<string, { t: LinkTarget; kind: PhraseKind }>();
+                let seen = 0;
                 for (const e of index.get(f.key)!) {
+                    if (++seen % 256 === 0) await slice(); // a phrase can be shared by thousands of pages
                     if (e.t.id === p.id || used.has(e.t.id) || linked.has(norm(e.t.path))) continue;
                     const cur = best.get(e.t.id);
                     if (!cur || PHRASE_RANK[e.kind] < PHRASE_RANK[cur.kind]) best.set(e.t.id, e);
                 }
-                const ranked = [...best.values()]
-                    .map((e) => ({ e, c: cand(p.id, e.t) }))
-                    .sort((a, b) => WEIGHT[a.c.kind] - WEIGHT[b.c.kind] || PHRASE_RANK[a.e.kind] - PHRASE_RANK[b.e.kind] || b.e.t.impressions - a.e.t.impressions || (a.e.t.id < b.e.t.id ? -1 : 1))
-                    .slice(0, MAX_CANDIDATES);
+                // The best MAX_CANDIDATES, kept as they are found: the same ones a full sort and slice would give.
+                const first = (a: { e: { t: LinkTarget; kind: PhraseKind }; c: Candidate }, b: typeof a) => WEIGHT[a.c.kind] - WEIGHT[b.c.kind] || PHRASE_RANK[a.e.kind] - PHRASE_RANK[b.e.kind] || b.e.t.impressions - a.e.t.impressions || (a.e.t.id < b.e.t.id ? -1 : 1);
+                const ranked: { e: { t: LinkTarget; kind: PhraseKind }; c: Candidate }[] = [];
+                for (const e of best.values()) {
+                    if (++seen % 256 === 0) await slice();
+                    const item = { e, c: cand(p.id, e.t) };
+                    let at = ranked.length;
+                    while (at > 0 && first(item, ranked[at - 1]) < 0) at--;
+                    if (at < MAX_CANDIDATES) { ranked.splice(at, 0, item); if (ranked.length > MAX_CANDIDATES) ranked.pop(); }
+                }
                 if (!ranked.length) continue;
                 taken.push([f.from, f.to]);
                 for (const r of ranked) paired.add(`${p.id}|${r.c.targetId}`);
