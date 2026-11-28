@@ -251,7 +251,7 @@ const Optimizer = () => {
     useEffect(() => {
         if (!building && !stale) { asks.current = 0; return; }
         if (error) return;
-        if (asks.current >= 20) { setGaveUp(true); return; } // eslint-disable-line react-hooks/set-state-in-effect
+        if (asks.current >= 20) { setGaveUp(true); return; }
         const t = setTimeout(() => { asks.current++; void load(); }, Math.min(30_000, 3000 * 1.5 ** asks.current));
         return () => clearTimeout(t);
     }, [building, stale, data, error]);
