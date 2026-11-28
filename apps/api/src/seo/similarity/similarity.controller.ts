@@ -1,10 +1,11 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Put, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Put, Query, UseGuards } from "@nestjs/common";
 import { Type } from "class-transformer";
 import { IsArray, IsBoolean, IsInt, IsNumber, IsOptional, IsString, Max, Min, ValidateNested } from "class-validator";
 import { mergeBands, PERMISSIONS } from "@flowcms/shared";
 import { CurrentUser, RequirePermissions } from "../../auth/decorators";
 import type { AuthUser } from "../../auth/types";
 import { FeatureGuard, RequireFeature } from "../../license/feature.guard";
+import { LicenseService } from "../../license/license.service";
 import { JobsService } from "../../jobs/jobs.service";
 import { SimilarityService } from "./similarity.service";
 
@@ -39,11 +40,19 @@ export function checkBands(b: BandsDto | undefined) {
 @Controller("seo/similarity")
 @RequirePermissions(PERMISSIONS.SEO_READ)
 export class SimilarityController {
-    constructor(private readonly similarity: SimilarityService, private readonly jobs: JobsService) {}
+    constructor(private readonly similarity: SimilarityService, private readonly jobs: JobsService, private readonly license: LicenseService) {}
 
     @Get()
-    latest(@CurrentUser() user: AuthUser) {
-        return this.similarity.latest(user.workspaceId);
+    async latest(@CurrentUser() user: AuthUser) {
+        return this.similarity.latest(user.workspaceId, await this.license.has("similarity_meter"));
+    }
+
+    @Get("history")
+    @UseGuards(FeatureGuard)
+    @RequireFeature("similarity_meter")
+    history(@CurrentUser() user: AuthUser, @Query("rule") rule?: string) {
+        if (!rule) throw new BadRequestException("Say which rule: ?rule=<key>.");
+        return this.similarity.history(user.workspaceId, rule);
     }
 
     @Post("scan")

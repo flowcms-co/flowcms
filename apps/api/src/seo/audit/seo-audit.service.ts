@@ -777,7 +777,7 @@ export class SeoAuditService {
         const clusterPages: IssuePage[] = clusters.filter((c) => c.band !== "green").sort((x, y) => y.meanPairwise - x.meanPairwise).map((c) => {
             const hub = hubOf(c);
             return {
-                id: hub?.id ?? c.pages[0].id, url: hub?.path ?? c.pages[0].path ?? null, title: c.label,
+                id: hub?.id ?? c.pages[0].id, url: hub?.path ?? c.pages[0].path ?? null, title: c.label, group: c.id,
                 detail: `${Math.round(c.meanPairwise * 100)}% shared on average, about ${Math.round(c.uniqueWords)} unique words per page (${c.band}). Open SEO > Similarity.`,
                 priority: c.band === "red" ? "high" : "med",
             };

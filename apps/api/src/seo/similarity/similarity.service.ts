@@ -5,12 +5,23 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { fieldsOf } from "../../content/entry-validation";
 import { entryPath } from "../../content/route-path";
 import { placeholdersIn, resolvePlaceholders } from "../../content/slug-pattern";
-import { buildClusters, suggestRules, type EntryRow, type RefRow, type RuleLike, type TypeRow } from "./similarity-input";
+import { SeoService } from "../seo.service";
+import { buildClusters, suggestRules, workingData, type EntryRow, type RefRow, type RuleLike, type TypeRow } from "./similarity-input";
 import type { JobHelpers } from "../../jobs/jobs.service";
 
 export const KEEP_REPORTS = 12;
 const SAMPLE = 50;
 const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
+/** Slash-tolerant impressions lookup for one page path. */
+export const impressionsOf = (imp: Map<string, number>, path: string) => {
+    const bare = path.replace(/(.)\/+$/, "$1") || "/";
+    return imp.get(bare) ?? imp.get(`${bare}/`) ?? 0;
+};
+// ponytail: the CMS has no noindex column, so a page counts as noindex when its data says so
+// (allowIndexing false, noindex true or a robots value with noindex). Read the live robots tag if this misses.
+export const isNoindex = (d: Record<string, unknown> | null | undefined) => !!d && (d.allowIndexing === false || d.noindex === true || /noindex/i.test(String(d.robots ?? "")));
+/** What a cluster is worth working on: overlap x value, noindex-only clusters last. */
+export const rankClusters = <T extends { priority: number; allNoindex: boolean }>(cs: T[]) => cs.sort((a, b) => Number(a.allNoindex) - Number(b.allNoindex) || b.priority - a.priority);
 const idsOf = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === "string" && !!x);
 
 /** One scored cluster of published pages, as the audit reads it. */
@@ -21,7 +32,7 @@ type TypeFull = TypeRow & { pluralApiId: string | null };
 
 @Injectable()
 export class SimilarityService {
-    constructor(private readonly prisma: PrismaService) {}
+    constructor(private readonly prisma: PrismaService, private readonly seo: SeoService) {}
 
     private async types(workspaceId: string): Promise<TypeFull[]> {
         return this.prisma.contentType.findMany({
@@ -78,10 +89,26 @@ export class SimilarityService {
         return { ok: true };
     }
 
-    /** The latest report for each rule. */
-    async latest(workspaceId: string) {
+    /** The latest report for each rule. Without `full` (no `similarity_meter`) the worst pages and
+     *  repeated passages, the per-page data, are left out. */
+    async latest(workspaceId: string, full = true) {
         const rows = await this.prisma.similarityReport.findMany({ where: { workspaceId }, orderBy: { createdAt: "desc" }, distinct: ["ruleKey"] });
-        return { reports: rows.map((r) => ({ ruleKey: r.ruleKey, createdAt: r.createdAt, result: r.result })) };
+        const strip = (result: unknown) => {
+            const r = result as { clusters?: Record<string, unknown>[] } | null;
+            if (full || !r?.clusters) return result;
+            return { ...r, clusters: r.clusters.map(({ worst, topPassages, ...rest }) => (void worst, void topPassages, rest)) };
+        };
+        return { reports: rows.map((r) => ({ ruleKey: r.ruleKey, createdAt: r.createdAt, result: strip(r.result) })) };
+    }
+
+    /** The last KEEP_REPORTS reports of one rule, oldest first, with each cluster's headline numbers. */
+    async history(workspaceId: string, ruleKey: string) {
+        const rows = await this.prisma.similarityReport.findMany({ where: { workspaceId, ruleKey }, orderBy: { createdAt: "desc" }, take: KEEP_REPORTS });
+        const reports = rows.reverse().map((r) => ({
+            createdAt: r.createdAt,
+            clusters: ((r.result as { clusters?: { key: string; label: string; meanPairwise: number; uniqueWords8: number; band: Band }[] } | null)?.clusters ?? []).map((c) => ({ key: c.key, label: c.label, meanPairwise: c.meanPairwise, uniqueWords8: c.uniqueWords8, band: c.band })),
+        }));
+        return { reports };
     }
 
     /** Reference fields a rule reads: its group, hub, mask paths and the type's URL pattern. */
@@ -140,17 +167,24 @@ export class SimilarityService {
     async scan(workspaceId: string, helpers?: JobHelpers) {
         const { rules } = await this.rules(workspaceId);
         await helpers?.setTotal(rules.length);
+        const impressions = await this.seo.impressionsByPath(workspaceId).catch(() => new Map<string, number>());
+        const valueSource = impressions.size ? "impressions" : "pages";
         let done = 0;
         let clusters = 0;
         for (const rule of rules) {
             const { entries, refs } = await this.load(workspaceId, rule);
             const scored = [];
+            const byId = new Map(entries.map((e) => [e.id, e]));
             for (const c of buildClusters(entries, refs, rule)) {
                 const { perPage, ...s } = await scoreCluster(c.pages, { bands: mergeBands(rule.bands as Partial<Bands> | null), yield: yieldLoop });
                 void perPage;
-                scored.push({ key: c.key, label: c.label, hubId: c.hubId, ...s });
+                const value = valueSource === "impressions" ? c.pages.reduce((a, p) => a + impressionsOf(impressions, p.path ?? ""), 0) : c.pages.length;
+                const allNoindex = c.pages.every((p) => { const e = byId.get(p.id); return !!e && isNoindex(workingData(e, rule.includeDrafts)); });
+                const pathOf = new Map(c.pages.map((p) => [p.id, p.path]));
+                const worst = s.worst.map((w) => ({ ...w, closestPath: w.closestId ? pathOf.get(w.closestId) ?? null : null }));
+                scored.push({ key: c.key, label: c.label, hubId: c.hubId, ...s, worst, value, valueSource, priority: s.meanPairwise * value, allNoindex });
             }
-            scored.sort((a, b) => b.meanPairwise - a.meanPairwise);
+            rankClusters(scored);
             clusters += scored.length;
             await this.store(workspaceId, rule.key, { ruleKey: rule.key, includeDrafts: rule.includeDrafts, pages: entries.length, clusters: scored });
             await helpers?.progress(++done);
