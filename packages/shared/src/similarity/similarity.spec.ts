@@ -61,7 +61,15 @@ describe("similarity engine", () => {
     it("template and unique share", () => {
         const t = templateShare(sets);
         expect(t).toEqual([0.5, 0.5, 0.5, 0.25, 0.25, 0.25, 0.25, 0.25, 0.25, 0.5, 0.5, 0.5]);
-        expect(uniqueShare(sets)).toEqual(t.map((x) => 1 - x));
+        // every fixture shingle is on at least 3 pages, so nothing is unique
+        expect(uniqueShare(sets)).toEqual(Array(12).fill(0));
+    });
+
+    it("unique share counts shingles on no other set", () => {
+        // df: a 2, b 2, c 1, d 1, e 1, f 1  ->  A 2 of 4, B 1 of 3, C 1 of 1, empty 0
+        const A = new Set(["a", "b", "c", "d"]);
+        const B = new Set(["a", "b", "e"]);
+        expect(uniqueShare([A, B, new Set(["f"]), new Set()])).toEqual([0.5, 1 / 3, 1, 0]);
     });
 });
 

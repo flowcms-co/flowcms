@@ -72,7 +72,16 @@ export function templateShare(sets: Set<string>[]): number[] {
     });
 }
 
-/** Per set, the share of its shingles not on the template (1 - templateShare). */
+/** Per set, the share of its shingles that appear on no other set (df == 1). */
 export function uniqueShare(sets: Set<string>[]): number[] {
-    return templateShare(sets).map((t, i) => (sets[i].size ? 1 - t : 0));
+    const count = new Map<string, number>();
+    for (const s of sets) for (const sh of s) count.set(sh, (count.get(sh) ?? 0) + 1);
+    return sets.map((s) => {
+        if (!s.size) return 0;
+        let u = 0;
+        for (const sh of s) if (count.get(sh) === 1) u++;
+        return u / s.size;
+    });
 }
+
+export * from "./score";
