@@ -1,3 +1,4 @@
+import { parseScheduledAt } from "./slug-rules";
 import { Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
 import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsDateString, IsIn, IsOptional, IsString, MaxLength } from "class-validator";
 import { PERMISSIONS, can } from "@flowcms/shared";
@@ -139,6 +140,7 @@ export class ContentEntriesController {
     @Post("bulk/schedule")
     @RequirePermissions(PERMISSIONS.CONTENT_PUBLISH)
     bulkSchedule(@CurrentUser() user: AuthUser, @Body() dto: BulkScheduleDto) {
+        parseScheduledAt(dto.scheduledAt);
         return this.jobs.enqueue(user.workspaceId, user.id, "content.bulkSchedule", `Schedule ${dto.ids.length} item${dto.ids.length === 1 ? "" : "s"}`, { ids: dto.ids, scheduledAt: dto.scheduledAt }, dto.ids.length);
     }
 

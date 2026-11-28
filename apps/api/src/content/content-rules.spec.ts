@@ -45,6 +45,7 @@ function setup(over: Partial<Row> & { schema?: unknown; licensed?: boolean } = {
         workspace: { findUnique: vi.fn(async () => ({ approvalsRequired: 1 })) },
         user: { findUnique: vi.fn(async () => null) },
         auditLog: { create: vi.fn(async () => ({})), findMany: vi.fn(async () => []) },
+        $executeRaw: vi.fn(async () => 0),
         $transaction: vi.fn(async (f: unknown) => (typeof f === "function" ? (f as (t: unknown) => unknown)(prisma) : [])),
     };
     const noop = vi.fn(async () => undefined);

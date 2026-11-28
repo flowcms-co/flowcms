@@ -1,4 +1,4 @@
-import { Controller, Get, Param } from "@nestjs/common";
+import { Controller, Get, NotFoundException, Param } from "@nestjs/common";
 import { CurrentUser } from "../auth/decorators";
 import type { AuthUser } from "../auth/types";
 import { JobsService } from "./jobs.service";
@@ -14,7 +14,9 @@ export class JobsController {
     }
 
     @Get(":id")
-    get(@CurrentUser() user: AuthUser, @Param("id") id: string) {
-        return this.jobs.get(user.workspaceId, id);
+    async get(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+        const job = await this.jobs.get(user.workspaceId, id);
+        if (!job) throw new NotFoundException("Job not found.");
+        return job;
     }
 }

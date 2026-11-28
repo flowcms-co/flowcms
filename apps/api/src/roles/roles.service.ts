@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { PERMISSIONS } from "@flowcms/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { CreateRoleDto, UpdateRoleDto } from "./dto";
@@ -52,20 +52,33 @@ const KNOWN_PERMISSIONS = new Set<string>(Object.values(PERMISSIONS));
 /** Only real permission keys are stored, and only a Super Admin may grant "*".
  *  Keys the role already holds pass through unchanged, so editing an older role
  *  doesn't fail on a key that has since left the catalog. */
-export function checkPermissions(perms: string[], actorRoleKey: string, existing: string[] = []): string[] {
+/** True when the actor's permissions cover p: held outright, or "<area>.read" covered by "<area>.manage". */
+export function holds(held: Set<string>, p: string) {
+    return held.has("*") || held.has(p) || (p.endsWith(".read") && held.has(p.slice(0, -5) + ".manage"));
+}
+
+export function checkPermissions(perms: string[], actorRoleKey: string, existing: string[] = [], actorPerms: string[] = []): string[] {
     const had = new Set(existing);
     const unknown = perms.filter((p) => p !== "*" && !KNOWN_PERMISSIONS.has(p) && !had.has(p));
     if (unknown.length) throw new BadRequestException(`Unknown permission: ${unknown.join(", ")}.`);
     if (perms.includes("*") && !had.has("*") && actorRoleKey !== "super_admin") throw new ForbiddenException("Only a Super Admin can grant full access (*).");
+    // Nobody can hand out a permission they do not hold themselves.
+    if (actorRoleKey !== "super_admin" && !actorPerms.includes("*")) {
+        const held = new Set(actorPerms);
+        const over = perms.filter((p) => !holds(held, p) && !had.has(p));
+        if (over.length) throw new ForbiddenException(`You can't grant permissions you don't have: ${over.join(", ")}.`);
+    }
     return [...new Set(perms)];
 }
+
+const DASHBOARDS = ["overview", "seo", "editor", "research"];
 
 @Injectable()
 export class RolesService {
     constructor(private readonly prisma: PrismaService) {}
 
     catalog() {
-        return { dashboards: ["overview", "seo", "editor", "research"], groups: PERMISSION_CATALOG };
+        return { dashboards: DASHBOARDS, groups: PERMISSION_CATALOG };
     }
 
     async list(workspaceId: string) {
@@ -106,8 +119,19 @@ export class RolesService {
         return key;
     }
 
-    async create(workspaceId: string, dto: CreateRoleDto, actorRoleKey: string) {
-        const permissions = checkPermissions(dto.permissions, actorRoleKey);
+    private checkDashboard(d?: string) {
+        if (d !== undefined && !DASHBOARDS.includes(d)) throw new BadRequestException(`Unknown dashboard: ${d}.`);
+    }
+
+    private async assertNameFree(workspaceId: string, name: string, exceptId?: string) {
+        const clash = await this.prisma.role.findFirst({ where: { workspaceId, name: { equals: name, mode: "insensitive" }, ...(exceptId ? { id: { not: exceptId } } : {}) } });
+        if (clash) throw new ConflictException("A role with that name already exists.");
+    }
+
+    async create(workspaceId: string, dto: CreateRoleDto, actorRoleKey: string, actorPerms: string[] = []) {
+        const permissions = checkPermissions(dto.permissions, actorRoleKey, [], actorPerms);
+        this.checkDashboard(dto.dashboard);
+        await this.assertNameFree(workspaceId, dto.name);
         const key = await this.uniqueKey(workspaceId, dto.name);
         const role = await this.prisma.role.create({
             data: {
@@ -125,13 +149,16 @@ export class RolesService {
         return { id: role.id, key: role.key };
     }
 
-    async update(workspaceId: string, roleId: string, dto: UpdateRoleDto, actorRoleKey: string) {
+    async update(workspaceId: string, roleId: string, dto: UpdateRoleDto, actorRoleKey: string, actorPerms: string[] = []) {
         const role = await this.prisma.role.findFirst({ where: { id: roleId, workspaceId } });
         if (!role) throw new NotFoundException("Role not found.");
 
         // The Super Admin role always keeps full power.
+        if (role.key === "super_admin" && dto.permissions) throw new BadRequestException("The Super Admin role always has full access; its permissions can't be changed.");
+        this.checkDashboard(dto.dashboard);
+        if (dto.name !== undefined && dto.name !== role.name) await this.assertNameFree(workspaceId, dto.name, roleId);
         const permissions =
-            role.key === "super_admin" ? ["*"] : dto.permissions ? checkPermissions(dto.permissions, actorRoleKey, role.permissions as string[]) : (role.permissions as string[]);
+            role.key === "super_admin" ? ["*"] : dto.permissions ? checkPermissions(dto.permissions, actorRoleKey, role.permissions as string[], actorPerms) : (role.permissions as string[]);
 
         await this.prisma.role.update({
             where: { id: roleId },

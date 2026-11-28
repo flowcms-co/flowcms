@@ -6,6 +6,7 @@ import {
     NotFoundException,
 } from "@nestjs/common";
 import { hashPassword } from "@flowcms/shared";
+import { holds } from "../roles/roles.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { MailService } from "../mail/mail.service";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -18,6 +19,14 @@ const SUPER = "super_admin";
 /** Only a Super Admin may grant or take away Super Admin (their own included). */
 function assertCanTouchSuper(actorRoleKey: string) {
     if (actorRoleKey !== SUPER) throw new ForbiddenException("Only a Super Admin can grant or remove the Super Admin role.");
+}
+
+/** Nobody hands out a role that holds permissions they lack themselves (same rule as role editing). */
+export function assertCanAssign(rolePerms: unknown, actorRoleKey: string, actorPerms: string[]) {
+    if (actorRoleKey === SUPER || actorPerms.includes("*")) return;
+    const held = new Set(actorPerms);
+    const over = ((rolePerms as string[]) ?? []).filter((p) => !holds(held, p));
+    if (over.length) throw new ForbiddenException(`You can't assign a role with permissions you don't have: ${over.join(", ")}.`);
 }
 
 @Injectable()
@@ -73,7 +82,7 @@ export class UsersService {
         return role;
     }
 
-    async create(workspaceId: string, dto: CreateUserDto, inviterId: string | undefined, actorRoleKey: string) {
+    async create(workspaceId: string, dto: CreateUserDto, inviterId: string | undefined, actorRoleKey: string, actorPerms: string[] = []) {
         if (dto.roleKey === SUPER) assertCanTouchSuper(actorRoleKey);
         const email = dto.email.toLowerCase().trim();
         if (await this.prisma.user.findUnique({ where: { email } })) {
@@ -81,6 +90,7 @@ export class UsersService {
         }
         await this.assertSeatAvailable();
         const role = await this.roleByKey(workspaceId, dto.roleKey);
+        assertCanAssign(role.permissions, actorRoleKey, actorPerms);
         const user = await this.prisma.user.create({
             data: {
                 email,
@@ -108,7 +118,7 @@ export class UsersService {
         return { id: user.id, email: user.email };
     }
 
-    async update(workspaceId: string, actingUserId: string, userId: string, dto: UpdateUserDto, actorRoleKey: string) {
+    async update(workspaceId: string, actingUserId: string, userId: string, dto: UpdateUserDto, actorRoleKey: string, actorPerms: string[] = []) {
         const membership = await this.prisma.membership.findUnique({
             where: { userId_workspaceId: { userId, workspaceId } },
             include: { role: true },
@@ -117,6 +127,7 @@ export class UsersService {
         const roleChanges = !!dto.roleKey && dto.roleKey !== membership.role.key;
         if (roleChanges && (dto.roleKey === SUPER || membership.role.key === SUPER)) assertCanTouchSuper(actorRoleKey);
         if (dto.isActive === false && membership.role.key === SUPER) assertCanTouchSuper(actorRoleKey);
+        if (roleChanges) assertCanAssign((await this.roleByKey(workspaceId, dto.roleKey!)).permissions, actorRoleKey, actorPerms);
 
         // Don't let the last super admin be demoted or deactivated out of existence.
         if (membership.role.key === "super_admin" && (dto.roleKey || dto.isActive === false)) {

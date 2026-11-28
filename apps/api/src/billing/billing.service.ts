@@ -9,6 +9,16 @@ import { TelemetryService } from "../telemetry/telemetry.service";
  * The admin verifies the token (Ed25519) and scopes every action to this install's
  * subscription, so the studio frontend can manage billing without ever holding a secret.
  */
+/** What the studio gets back from the vendor portal. The vendor's 401 is about our license
+ *  token, not the user's session: passing it on would log the user out, so it becomes a 502.
+ *  A missing subscription is a 404. */
+export function relay(status: number, data: unknown): { status: number; data: unknown } {
+    if (status === 401) return { status: 502, data: { error: "The billing service did not accept this install's license." } };
+    const msg = (data as { error?: unknown } | null)?.error;
+    if (typeof msg === "string" && /no stripe subscription/i.test(msg)) return { status: 404, data };
+    return { status, data };
+}
+
 @Injectable()
 export class BillingService {
     private readonly logger = new Logger(BillingService.name);
@@ -35,7 +45,7 @@ export class BillingService {
                 body: JSON.stringify({ interval: opts.interval, seats: opts.seats, instanceId, returnUrl: opts.returnUrl }),
             });
             const data = await res.json().catch(() => ({}));
-            return { status: res.status, data };
+            return relay(res.status, data);
         } catch (e) {
             this.logger.warn(`Billing checkout proxy failed: ${(e as Error).message}`);
             return { status: 502, data: { error: "Could not reach the billing service." } };
@@ -57,7 +67,7 @@ export class BillingService {
             const res = await fetch(`${this.adminUrl}/api/billing/portal/invoice?id=${encodeURIComponent(id)}`, {
                 headers: { Authorization: `Bearer ${token}` },
             });
-            if (!res.ok) return { status: res.status, body: await res.text().catch(() => "Invoice error."), contentType: "application/json" };
+            if (!res.ok) return { status: relay(res.status, {}).status, body: await res.text().catch(() => "Invoice error."), contentType: "application/json" };
             return { status: 200, body: Buffer.from(await res.arrayBuffer()), contentType: "application/pdf" };
         } catch (e) {
             this.logger.warn(`Invoice PDF proxy failed: ${(e as Error).message}`);
@@ -76,7 +86,7 @@ export class BillingService {
                 body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
             });
             const data = await res.json().catch(() => ({}));
-            return { status: res.status, data };
+            return relay(res.status, data);
         } catch (e) {
             this.logger.warn(`Billing portal proxy failed: ${(e as Error).message}`);
             return { status: 502, data: { error: "Could not reach the billing service." } };

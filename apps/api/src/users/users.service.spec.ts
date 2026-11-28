@@ -52,3 +52,21 @@ describe("deactivation", () => {
         expect(prisma.session.deleteMany).toHaveBeenCalledWith({ where: { userId: "u2" } });
     });
 });
+
+import { assertCanAssign } from "./users.service";
+describe("assertCanAssign", () => {
+    it("blocks a role holding permissions the actor lacks, allows a subset, and lets a Super Admin assign anything", () => {
+        expect(() => assertCanAssign(["content.read", "security.manage"], "admin", ["content.read", "users.manage"])).toThrow(/security.manage/);
+        expect(() => assertCanAssign(["content.read"], "admin", ["content.read", "users.manage"])).not.toThrow();
+        expect(() => assertCanAssign(["*"], "super_admin", [])).not.toThrow();
+        expect(() => assertCanAssign(["*"], "admin", ["content.read"])).toThrow();
+    });
+});
+
+import { SYSTEM_ROLES } from "@flowcms/shared";
+describe("default roles", () => {
+    it("an Admin can assign every default role except Super Admin", () => {
+        const admin = SYSTEM_ROLES.find((r) => r.key === "admin")!.permissions as string[];
+        for (const r of SYSTEM_ROLES.filter((r) => r.key !== "super_admin" && r.key !== "admin")) expect(() => assertCanAssign(r.permissions, "admin", admin)).not.toThrow();
+    });
+});

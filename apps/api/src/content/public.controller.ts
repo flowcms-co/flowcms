@@ -18,7 +18,7 @@ function previewTokenOf(req: Request, query: Record<string, unknown>): string | 
 const noStore = (res: Response) => void res.setHeader("Cache-Control", "private, no-store");
 
 /** Parse Strapi-style ?filters[key]=value plus ?fields=a,b,ref.c and ?populate= into QueryOpts. */
-function parseOpts(req: TokenReq, query: Record<string, unknown>): QueryOpts {
+export function parseOpts(req: TokenReq, query: Record<string, unknown>): QueryOpts {
     const preview = req.apiToken.type === "PREVIEW" || req.apiToken.type === "ADMIN";
     const filters: Record<string, string> = {};
     // Express (qs) parses `?filters[title]=x` into a nested object…
@@ -34,8 +34,9 @@ function parseOpts(req: TokenReq, query: Record<string, unknown>): QueryOpts {
         if (m && typeof value === "string") filters[m[1]] = value;
     }
     return {
-        limit: query.limit ? Number(query.limit) : undefined,
-        offset: query.offset ? Number(query.offset) : undefined,
+        // A non-number is ignored (the default applies) instead of reaching Prisma as NaN.
+        limit: Number.isFinite(Number(query.limit)) && query.limit ? Number(query.limit) : undefined,
+        offset: Number.isFinite(Number(query.offset)) && query.offset ? Number(query.offset) : undefined,
         sort: typeof query.sort === "string" ? query.sort : undefined,
         locale: typeof query.locale === "string" ? query.locale : undefined,
         fields: typeof query.fields === "string" ? query.fields.split(",").map((s) => s.trim()).filter(Boolean) : undefined,

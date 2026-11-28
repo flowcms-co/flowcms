@@ -149,7 +149,7 @@ export class AgentModelController {
             : { entriesDeleted: row._count.entries };
         if (flag(dryRun)) return { dryRun: true, apiId: row.apiId, ...impact };
         if (!flag(confirm)) throw new ConflictException({ code: "CONFIRM_REQUIRED", message: `Deleting ${row.apiId} can't be undone. Repeat with ?confirm=true.`, apiId: row.apiId, ...impact });
-        const r = await this.types.remove(req.apiToken.workspaceId, row.id);
+        const r = await this.types.remove(req.apiToken.workspaceId, row.id, true);
         this.audit.record({ workspaceId: req.apiToken.workspaceId, action: "model.delete", resource: "ContentType", resourceId: row.id, title: row.name, entryType: row.apiId, metadata: { via: "agent", ...impact } });
         return r;
     }

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from "@nestjs/common";
 import { PERMISSIONS } from "@flowcms/shared";
 import { CurrentUser, RequirePermissions } from "../auth/decorators";
 import type { AuthUser } from "../auth/types";
@@ -49,8 +49,8 @@ export class ContentTypesController {
 
     @Delete(":id")
     @RequirePermissions(PERMISSIONS.WORKSPACE_MANAGE)
-    async remove(@CurrentUser() user: AuthUser, @Param("id") id: string) {
-        const r = await this.types.remove(user.workspaceId, id);
+    async remove(@CurrentUser() user: AuthUser, @Param("id") id: string, @Query("confirm") confirm?: string) {
+        const r = await this.types.remove(user.workspaceId, id, confirm === "true" || confirm === "1");
         this.audit.record({ workspaceId: user.workspaceId, action: "model.delete", resource: "ContentType", resourceId: id });
         return r;
     }

@@ -10,6 +10,7 @@ import helmet from "helmet";
 import { AppModule } from "./app.module";
 import { mediaHeaders } from "./assets/assets.service";
 import { AllExceptionsFilter } from "./common/all-exceptions.filter";
+import { stripNulMiddleware } from "./common/strip-nul";
 import { requestContext } from "./common/request-context";
 import { PrismaService } from "./prisma/prisma.service";
 import { applyEnvRecovery } from "./recover";
@@ -112,6 +113,8 @@ async function bootstrap() {
     // SCIM provisioning requests (Okta/Azure AD) are parsed into req.body.
     app.useBodyParser("json", { limit: process.env.MAX_JSON_BODY ?? "10mb", type: ["application/json", "application/scim+json"] });
     app.useBodyParser("urlencoded", { limit: process.env.MAX_FORM_BODY ?? "1mb", extended: true });
+    // Postgres refuses NUL bytes; drop them from bodies and query strings so they can't become a 500.
+    app.use(stripNulMiddleware);
     // Make the request reachable from services (the activity log reads the actor
     // here). After the body parsers, whose stream callbacks would lose the context.
     app.use((req: Request, _res: Response, next: NextFunction) => requestContext.run(req, next));

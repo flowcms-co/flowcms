@@ -263,9 +263,11 @@ const SchemaPage = () => {
     const deleteActive = async () => {
         if (!active) return;
         const noun = tab === "types" ? "content type" : "reusable component";
-        if (!(await confirm({ title: `Delete the "${active.name}" ${noun}?`, confirmLabel: "Delete", tone: "danger" }))) return;
+        const n = tab === "types" ? ((active as { entryCount?: number }).entryCount ?? 0) : 0;
+        const message = n > 0 ? `This also deletes its ${n} entr${n === 1 ? "y" : "ies"}. This can't be undone.` : undefined;
+        if (!(await confirm({ title: `Delete the "${active.name}" ${noun}?`, message, confirmLabel: "Delete", tone: "danger" }))) return;
         try {
-            await api(`/content-types/${active.id}`, { method: "DELETE" });
+            await api(`/content-types/${active.id}?confirm=true`, { method: "DELETE" });
             const next = collection.filter((t) => t.id !== active.id);
             setCollection(next);
             setActiveId(next[0]?.id ?? null);

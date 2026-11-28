@@ -4,6 +4,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { CacheService } from "../cache/cache.service";
 import { CreateContentTypeDto, UpdateContentTypeDto } from "./dto";
 import { isHomeType, isPageType, routePrefixForType } from "./route-path";
+import { assertModelInput } from "./schema-checks";
 import { pluralize } from "./pluralize";
 import { normalizeSchemaFields, toCamelCase, toLowerId, buildEntryKeyRemap } from "./naming";
 import { migrateRepeatable, repeatableFlipped } from "./component-shape";
@@ -233,6 +234,7 @@ export class ContentTypesService {
     }
 
     async create(workspaceId: string, dto: CreateContentTypeDto) {
+        assertModelInput(dto.name ?? "", dto.schema);
         // Respect a caller-supplied apiId (slugified + de-duplicated); otherwise
         // derive one from the display name.
         const base = this.slug(dto.apiId?.trim() || dto.name, dto.kind ?? "COLLECTION");
@@ -253,6 +255,7 @@ export class ContentTypesService {
     }
 
     async update(workspaceId: string, id: string, dto: UpdateContentTypeDto) {
+        assertModelInput(dto.name, dto.schema);
         const existing = await this.prisma.contentType.findFirst({
             where: { id, workspaceId },
             include: { _count: { select: { entries: true } } },
@@ -378,9 +381,14 @@ export class ContentTypesService {
         return out;
     }
 
-    async remove(workspaceId: string, id: string) {
+    async remove(workspaceId: string, id: string, confirm = false) {
         const existing = await this.prisma.contentType.findFirst({ where: { id, workspaceId } });
         if (!existing) throw new NotFoundException("Content type not found.");
+        if (!confirm && existing.kind !== "COMPONENT") {
+            // Deleting a type deletes its entries: say how many and wait for ?confirm=true.
+            const entries = await this.prisma.contentEntry.count({ where: { contentTypeId: id } });
+            if (entries) throw new ConflictException({ code: "CONFIRM_REQUIRED", message: `Deleting this type also deletes its ${entries} entries. Repeat with ?confirm=true.`, entries });
+        }
         if (existing.kind === "COMPONENT") {
             const refs = await this.componentReferences(workspaceId, existing.apiId);
             if (refs.length) throw new BadRequestException(`This component is used by: ${refs.join(", ")}. Remove it from those types first.`);
