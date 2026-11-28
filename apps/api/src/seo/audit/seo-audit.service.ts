@@ -772,7 +772,7 @@ export class SeoAuditService {
         const noindexed = new Set<string>();
         const pageRows: PageRow[] = [];
         for (const r of fresh) {
-            if (pageRows.length % 200 === 199) await tick();
+            if (pageRows.length % 50 === 49) await tick();
             let findings = r.notChecked ? [] : r.findings;
             if (r.entryId && findings.some((f) => f.code === "TECH_NOINDEX")) {
                 noindexed.add(r.entryId);
@@ -879,7 +879,7 @@ export class SeoAuditService {
         const schemaPages: Record<"article" | "faq" | "org" | "service", IssuePage[]> = { article: [], faq: [], org: [], service: [] };
         let seen = 0;
         for (const e of indexable) {
-            if (++seen % 500 === 0) await tick();
+            if (++seen % 50 === 0) await tick();
             const d = e.data;
             const slug = (e.slug ?? "").toLowerCase();
             const url = e.path;
@@ -943,7 +943,8 @@ export class SeoAuditService {
         const seenKw = new Set<string>();
         const byKw = new Map<string, typeof entryMeta>();
         // Keywords compare without template tokens and place names.
-        for (const e of entryMeta) { if (byKw.size % 500 === 499) await tick(); const kw = unmasked(e.focusKeyword, maskOf.get(e.id)).join(" "); if (!kw) continue; const a = byKw.get(kw) ?? []; a.push(e); byKw.set(kw, a); }
+        let kwSeen = 0;
+        for (const e of entryMeta) { if (++kwSeen % 100 === 0) await tick(); const kw = unmasked(e.focusKeyword, maskOf.get(e.id)).join(" "); if (!kw) continue; const a = byKw.get(kw) ?? []; a.push(e); byKw.set(kw, a); }
         for (const [kw, grp] of byKw) {
             if (grp.length < 2 || sameCluster(grp.map((g) => g.id))) continue;
             seenKw.add(kw);

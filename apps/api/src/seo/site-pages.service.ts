@@ -82,8 +82,8 @@ function freshCeilings(raw: unknown): Record<string, number> | undefined {
     return out;
 }
 
-/** Entries read per query when loading every page. */
-const PAGE_CHUNK = 1000;
+/** Entries read per query when loading every page: a few MB of data, so decoding one never holds the event loop for long. */
+const PAGE_CHUNK = 250;
 
 @Injectable()
 export class SitePagesService {
