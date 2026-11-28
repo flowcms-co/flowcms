@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { encryptSecret } from "@flowcms/shared";
 import { AnalyticsService } from "./analytics.service";
 import { AnalyticsSchedulerService } from "./analytics-scheduler.service";
 import { buildOverview, isSyncDue, totalsOf, DAY_MS, type Snap } from "./analytics-math";
@@ -127,5 +128,29 @@ describe("connect", () => {
         expect(cfg.siteUrl).toBe("sc-domain:example.com");
         expect(cfg.lastSyncAt).toBeTruthy();
         expect(cfg.lastError).toBeNull();
+    });
+});
+
+describe("GA4 AI landing report", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("asks GA4 for the AI sources only, biggest first", async () => {
+        const bodies: any[] = [];
+        vi.stubGlobal("fetch", async (_u: string, init: { body: string }) => {
+            const body = JSON.parse(init.body);
+            bodies.push(body);
+            return { ok: true, json: async () => ({ rows: [] }) };
+        });
+        const created: any[] = [];
+        const prisma = { metricSnapshot: { deleteMany: () => 0, createMany: (a: any) => created.push(a) }, $transaction: async () => undefined };
+        const svc = new AnalyticsService(prisma as never) as any;
+        svc.parseSA = () => ({});
+        svc.accessToken = async () => "t";
+        const integ = { encryptedSecret: encryptSecret("{}"), config: { propertyId: "1" } };
+        await svc.syncGa4("w", integ, 30);
+        const landing = bodies.find((b) => b.dimensions?.some((d: any) => d.name === "landingPage"));
+        expect(landing.dimensionFilter.orGroup.expressions.length).toBeGreaterThan(5);
+        expect(landing.dimensionFilter.orGroup.expressions[0].filter).toMatchObject({ fieldName: "sessionSource", stringFilter: { matchType: "CONTAINS", caseSensitive: false } });
+        expect(landing.orderBys).toEqual([{ metric: { metricName: "sessions" }, desc: true }]);
     });
 });

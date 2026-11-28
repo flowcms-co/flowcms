@@ -318,14 +318,6 @@ export class AnalyticsService {
             limit: "200",
         });
 
-        // Landing pages by source (one extra report call): which pages AI visitors arrive on.
-        const landings = await runReport({
-            dateRanges: range,
-            dimensions: [{ name: "sessionSource" }, { name: "landingPage" }],
-            metrics: [{ name: "sessions" }],
-            limit: "1000",
-        });
-
         // host substring → friendly AI platform name
         const AI_SOURCES: [string, string][] = [
             ["chatgpt", "ChatGPT"],
@@ -339,6 +331,21 @@ export class AnalyticsService {
             ["poe.com", "Poe"],
             ["phind", "Phind"],
         ];
+        // Landing pages by source (one extra report call): which pages AI visitors arrive on. The AI sources are
+        // filtered in GA4 and the biggest come first, so the 1000-row limit never cuts them off behind other traffic.
+        const landings = await runReport({
+            dateRanges: range,
+            dimensions: [{ name: "sessionSource" }, { name: "landingPage" }],
+            metrics: [{ name: "sessions" }],
+            dimensionFilter: {
+                orGroup: {
+                    expressions: AI_SOURCES.map(([h]) => ({ filter: { fieldName: "sessionSource", stringFilter: { matchType: "CONTAINS", value: h, caseSensitive: false } } })),
+                },
+            },
+            orderBys: [{ metric: { metricName: "sessions" }, desc: true }],
+            limit: "1000",
+        });
+
         const aiReferralAgg = new Map<string, number>();
         const aiLandingAgg = new Map<string, number>();
         for (const r of landings) {

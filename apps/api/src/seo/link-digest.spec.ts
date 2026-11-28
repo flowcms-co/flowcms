@@ -78,7 +78,7 @@ describe("weekly link digest", () => {
         const { svc, mail, notifications } = make({ prefs: { u1: { n4: false } } });
         await svc.run(NOW);
         expect(mail.sendTemplate.mock.calls.map((c: any[]) => c[2])).toEqual(["b@x.com", "c@x.com"]);
-        expect(notifications.createMany.mock.calls[0][1]).toEqual(["u1", "u2", "u3"]);
+        expect((notifications.createMany.mock.calls[0] as any[])[1]).toEqual(["u1", "u2", "u3"]);
     });
 
     it("puts rows with a phrase before add-by-hand rows", () => {
