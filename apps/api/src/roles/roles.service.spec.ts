@@ -1,12 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 import { PERMISSIONS } from "@flowcms/shared";
+import { BadRequestException, ConflictException } from "@nestjs/common";
 import { RolesService } from "./roles.service";
 
+let clash: unknown = null;
 function setup(existing: { key: string; permissions: string[] } = { key: "custom_x", permissions: [PERMISSIONS.CONTENT_READ] }) {
+    clash = null;
     const prisma = {
         role: {
             findUnique: vi.fn(async () => null),
-            findFirst: vi.fn(async () => ({ id: "r1", ...existing, name: "X", description: null, dashboard: "editor", lockSeoMeta: false, allowedTypeIds: [] })),
+            findFirst: vi.fn(async (a: { where: { id?: unknown; name?: unknown } }) =>
+                a.where.name ? clash : { id: "r1", ...existing, name: "X", description: null, dashboard: "editor", lockSeoMeta: false, allowedTypeIds: [] },
+            ),
             create: vi.fn(async () => ({ id: "r1", key: "custom_x" })),
             update: vi.fn(async () => ({})),
         },
@@ -32,7 +37,44 @@ describe("role permissions", () => {
 
     it("accepts catalog keys from anyone with roles.manage", async () => {
         const { svc, prisma } = setup();
-        await svc.update("w1", "r1", { permissions: [PERMISSIONS.CONTENT_READ, PERMISSIONS.MEDIA_MANAGE] } as never, "admin");
+        await svc.update("w1", "r1", { permissions: [PERMISSIONS.CONTENT_READ, PERMISSIONS.MEDIA_MANAGE] } as never, "admin", [PERMISSIONS.CONTENT_READ, PERMISSIONS.MEDIA_MANAGE]);
         expect(prisma.role.update).toHaveBeenCalled();
+    });
+});
+
+describe("role privilege escalation and validation", () => {
+    const actor = [PERMISSIONS.ROLES_MANAGE, PERMISSIONS.CONTENT_READ];
+
+    it("blocks granting a permission the actor does not hold (create and patch)", async () => {
+        const { svc, prisma } = setup();
+        await expect(svc.create("w1", { name: "X", permissions: [PERMISSIONS.BILLING_MANAGE] } as never, "admin", actor)).rejects.toThrow(/don't have/);
+        await expect(svc.update("w1", "r1", { permissions: [PERMISSIONS.CONTENT_READ, PERMISSIONS.USERS_MANAGE] } as never, "admin", actor)).rejects.toThrow(/don't have/);
+        expect(prisma.role.create).not.toHaveBeenCalled();
+        expect(prisma.role.update).not.toHaveBeenCalled();
+    });
+
+    it("lets held permissions and keys the role already had through", async () => {
+        const { svc, prisma } = setup({ key: "custom_x", permissions: [PERMISSIONS.BILLING_MANAGE] });
+        await svc.update("w1", "r1", { permissions: [PERMISSIONS.BILLING_MANAGE, PERMISSIONS.CONTENT_READ] } as never, "admin", actor);
+        expect(prisma.role.update).toHaveBeenCalled();
+        await svc.create("w1", { name: "Y", permissions: [PERMISSIONS.CONTENT_READ] } as never, "admin", actor);
+        expect(prisma.role.create).toHaveBeenCalled();
+    });
+
+    it("duplicate role name is a 409", async () => {
+        const { svc } = setup();
+        clash = { id: "other" };
+        await expect(svc.create("w1", { name: "X", permissions: [PERMISSIONS.CONTENT_READ] } as never, "super_admin")).rejects.toThrow(ConflictException);
+    });
+
+    it("unknown dashboard is a 400", async () => {
+        const { svc } = setup();
+        await expect(svc.create("w1", { name: "X", permissions: [PERMISSIONS.CONTENT_READ], dashboard: "nope" } as never, "super_admin")).rejects.toThrow(/Unknown dashboard/);
+    });
+
+    it("patching super_admin permissions is a 400", async () => {
+        const { svc, prisma } = setup({ key: "super_admin", permissions: ["*"] });
+        await expect(svc.update("w1", "r1", { permissions: ["*"] } as never, "super_admin")).rejects.toThrow(BadRequestException);
+        expect(prisma.role.update).not.toHaveBeenCalled();
     });
 });
