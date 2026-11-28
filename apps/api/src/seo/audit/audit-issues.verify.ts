@@ -15,7 +15,7 @@ function rendered(code: string, values?: Record<string, string | number>) {
 }
 
 console.log("[new codes exist + render]");
-for (const code of ["AIREADY_LLMS_MISSING", "AIREADY_ROBOTS_MISSING", "AIREADY_SITEMAP_MISSING", "SCHEMA_FAQ_MISSING", "SCHEMA_ORG_MISSING", "CANNIBALIZATION", "INTERNAL_LINK_OPP"]) {
+for (const code of ["AIREADY_LLMS_MISSING", "AIREADY_ROBOTS_MISSING", "AIREADY_SITEMAP_MISSING", "SCHEMA_FAQ_MISSING", "SCHEMA_ORG_MISSING", "CANNIBALIZATION", "INTERNAL_LINK_OPP", "SIMILARITY_CLUSTER"]) {
     assert(!!SEO_CODES[code], `${code} is in the codebook`);
     assert(!!rendered(code), `${code} renders`);
 }
@@ -28,6 +28,7 @@ assert(categoryOf("CANNIBALIZATION", "gsc_ga_analysis") === "cannibalization", "
 assert(categoryOf("INTERNAL_LINK_OPP", "onpage_seo_audit") === "links", "internal-link -> links");
 assert(effortOf("META_DESC_MISSING") === "easy", "meta is easy");
 assert(effortOf("CWV_LCP_POOR") === "hard", "CWV is hard");
+assert(effortOf("SIMILARITY_CLUSTER") === "hard" && categoryOf("SIMILARITY_CLUSTER", "onpage_seo_audit") === "content" && fixKindOf("SIMILARITY_CLUSTER", "none").kind === "instructions", "cluster finding: content, hard, never an AI fix");
 assert(fixKindOf("META_DESC_MISSING", "fix").kind === "meta", "meta -> meta modal");
 assert(fixKindOf("SCHEMA_FAQ_MISSING", "fix").kind === "faq", "faq -> faq modal");
 assert(fixKindOf("AIREADY_LLMS_MISSING", "none").kind === "file" && fixKindOf("AIREADY_LLMS_MISSING", "none").arg === "llms", "llms -> file gen (llms)");

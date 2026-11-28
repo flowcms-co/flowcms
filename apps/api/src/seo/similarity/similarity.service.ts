@@ -99,6 +99,9 @@ export class SimilarityService {
         const types = await this.types(workspaceId);
         const out: AuditCluster[] = [];
         for (const rule of rules) {
+            // A path-prefix rule with no group field and no mask (the auto fallback) is no
+            // template: its pages are unrelated articles, so they keep the per-page checks.
+            if (!rule.groupByField && !rule.maskFields.length) continue;
             const type = types.find((t) => t.apiId === rule.contentTypeApiId);
             const mine = pages.filter((p) => p.typeId === type?.id);
             if (!type || mine.length < 2) continue;
