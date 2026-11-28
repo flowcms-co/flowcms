@@ -318,6 +318,14 @@ export class AnalyticsService {
             limit: "200",
         });
 
+        // Landing pages by source (one extra report call): which pages AI visitors arrive on.
+        const landings = await runReport({
+            dateRanges: range,
+            dimensions: [{ name: "sessionSource" }, { name: "landingPage" }],
+            metrics: [{ name: "sessions" }],
+            limit: "1000",
+        });
+
         // host substring → friendly AI platform name
         const AI_SOURCES: [string, string][] = [
             ["chatgpt", "ChatGPT"],
@@ -332,6 +340,14 @@ export class AnalyticsService {
             ["phind", "Phind"],
         ];
         const aiReferralAgg = new Map<string, number>();
+        const aiLandingAgg = new Map<string, number>();
+        for (const r of landings) {
+            const src = (r.dimensionValues?.[0]?.value ?? "").toLowerCase();
+            if (!AI_SOURCES.some(([h]) => src.includes(h))) continue;
+            const path = (r.dimensionValues?.[1]?.value ?? "").split(/[?#]/)[0].replace(/(.)\/+$/, "$1");
+            if (!path.startsWith("/")) continue; // "(not set)"
+            aiLandingAgg.set(path, (aiLandingAgg.get(path) ?? 0) + Number(r.metricValues?.[0]?.value ?? 0));
+        }
         // Non-AI external referrers → referral_domain (powers the Backlinks card's
         // "referring domains by traffic" default, before any BYO backlink provider).
         const referralAgg = new Map<string, number>();
@@ -377,6 +393,15 @@ export class AnalyticsService {
                 metric: "sessions",
                 dimension: "ai_referral",
                 dimensionValue: platform,
+                value: sessions,
+                date: at,
+            })),
+            ...[...aiLandingAgg.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([path, sessions]) => ({
+                workspaceId,
+                source: "ga4",
+                metric: "sessions",
+                dimension: "ai_landing",
+                dimensionValue: path,
                 value: sessions,
                 date: at,
             })),

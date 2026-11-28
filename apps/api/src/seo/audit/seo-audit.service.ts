@@ -794,6 +794,17 @@ export class SeoAuditService {
 
         const result = buildIssues(pageRows, site, score.score ?? null);
         result.coverage = coverage;
+        // A site that renders its own JSON-LD does not print the entry's `jsonLd` field, so the AI
+        // schema/FAQ fix (which writes only that field) would do nothing or contradict the real FAQs.
+        if (siteUrl && (crawl.jsonLdRows ?? []).some((r: { type?: string }) => r.type && r.type !== "—")) {
+            for (const g of result.groups) {
+                if (g.fix !== "schema" && g.fix !== "faq") continue;
+                g.fix = "instructions";
+                g.ai = "none";
+                g.fixHint = "Your site builds this; edit the page's FAQ fields";
+                g.explanation = `${g.explanation} Your site builds its own structured data, so a JSON-LD block saved here would not be rendered. Edit the page's own fields instead.`;
+            }
+        }
         for (const g of result.groups) {
             const c = g.key === "DUPLICATE_CONTENT" ? coverage.duplicates : g.key === "INTERNAL_LINK_OPP" ? coverage.links : null;
             if (c) { g.checked = c.checked; g.total = c.total; }

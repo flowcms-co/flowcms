@@ -11,6 +11,7 @@ import { SitePagesService, absoluteUrl } from "./site-pages.service";
 import { sitemapLastmods, crawlSeeds, mapLimit, parsePsi, pctChange, periods, psiReason, psiUrl, singleFlight, sitemapLocs, speedScore, weightedCtr, weightedPosition, type PsiResult } from "./seo-math";
 import type { LiveFacts } from "./audit/audit-engine";
 import { findLinkOpportunities, linkedPaths } from "./link-opportunities";
+import { entitySignals, isListingPath, ldNodes, readiness, spreadByType, type LdNode } from "./readiness";
 import { linkMany, type LinkRequest } from "./link-edit";
 import { buildLinkTargets, type LinkTarget } from "./link-targets";
 import { neverOf, parseLinkSettings, type LinkSettings } from "./link-settings";
@@ -39,7 +40,7 @@ const round = (n: number, d = 1) => {
  *  object type (not bare `any`) so callers' Promise.all tuples stay intact, while
  *  member access stays permissive (matching the pre-cache-refactor behaviour). */
 type SeoCacheResult = Record<string, any>;
-type FetchedHtml = { url: string; ok: boolean; status: number; html: string; retryAfter?: number; rateLimit?: RateLimit; etag?: string; lastModified?: string };
+type FetchedHtml = { url: string; ok: boolean; status: number; html: string; retryAfter?: number; rateLimit?: RateLimit; etag?: string; lastModified?: string; xRobots?: string };
 
 @Injectable()
 export class SeoService {
@@ -750,7 +751,7 @@ export class SeoService {
         // 304: the page has not changed since the stored copy; the caller keeps its facts.
         if (f.status === 304) return { status: 304, ...blank };
         if (!f.ok || !f.html) return { status: f.ok ? 204 : f.status, ...blank };
-        const p = this.parsePage(url, f.html);
+        const p = this.parsePage(url, f.html, f.xRobots);
         return { status: 200, title: p.title, description: p.description, canonical: p.canonicalHref, noindex: !p.indexable, ldTypes: p.ldTypes, etag: f.etag, lastModified: f.lastModified };
     }
 
@@ -863,6 +864,7 @@ export class SeoService {
                     rateLimit: rateLimitOf((n) => res.headers.get(n), Date.now()),
                     etag: res.headers.get("etag") ?? undefined,
                     lastModified: res.headers.get("last-modified") ?? undefined,
+                    xRobots: res.headers.get("x-robots-tag") ?? undefined,
                 };
             }
         } catch {
@@ -910,7 +912,7 @@ export class SeoService {
         };
     }
 
-    private parsePage(url: string, html: string) {
+    private parsePage(url: string, html: string, xRobots = "") {
         const meta = (name: string) => {
             const re = new RegExp(`<meta[^>]+(?:name|property)=["']${name}["'][^>]*>`, "i");
             const tag = html.match(re)?.[0] ?? "";
@@ -932,6 +934,7 @@ export class SeoService {
 
         // JSON-LD blocks
         const ldTypes: string[] = [];
+        const allNodes: LdNode[] = [];
         let ldValid = true;
         let ldCount = 0;
         const ldRe = /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
@@ -940,19 +943,17 @@ export class SeoService {
             ldCount++;
             try {
                 const json = JSON.parse(m[1].trim());
-                const collect = (node: any) => {
-                    if (!node) return;
-                    if (Array.isArray(node)) return node.forEach(collect);
-                    if (node["@graph"]) collect(node["@graph"]);
-                    if (node["@type"]) [].concat(node["@type"]).forEach((t) => ldTypes.push(String(t)));
-                };
-                collect(json);
+                // Nested nodes count too (FAQPage under mainEntity or hasPart, and so on).
+                for (const n of ldNodes(json)) {
+                    allNodes.push(n);
+                    ([] as unknown[]).concat(n["@type"] as unknown).forEach((t) => ldTypes.push(String(t)));
+                }
             } catch {
                 ldValid = false;
             }
         }
 
-        const indexable = !robots.includes("noindex");
+        const indexable = !robots.includes("noindex") && !xRobots.toLowerCase().includes("noindex");
         return {
             url,
             path: (() => { try { return new URL(url).pathname || "/"; } catch { return url; } })(),
@@ -965,7 +966,7 @@ export class SeoService {
             canonicalSelf: !!canonical && (() => { try { const n = (u: string) => u.replace(/\/+$/, ""); return n(new URL(canonical, url).toString()) === n(url); } catch { return false; } })(),
             indexable, viewport, h1, ogTitle, ogImage,
             imgs: imgs.length, imgsNoAlt, internalLinks, words,
-            ldTypes: [...new Set(ldTypes)], ldValid: ldCount === 0 ? true : ldValid, ldCount,
+            ldTypes: [...new Set(ldTypes)], ldValid: ldCount === 0 ? true : ldValid, ldCount, entity: entitySignals(allNodes),
         };
     }
 
@@ -1000,7 +1001,14 @@ export class SeoService {
         const gscTop = [...pageMap.entries()].sort((a, b) => b[1].impressions - a[1].impressions).map(([u]) => u).slice(0, 10);
         const seenType = new Set<string>();
         const perType = mapped.filter((p) => !seenType.has(p.typeId) && !!seenType.add(p.typeId)).map((p) => absoluteUrl(site, p.path));
-        const urls = crawlSeeds(site, [gscTop, perType, locs, mapped.map((p) => absoluteUrl(site, p.path))], this.CRAWL_MAX);
+        // Same cap, same agent, same pace. Pages already known to be noindex (from the
+        // last crawl, or marked so by their type) and listing pages are not worth a request;
+        // CMS pages are taken across page types, not in id order.
+        const prev = await this.cache.get<SeoCacheResult>(this.crawlKey(workspaceId)).catch(() => null);
+        const known = new Set<string>((prev?.noindexPaths ?? []) as string[]);
+        for (const p of mapped) if (p.noindexIntended) known.add(p.path.replace(/(.)\/+$/, "$1"));
+        const worth = (u: string) => { try { const path = new URL(u).pathname.replace(/(.)\/+$/, "$1"); return !known.has(path) && !isListingPath(path); } catch { return false; } };
+        const urls = crawlSeeds(site, [gscTop, perType, locs, spreadByType(mapped).map((p) => absoluteUrl(site, p.path))].map((l) => l.filter(worth)), this.CRAWL_MAX);
 
         // Two in flight at most; the gate spaces them to the workspace's crawl rate.
         const rate = await this.sitePages.crawlRate(workspaceId);
@@ -1017,7 +1025,7 @@ export class SeoService {
         const intended = new Set(mapped.filter((p) => p.noindexIntended).map((p) => p.path));
         const pages = fetched
             .filter((f) => f.ok && f.html)
-            .map((f) => this.parsePage(f.url, f.html))
+            .map((f) => this.parsePage(f.url, f.html, f.xRobots))
             .map((p) => ({ ...p, noindexUnexpected: !p.indexable && !intended.has(p.path.replace(/(.)\/+$/, "$1")) && !!rankSignal(p.path, signals) }));
         const blocked = fetched.filter((f) => !f.ok).map((f) => ({ url: f.url, status: f.status }));
         const crawledAt = new Date().toISOString();
@@ -1116,17 +1124,20 @@ export class SeoService {
             { id: "thin", count: thin, type: "Thin content pages", status: tone(thin === 0) },
         ];
 
+        const linksByPath: Record<string, string[]> = Object.fromEntries(fetched.filter((f) => f.ok && f.html).map((f) => [new URL(f.url).pathname.replace(/(.)\/+$/, "$1") || "/", [...linkedPaths([f.html], new URL(site).host)]]));
         const data = {
             hasData: true,
             site,
             crawledAt,
+            noindexPaths: pages.filter((p) => !p.indexable).map((p) => p.path.replace(/(.)\/+$/, "$1")),
+            readiness: readiness(pages, linksByPath, files.sitemap.present ? files.sitemap.urls : null, new URL(site).host),
             crawled: pages.length,
             attempted: urls.length,
             blocked, // URLs that did not return 200, with their status ("blocked: 403")
             sitemapPaths,
             navPaths,
             // Internal links each crawled page really renders, so layout links count (headless sites).
-            linksByPath: Object.fromEntries(fetched.filter((f) => f.ok && f.html).map((f) => [new URL(f.url).pathname.replace(/(.)\/+$/, "$1") || "/", [...linkedPaths([f.html], new URL(site).host)]])),
+            linksByPath,
             userAgent: CRAWLER_UA,
             overall,
             quickFixes,
@@ -1413,6 +1424,15 @@ export class SeoService {
             .sort((a, b) => b.sessions - a.sessions);
     }
 
+    /** Landing pages of sessions that came from AI assistants (GA4 sync). */
+    private async aeoLanding(workspaceId: string) {
+        const rows = await this.prisma.metricSnapshot.findMany({ where: { workspaceId, source: "ga4", dimension: "ai_landing" } });
+        return rows
+            .map((r) => ({ path: r.dimensionValue ?? "", sessions: Math.round(r.value) }))
+            .filter((r) => r.path && r.sessions > 0)
+            .sort((a, b) => b.sessions - a.sessions);
+    }
+
     /**
      * Fetch AEO data from a connected dedicated provider (Profound/Peec/custom).
      * Expects a canonical JSON shape: { engines:[{name,share,citedQueries,totalQueries}],
@@ -1445,6 +1465,7 @@ export class SeoService {
                 engines: data.engines ?? [],
                 matrix: data.matrix ?? [],
                 referral: data.referral ?? (await this.aeoReferral(workspaceId)),
+                landing: await this.aeoLanding(workspaceId),
                 score: data.score ?? 0,
             };
         } catch {
@@ -1461,8 +1482,9 @@ export class SeoService {
 
         const rows = await this.prisma.metricSnapshot.findMany({ where: { workspaceId, source: "aeo", dimension: "query_engine" } });
         const referral = await this.aeoReferral(workspaceId);
+        const landing = await this.aeoLanding(workspaceId);
         if (rows.length === 0) {
-            return { hasData: false, reason: fromProvider ? "provider-error" : "not-run", providerConnected: !!fromProvider, referral };
+            return { hasData: false, reason: fromProvider ? "provider-error" : "not-run", providerConnected: !!fromProvider, referral, landing };
         }
 
         const pair = new Map<string, { query: string; engine: string; runs: number; timesCited: number }>();
@@ -1506,7 +1528,7 @@ export class SeoService {
         });
         const score = engineStats.length ? Math.max(...engineStats.map((e) => e.share)) : 0;
         const { brand } = await this.aeoBrand(workspaceId);
-        return { hasData: true, brand, engines: engineStats, matrix, referral, score };
+        return { hasData: true, brand, engines: engineStats, matrix, referral, landing, score };
     }
 
     /** Probe EVERY connected AI provider with the site's top queries; persist per
