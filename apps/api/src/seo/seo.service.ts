@@ -16,7 +16,7 @@ import { linkMany, linkableHtml, type LinkRequest } from "./link-edit";
 import type { RoleRules } from "../content/rbac.port";
 import { buildLinkTargets, type LinkTarget } from "./link-targets";
 import { dismissKey, neverOf, parseLinkSettings, withDismissed, type LinkSettings } from "./link-settings";
-import { HostGate, DEFAULT_RATE, fetchTarget, politeRequest, rateLimitOf, realUrl, retryAfterMs, type Rate, type RateLimit } from "./polite";
+import { HostGate, DEFAULT_RATE, Stopped, fetchTarget, politeRequest, rateLimitOf, realUrl, retryAfterMs, type Rate, type RateLimit } from "./polite";
 import { navHrefs, rankSignal, toPaths } from "./audit/indexing";
 
 /** The crawler identifies itself with this user agent. Sites with bot or geo rules
@@ -47,7 +47,7 @@ type SeoCacheResult = Record<string, any>;
 /** Largest sitemap file read whole, and how many child sitemaps of an index. */
 const SITEMAP_MAX_BYTES = 50_000_000;
 const SITEMAP_CHILDREN = 20;
-type FetchedHtml = { url: string; ok: boolean; status: number; html: string; retryAfter?: number; rateLimit?: RateLimit; etag?: string; lastModified?: string; xRobots?: string };
+type FetchedHtml = { url: string; ok: boolean; status: number; html: string; retryAfter?: number; rateLimit?: RateLimit; etag?: string; lastModified?: string; xRobots?: string; /** The run budget ran out before a redirect could be followed. */ budgetSpent?: boolean };
 
 @Injectable()
 export class SeoService {
@@ -822,6 +822,7 @@ export class SeoService {
         const f = await this.fetchHtml(url, rate, validators);
         const blank = { title: "", description: "", canonical: "", noindex: false, ldTypes: [] };
         // 304: the page has not changed since the stored copy; the caller keeps its facts.
+        if (f.budgetSpent) return { status: 0, ...blank, budgetSpent: true };
         if (f.status === 304) return { status: 304, ...blank };
         if (!f.ok || !f.html) return { status: f.ok ? 204 : f.status, ...blank };
         const p = this.parsePage(url, f.html, f.xRobots);
@@ -920,7 +921,7 @@ export class SeoService {
                 // The prefix only ever applies on the site's own origin.
                 const target = new URL(real).origin === origin ? fetchTarget(real, prefix) : real;
                 // A hop is a request like any other: it waits for the gate and counts against the run's budget.
-                if (hop > 0 && rate && !(await this.hop(target, rate))) return { url, ok: false, status: 0, html: "" };
+                if (hop > 0 && rate && !(await this.hop(target, rate))) return { url, ok: false, status: 0, html: "", budgetSpent: true };
                 const res = await safeFetch(target, { headers: { "User-Agent": CRAWLER_UA, ...conditional } }, { timeoutMs: 8000, maxRedirects: 0, session });
                 const location = res.status >= 300 && res.status < 400 && res.status !== 304 ? res.headers.get("location") : null;
                 if (location && hop < 3) {
@@ -941,7 +942,8 @@ export class SeoService {
                     xRobots: res.headers.get("x-robots-tag") ?? undefined,
                 };
             }
-        } catch {
+        } catch (e) {
+            if (e instanceof Stopped) throw e; // a cancelled run, not a page that did not answer
             return { url, ok: false, status: 0, html: "" };
         }
     }

@@ -180,7 +180,8 @@ export class SeoSignalController {
             const job = await this.jobs.enqueueExclusive(ws, userId, "seo.auditPages", deployed ? "Re-check after site deploy" : "Audit changed pages", { mode: deployed ? "sample" : "changed" }, 0, {}, { types: AUDIT_JOBS });
             started = !!job;
         }
-        if (deployed && !started) await this.audit.markAllChanged(ws);
+        // Only when a run or the sweep really is under way: with none, and no token owner to start one, there is nothing to catch up with.
+        if (deployed && !started && ((await this.jobs.hasActive(ws, AUDIT_JOBS)) || !!(await this.audit.runState(ws)))) await this.audit.markAllChanged(ws);
         return { ok: true, marked, started };
     }
 }

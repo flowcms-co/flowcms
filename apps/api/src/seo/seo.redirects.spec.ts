@@ -43,4 +43,15 @@ describe("redirect hops go through the gate and the budget", () => {
         expect(rate.requests.n).toBeLessThanOrEqual(10);
         expect(facts.some((f) => f.status === 0)).toBe(true);
     });
+
+    it("a spent budget is reported as such, not as a page that did not answer", async () => {
+        const { seo } = service();
+        const facts: any = await seo.livePage("https://x.com/a", { start: 2, max: 3, requests: { n: 10, max: 10 } });
+        expect(facts).toMatchObject({ status: 0, budgetSpent: true });
+    });
+
+    it("a cancelled run stops out of the wait before a hop", async () => {
+        const { seo } = service();
+        await expect(seo.livePage("https://x.com/a", { start: 2, max: 3, stop: () => true })).rejects.toThrow("stopped");
+    });
 });

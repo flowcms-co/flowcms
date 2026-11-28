@@ -68,6 +68,8 @@ export interface LiveFacts {
     /** The sample could not tell how the title / description is built. */
     titleUnknown?: boolean;
     descriptionUnknown?: boolean;
+    /** Only ever returned by a fetch, never stored: the run budget ended before the page could be read. */
+    budgetSpent?: boolean;
 }
 
 /** One GSC/GA row (pre-fetched free data) for the analysis task. */

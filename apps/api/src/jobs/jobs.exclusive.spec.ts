@@ -7,6 +7,7 @@ function service() {
     const prisma = {
         job: {
             create: async ({ data }: any) => { await new Promise((r) => setImmediate(r)); const j = { id: `j${jobs.length + 1}`, status: "QUEUED", ...data }; jobs.push(j); return j; },
+            updateMany: async () => ({ count: 0 }),
             count: async ({ where }: any) => jobs.filter((j) => j.workspaceId === where.workspaceId && where.type.in.includes(j.type) && where.status.in.includes(j.status) && (!where.id?.not || j.id !== where.id.not)).length,
         },
     };

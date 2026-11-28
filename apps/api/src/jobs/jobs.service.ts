@@ -30,6 +30,10 @@ export type JobHandler = (
 
 const QUEUE_NAME = "flowcms-jobs";
 const CONCURRENCY = 3;
+/** An active job row untouched this long is dead. */
+const STALE_JOB_MS = 3 * 3600 * 1000;
+/** A running job touches its row this often, so a long quiet stretch (a pause, a wait) is not mistaken for death. */
+const HEARTBEAT_MS = 5 * 60 * 1000;
 
 /**
  * Runs bulk/heavy work in the background so the app is never locked. The DB `Job`
@@ -67,7 +71,11 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
                 async (bull: BullJob<{ jobId: string }>) => { await this.runJob(bull.data.jobId); },
                 { connection, concurrency: CONCURRENCY },
             );
-            this.worker.on("failed", (_b, err) => this.logger.warn(`Worker job failed: ${err?.message}`));
+            this.worker.on("failed", (b, err) => {
+                this.logger.warn(`Worker job failed: ${err?.message}`);
+                // A job BullMQ gave up on (stalled, crashed) must not stay QUEUED or RUNNING for ever.
+                if (b?.data?.jobId) void this.failRow(b.data.jobId, err?.message ?? "The worker failed.").catch(() => undefined);
+            });
             this.logger.log("Jobs: BullMQ executor (Redis).");
             // BullMQ recovers its own stalled jobs, so we don't sweep RUNNING rows
             // here (another instance may legitimately be running them).
@@ -110,7 +118,13 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
         });
         if (this.queue) {
             // `low`: BullMQ runs jobs without a priority first, so long background work waits its turn.
-            await this.queue.add(type, { jobId: job.id }, { removeOnComplete: 500, removeOnFail: 500, attempts: 1, ...(opts.low ? { priority: 10 } : {}) });
+            try {
+                await this.queue.add(type, { jobId: job.id }, { removeOnComplete: 500, removeOnFail: 500, attempts: 1, ...(opts.low ? { priority: 10 } : {}) });
+            } catch (e) {
+                // Never queued: the row must not sit there as active and block the workspace.
+                await this.failRow(job.id, "Could not be queued.").catch(() => undefined);
+                throw e;
+            }
         } else {
             this.pending.push(job.id);
             this.pump();
@@ -118,9 +132,18 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
         return job;
     }
 
-    /** Whether the workspace has a queued or running job of one of these types (other than `except`). */
+    /** Finish a job row that never finished by itself (only while it is still active). */
+    private failRow(jobId: string, error: string) {
+        return this.prisma.job.updateMany({ where: { id: jobId, status: { in: ["QUEUED", "RUNNING"] } }, data: { status: "FAILED", error, finishedAt: new Date() } });
+    }
+
+    /** Whether the workspace has a queued or running job of one of these types (other than `except`).
+     *  A row nobody has touched for STALE_JOB_MS (a lost worker, a crash) is not active: it is marked
+     *  FAILED here so it cannot block the workspace for ever. A running job bumps its row as it goes. */
     async hasActive(workspaceId: string, types: string[], except?: string): Promise<boolean> {
-        const n = await this.prisma.job.count({ where: { workspaceId, type: { in: types }, status: { in: ["QUEUED", "RUNNING"] }, ...(except ? { id: { not: except } } : {}) } });
+        const active = { workspaceId, type: { in: types }, status: { in: ["QUEUED", "RUNNING"] as ("QUEUED" | "RUNNING")[] } };
+        await this.prisma.job.updateMany({ where: { ...active, updatedAt: { lt: new Date(Date.now() - STALE_JOB_MS) } }, data: { status: "FAILED", error: "No progress for 3 hours; marked failed.", finishedAt: new Date() } });
+        const n = await this.prisma.job.count({ where: { ...active, ...(except ? { id: { not: except } } : {}) } });
         return n > 0;
     }
 
@@ -168,6 +191,8 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
             },
         };
 
+        // Bumps `updatedAt` while the handler runs, even when it reports nothing for a long while.
+        const beat = setInterval(() => void this.prisma.job.updateMany({ where: { id: jobId, status: "RUNNING" }, data: { status: "RUNNING" } }).catch(() => undefined), HEARTBEAT_MS);
         try {
             const out = (await handler(row, helpers)) ?? {};
             const fresh = await this.prisma.job.findUnique({ where: { id: jobId } });
@@ -177,6 +202,8 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
         } catch (e) {
             this.logger.warn(`Job ${job.type} failed: ${e instanceof Error ? e.message : e}`);
             await this.finish(jobId, job.workspaceId, job.userId, job.label, "FAILED", { error: e instanceof Error ? e.message.slice(0, 300) : "Job failed" });
+        } finally {
+            clearInterval(beat);
         }
     }
 

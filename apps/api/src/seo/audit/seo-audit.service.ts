@@ -206,6 +206,9 @@ export class SeoAuditService {
         if (site && pre?.live === undefined) {
             const rate = pre?.rate ?? (await this.sitePages.crawlRate(workspaceId));
             const got = await this.seo.livePage(absoluteUrl(site, page.path), rate, stored?.status === 200 && !stored.inferred ? { etag: stored.etag, lastModified: stored.lastModified } : undefined);
+            // The run's budget ended mid-redirect: nothing is known about the page, and nothing is written
+            // ("no response" would be a claim about the site). It stays for the next run or the sweep.
+            if (got.budgetSpent) return { skipped: false, budgetSpent: true as const, findings: [] as Finding[] };
             if (isTransient(got.status)) {
                 // The site said "not now" (429, 5xx, no response). That is not a fact about
                 // the page: record no finding. A page with an earlier verdict keeps it
@@ -484,6 +487,7 @@ export class SeoAuditService {
                         return e instanceof Stopped || e instanceof PrefixRejected ? undefined : null;
                     });
                     if (r === undefined) return;
+                    if (r && "budgetSpent" in r) { budgetHit = true; return; }
                     if (r && "notChecked" in r && r.notChecked) {
                         // Refused by the site's rate limit: retried, never a failed page.
                         refused.push(page);
