@@ -1,8 +1,9 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query, UseGuards } from "@nestjs/common";
 import { IsArray, IsIn, IsObject, IsOptional, IsString } from "class-validator";
 import { PERMISSIONS } from "@flowcms/shared";
 import { CurrentUser, RequirePermissions } from "../auth/decorators";
 import type { AuthUser } from "../auth/types";
+import { FeatureGuard, RequireFeature } from "../license/feature.guard";
 import { SeoService } from "./seo.service";
 import { isFetchPrefix } from "./polite";
 
@@ -95,6 +96,14 @@ export class SeoController {
     @Get("clusters")
     clusters(@CurrentUser() user: AuthUser) {
         return this.seo.clusters(user.workspaceId);
+    }
+
+    /** The Link Assist target index (Enterprise `link_assist`). Express adds the ETag, so a repeat load is a 304. */
+    @Get("link-targets")
+    @UseGuards(FeatureGuard)
+    @RequireFeature("link_assist")
+    linkTargets(@CurrentUser() user: AuthUser) {
+        return this.seo.linkTargets(user.workspaceId);
     }
 
     @Get("internal-links")

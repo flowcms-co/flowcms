@@ -11,6 +11,7 @@ import SaveStatus from "@/components/ui/SaveStatus";
 import Select from "@/components/ui/Select";
 import EditorCanvas from "@/components/editor/EditorCanvas";
 import RightPanel from "@/components/editor/RightPanel";
+import { LinkAssistContext } from "@/components/editor/LinkAssist";
 import FieldsForm, { RefTypesContext, type RefType } from "@/components/editor/FieldsForm";
 import ScheduleModal from "@/components/editor/ScheduleModal";
 import FixPanel from "@/components/editor/FixPanel";
@@ -131,6 +132,7 @@ const EditorPage = () => {
     const [panelOpen, setPanelOpen] = useState(false);
     const [editor, setEditor] = useState<Editor | null>(null);
     const [entryId, setEntryId] = useState<string | null>(idParam);
+    const linkAssistCtx = useMemo(() => ({ selfId: entryId ?? undefined }), [entryId]);
     const [title, setTitle] = useState("Untitled");
     // Back returns to the content list as it was left (filters, sort, page).
     const [backHref, setBackHref] = useState("/content");
@@ -909,6 +911,7 @@ const EditorPage = () => {
     return (
         // Content types for every Reference picker: the form's and the sections'.
         <RefTypesContext.Provider value={types}>
+        <LinkAssistContext.Provider value={linkAssistCtx}>
         <div className="-mx-4 -my-8 md:-mx-6 xl:-mx-8 flex flex-col h-[calc(100vh-5rem)]">
             {/* Editor top bar */}
             <div className="flex items-center gap-3 h-16 shrink-0 px-4 border-b border-grey-light bg-surface dark:bg-dark-1 dark:border-grey-light/10">
@@ -1267,6 +1270,7 @@ const EditorPage = () => {
 
             <ScheduleModal open={scheduleOpen} onClose={() => setScheduleOpen(false)} onSchedule={(_label, iso) => void doSchedule(iso)} />
         </div>
+        </LinkAssistContext.Provider>
         </RefTypesContext.Provider>
     );
 };

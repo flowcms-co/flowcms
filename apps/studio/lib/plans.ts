@@ -34,6 +34,7 @@ export type FeatureKey =
     | "content_rules"
     | "elements"
     | "similarity_meter"
+    | "link_assist"
     | "seo_automation";
 
 export const FEATURE_TIER: Record<FeatureKey, Plan> = {
@@ -51,6 +52,7 @@ export const FEATURE_TIER: Record<FeatureKey, Plan> = {
     content_rules: "enterprise",
     elements: "enterprise",
     similarity_meter: "enterprise",
+    link_assist: "enterprise",
     seo_automation: "pro",
 };
 
@@ -69,6 +71,7 @@ export const FEATURE_LABEL: Record<FeatureKey, string> = {
     content_rules: "Content rules & publishing guardrails",
     elements: "Elements: premade infographics in rich text",
     similarity_meter: "Similarity meter: repeated-text scores and cluster rules",
+    link_assist: "Link Assist: internal link suggestions while you type",
     seo_automation: "Scheduled AI auditing",
 };
 

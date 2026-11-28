@@ -11,6 +11,7 @@ import { RichTextTracker } from "@/lib/richTextTracker";
 import { ColorMenu, ElementMenu, EmojiMenu, LinkMenu, TableMenu } from "./RichToolbarMenus";
 import { EditorIcon } from "./EditorIcons";
 import MediaPicker from "@/components/ui/MediaPicker";
+import { LinkAssistPopover, useLinkAssist } from "./LinkAssist";
 
 // One uniform glyph size for every button in the compact toolbar + bubble.
 const ICON = "h-4 w-4";
@@ -146,9 +147,10 @@ const RichTextField = ({
     useEffect(() => {
         live.current = { tidy, allow, onTidy };
     });
+    const la = useLinkAssist();
     const editor = useEditor({
         immediatelyRender: false,
-        extensions: richTextExtensions(placeholder ?? "Write here…", allow),
+        extensions: [...richTextExtensions(placeholder ?? "Write here…", allow), la.extension],
         content: value || "",
         editorProps: {
             attributes: { class: "flow-prose max-w-none px-4 py-3 focus:outline-none", style: `min-height:${minH}` },
@@ -261,6 +263,7 @@ const RichTextField = ({
 
             <div className="max-h-[20rem] overflow-auto bg-white dark:bg-dark-1 scrollbar-thin">
                 <EditorContent editor={editor} />
+                <LinkAssistPopover editor={editor} open={la.open} close={la.close} />
             </div>
             {imgPicker && (
                 <MediaPicker

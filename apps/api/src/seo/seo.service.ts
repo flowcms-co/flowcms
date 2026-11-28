@@ -12,6 +12,7 @@ import { SitePagesService, absoluteUrl } from "./site-pages.service";
 import { sitemapLastmods, crawlSeeds, mapLimit, parsePsi, pctChange, periods, psiReason, psiUrl, singleFlight, sitemapLocs, speedScore, weightedCtr, weightedPosition, type PsiResult } from "./seo-math";
 import type { LiveFacts } from "./audit/audit-engine";
 import { rankPages } from "./site-pages.service";
+import { buildLinkTargets, type LinkTarget } from "./link-targets";
 import { HostGate, DEFAULT_RATE, fetchTarget, politeRequest, rateLimitOf, realUrl, retryAfterMs, type Rate, type RateLimit } from "./polite";
 import { navHrefs, rankSignal, toPaths } from "./audit/indexing";
 
@@ -116,6 +117,12 @@ export class SeoService {
             } catch { /* not a URL */ }
         }
         return out;
+    }
+
+    /** The Link Assist target index: published, indexable pages at their routed paths, with link phrases. */
+    async linkTargets(workspaceId: string): Promise<LinkTarget[]> {
+        const [pages, impressions] = await Promise.all([this.sitePages.pages(workspaceId), this.impressionsByPath(workspaceId)]);
+        return buildLinkTargets(pages, impressions);
     }
 
     async internalLinks(workspaceId: string): Promise<{ opportunities: LinkOpportunity[]; pages: number; total: number }> {

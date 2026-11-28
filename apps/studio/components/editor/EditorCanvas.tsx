@@ -7,6 +7,7 @@ import { cn } from "@/lib/cn";
 import { mediaUrl } from "@/lib/api";
 import { runAi, aiErrorMessage } from "@/lib/useAi";
 import { richTextExtensions, imageUploadProps } from "@/lib/tiptap";
+import { LinkAssistPopover, useLinkAssist } from "./LinkAssist";
 import { ColorMenu, ElementMenu, EmojiMenu, LinkMenu, TableMenu } from "./RichToolbarMenus";
 import { EditorIcon } from "./EditorIcons";
 import MediaPicker from "@/components/ui/MediaPicker";
@@ -40,9 +41,10 @@ const EditorCanvas = ({
     // Keep the selection bubble open while its link popover is being edited.
     const bubbleLinkOpen = useRef(false);
 
+    const la = useLinkAssist();
     const editor = useEditor({
         immediatelyRender: false,
-        extensions: richTextExtensions("Write, or paste your content here…"),
+        extensions: [...richTextExtensions("Write, or paste your content here…"), la.extension],
         content: initialContent ?? "",
         editorProps: {
             attributes: { class: "flow-prose min-h-[14rem] max-w-[44rem] mx-auto px-1 py-6 focus:outline-none" },
@@ -241,6 +243,7 @@ const EditorCanvas = ({
             </BubbleMenu>
 
             <EditorContent editor={editor} />
+            <LinkAssistPopover editor={editor} open={la.open} close={la.close} />
 
             {imgPicker && (
                 <MediaPicker

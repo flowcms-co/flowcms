@@ -6,7 +6,6 @@
  *  - checkGrammar    → spelling/grammar/style issues + a Flesch readability score
  *  - checkOriginality→ duplicate-passage detection against the workspace's own
  *                      pages (self-plagiarism) + boilerplate/cliché flags
- *  - suggestLinks    → internal-link suggestions by phrase-matching real pages
  *
  * Each AI tool uses these as the free default and offers an optional "Check with
  * AI" pass for deeper, context-aware analysis.
@@ -16,12 +15,6 @@ import { overlap, pageWords, scoreAgainst, shingles as shingleSet } from "@flowc
 
 export type GrammarIssueType = "Spelling" | "Grammar" | "Style" | "Clarity";
 export type TextIssue = { id: string; type: GrammarIssueType; text: string; suggestion: string };
-
-const STOPWORDS = new Set([
-    "the", "a", "an", "and", "or", "but", "of", "to", "in", "on", "for", "with", "at", "by", "from", "as", "is", "are",
-    "was", "were", "be", "been", "being", "this", "that", "these", "those", "it", "its", "your", "you", "our", "we",
-    "how", "what", "why", "when", "near", "needs", "need", "not", "no", "do", "does",
-]);
 
 /* ── Common misspellings (high-confidence, no dictionary needed) ── */
 const MISSPELLINGS: Record<string, string> = {
@@ -249,40 +242,4 @@ export function findDuplicatePassages(pages: CorpusPage[]): OriginalityNote[][] 
             .slice(0, 50)
             .map(({ severity, snippet, why }) => ({ severity, snippet, why }) as OriginalityNote);
     });
-}
-
-/* ── Internal link suggestions (phrase matching) ── */
-/** `path` is the page's routed site path (e.g. /water-damage/lodi); without it the link falls back to /slug. */
-export type LinkPage = { title: string; slug: string; path?: string };
-export type LinkSuggestion = { anchor: string; target: string; relevance: number };
-
-const contentWords = (title: string) => title.split(/\s+/).map((w) => w.replace(/[^A-Za-z0-9]/g, "")).filter((w) => w.length >= 4 && !STOPWORDS.has(w.toLowerCase()));
-
-/**
- * Suggest internal links by matching each page's significant title phrases inside
- * the draft. Deterministic, grounded in real pages — only links to pages that exist.
- */
-export function suggestLinks(text: string, pages: LinkPage[]): LinkSuggestion[] {
-    const out: LinkSuggestion[] = [];
-    const usedTargets = new Set<string>();
-
-    // Try the most specific candidates first: bigrams, phrases of 2+ words only.
-    for (const page of pages) {
-        const words = contentWords(page.title);
-        const target = page.path ?? `/${page.slug}`;
-        if (usedTargets.has(target)) continue;
-        const candidates: { phrase: string; relevance: number }[] = [];
-        for (let i = 0; i + 1 < words.length; i++) candidates.push({ phrase: `${words[i]} ${words[i + 1]}`, relevance: 85 });
-
-        for (const c of candidates.sort((a, b) => b.relevance - a.relevance)) {
-            const re = new RegExp(`\\b${escapeRe(c.phrase)}\\b`, "i");
-            const m = re.exec(text);
-            if (m) {
-                out.push({ anchor: m[0], target, relevance: c.relevance });
-                usedTargets.add(target);
-                break;
-            }
-        }
-    }
-    return out.sort((a, b) => b.relevance - a.relevance).slice(0, 12);
 }

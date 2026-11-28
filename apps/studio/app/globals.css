@@ -520,3 +520,11 @@ html.dark {
 @media (prefers-reduced-motion: reduce) {
     .animate-sheet-up { animation: none; }
 }
+
+/* Link Assist: a decoration, never part of the saved HTML. */
+.flow-prose .flow-link-assist {
+    text-decoration: underline dotted;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 3px;
+    cursor: pointer;
+}
