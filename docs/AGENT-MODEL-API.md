@@ -111,7 +111,8 @@ sign-off log, the dashboard and notifications name the agent.
 - Filtering the activity log or its export by a person leaves out changes made
   through their tokens. Filter by the token id to see them.
 - A person can't take a name that reads like a token: one ending in
-  `(API token)`, reading `API agent` or starting with `Flow Agent`.
+  `(API token)`, reading `API agent`, or reading `Flow Agent` alone or followed by
+  a space or `·`.
 
 ## Example: add a repeatable image field to a component
 

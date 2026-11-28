@@ -54,7 +54,7 @@ describe("a person whose name looks like a token", () => {
         for (const name of ["Mallory (API token)", "  mallory (api TOKEN) ", "API agent", "api Agent", "Flow Agent", "flow agent · City pages script"]) {
             expect(() => assertPersonName(name), name).toThrow(/reserved/);
         }
-        for (const name of ["Alice Editor", "Agent Smith", "Api Agentson", "Token (API tokens)", "", null, undefined]) {
+        for (const name of ["Alice Editor", "Agent Smith", "Api Agentson", "Flow Agentson", "Token (API tokens)", "", null, undefined]) {
             expect(() => assertPersonName(name), String(name)).not.toThrow();
         }
     });
@@ -65,6 +65,7 @@ describe("a person whose name looks like a token", () => {
         expect(stripReservedName("API agent")).toBeNull();
         expect(stripReservedName("Flow Agent")).toBeNull();
         expect(stripReservedName(" Alice ")).toBe("Alice");
+        expect(stripReservedName("Flow Agentson")).toBe("Flow Agentson");
         expect(stripReservedName(null)).toBeNull();
     });
 

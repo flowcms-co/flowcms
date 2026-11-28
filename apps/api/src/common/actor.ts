@@ -17,10 +17,13 @@ export const storedTokenName = (tokenName: string): string => `${tokenName}${TOK
 
 const isTokenText = (stored: string | null | undefined): boolean => !!stored && (stored.endsWith(TOKEN_SUFFIX) || stored === UNKNOWN_AGENT);
 
+/** The agent name alone, or followed by a space or "·": "Flow Agentson" is a person. */
+const AGENT_PREFIX = new RegExp(`^${AGENT_NAME}(?![^\\s·])`, "i");
+
 /** Names a person can't take: each reads as a token where a row keeps only the text. */
 function isReservedName(name: string): boolean {
     const n = name.trim().toLowerCase();
-    return n.endsWith(TOKEN_SUFFIX.trim().toLowerCase()) || n === UNKNOWN_AGENT.toLowerCase() || n.startsWith(AGENT_NAME.toLowerCase());
+    return n.endsWith(TOKEN_SUFFIX.trim().toLowerCase()) || n === UNKNOWN_AGENT.toLowerCase() || AGENT_PREFIX.test(n);
 }
 
 /** For a name typed into Studio: refuse a reserved one. */
