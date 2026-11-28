@@ -49,6 +49,12 @@ export class SeoAuditController {
         return this.audit.issues(user.workspaceId);
     }
 
+    /** The audit run in progress, if any: one cache read, for a page that is watching a run it did not start. */
+    @Get("run")
+    async runState(@CurrentUser() user: AuthUser) {
+        return { run: await this.audit.runState(user.workspaceId) };
+    }
+
     /** Run the deterministic audit across all published pages (change-detected). */
     @Post("run")
     run(@CurrentUser() user: AuthUser) {

@@ -62,6 +62,8 @@ type IssuesResult = {
     run?: RunState | null;
     /** No snapshot yet: the first build is running; ask again shortly. */
     building?: boolean;
+    /** Something changed since the snapshot was built (an ignore, an applied fix); a newer one is being built. */
+    stale?: boolean;
     freshness?: Freshness;
     coverage?: { duplicates: Coverage; links: Coverage };
     nonPageTypes?: { id: string; name: string; published: number; hasPattern: boolean }[];
@@ -188,8 +190,11 @@ const Optimizer = () => {
         try {
             const d = await api<IssuesResult>("/seo/scan/issues");
             setData(d);
-            const snap = readSnap();
-            if (snap) {
+            // A snapshot that is still being built has no counts to compare with or remember.
+            const snap = d.building ? null : readSnap();
+            if (d.building) {
+                // nothing to seed yet
+            } else if (snap) {
                 setDeltas({
                     pages: d.counts.pages - snap.counts.pages,
                     total: d.counts.total - snap.counts.total,
@@ -233,14 +238,30 @@ const Optimizer = () => {
         wasActive.current = runJobActive;
     }, [runJobActive]);
 
-    // No snapshot yet (a fresh workspace, or it expired): the API is building the first
-    // one. Ask again shortly; this is not a poll during a run.
+    // No snapshot yet (a fresh workspace, or it expired), or one that an ignore or a fix
+    // made stale: the API is building the next. Ask again shortly; this is not a poll
+    // during a run.
     const building = !!data?.building;
+    const stale = !!data?.stale;
     useEffect(() => {
-        if (!building) return;
-        const t = setTimeout(() => void load(), 3000);
+        if (!building && !stale) return;
+        const t = setTimeout(() => void load(), building ? 3000 : 5000);
         return () => clearTimeout(t);
-    }, [building, data]);
+    }, [building, stale, data]);
+
+    // A run this browser did not start (a teammate, a deploy signal) sends no job updates
+    // here: watch its one cache entry, not the issue set, and reload when it ends.
+    const foreignRun = !!data?.run && !runJob;
+    useEffect(() => {
+        if (!foreignRun) return;
+        const t = setInterval(() => {
+            void api<{ run: RunState | null }>("/seo/scan/run").then(({ run }) => {
+                if (!run) void load();
+                else setData((d) => (d ? { ...d, run } : d));
+            }).catch(() => undefined);
+        }, 10_000);
+        return () => clearInterval(t);
+    }, [foreignRun]);
 
     // Pause, resume or cancel the run in progress, then show its new state.
     const controlRun = async (action: "pause" | "resume" | "cancel") => {
