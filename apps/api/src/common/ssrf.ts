@@ -171,7 +171,7 @@ export async function assertPublicEndpoint(raw: string, what: string): Promise<v
 export async function safeFetch(
     raw: string,
     init: RequestInit = {},
-    opts: { timeoutMs?: number; maxRedirects?: number } = {},
+    opts: { timeoutMs?: number; maxRedirects?: number; maxBytes?: number } = {},
 ) {
     const timeoutMs = opts.timeoutMs ?? 10_000;
     const maxRedirects = opts.maxRedirects ?? 0;
@@ -216,7 +216,10 @@ export async function safeFetch(
         // empty stream (the bug that made every safeFetch response come back blank).
         // Return a standard Response so callers' res.json()/res.text()/res.ok work.
         try {
+            // A body over the cap is refused, not truncated (the caller reads whole files or none).
+            if (opts.maxBytes && Number(res.headers.get("content-length")) > opts.maxBytes) throw new Error("Response too large");
             const buf = await res.arrayBuffer();
+            if (opts.maxBytes && buf.byteLength > opts.maxBytes) throw new Error("Response too large");
             const headers = new Headers(res.headers as unknown as Headers);
             // The buffer is already-decoded bytes; drop framing headers that would
             // misdescribe it (content-encoding/length) so downstream decode is clean.

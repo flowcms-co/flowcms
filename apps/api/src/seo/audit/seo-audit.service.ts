@@ -308,7 +308,7 @@ export class SeoAuditService {
             }),
         );
         // The site's own change signal. One or a few requests, only when there is something to compare with.
-        const lastmod = site && mode === "changed" && rows.some((r) => r.fetchedAt) ? await this.seo.sitemapLastmod(site).catch(() => new Map<string, Date>()) : undefined;
+        const lastmod = site && mode === "changed" && rows.some((r) => r.fetchedAt) ? await this.seo.sitemapLastmod(site, await this.sitePages.crawlRate(workspaceId)).catch(() => new Map<string, Date>()) : undefined;
         const actions = planRun(pages, rowById, { mode, lastmod, hasSite: !!site });
         return { pages, site, rowById, actions };
     }

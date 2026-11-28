@@ -44,6 +44,9 @@ const round = (n: number, d = 1) => {
  *  object type (not bare `any`) so callers' Promise.all tuples stay intact, while
  *  member access stays permissive (matching the pre-cache-refactor behaviour). */
 type SeoCacheResult = Record<string, any>;
+/** Largest sitemap file read whole, and how many child sitemaps of an index. */
+const SITEMAP_MAX_BYTES = 50_000_000;
+const SITEMAP_CHILDREN = 20;
 type FetchedHtml = { url: string; ok: boolean; status: number; html: string; retryAfter?: number; rateLimit?: RateLimit; etag?: string; lastModified?: string; xRobots?: string };
 
 @Injectable()
@@ -830,12 +833,11 @@ export class SeoService {
         try { return this.gate.rateOf(new URL(site).host, rate); } catch { return rate.start; }
     }
 
-    /** <lastmod> by site path from the sitemap (and up to 3 child sitemaps): the
-     *  site's own signal that a page changed. Empty when it publishes none. */
-    async sitemapLastmod(site: string): Promise<Map<string, Date>> {
-        const root = await this.fetchText(`${site.replace(/\/+$/, "")}/sitemap.xml`);
-        let xmls = [root.text];
-        if (/<sitemapindex/i.test(root.text)) xmls = (await Promise.all(sitemapLocs(root.text).slice(0, 3).map((u) => this.fetchText(u)))).map((c) => c.text);
+    /** <lastmod> by site path from the sitemap (and its child sitemaps): the site's own
+     *  signal that a page changed. Empty when it publishes none. Whole files, one at a
+     *  time, through the same gate as page requests. */
+    async sitemapLastmod(site: string, rate: Rate = DEFAULT_RATE): Promise<Map<string, Date>> {
+        const xmls = await this.sitemapTexts(`${site.replace(/\/+$/, "")}/sitemap.xml`, rate);
         const out = new Map<string, Date>();
         for (const { loc, lastmod } of xmls.flatMap(sitemapLastmods)) for (const path of toPaths([loc])) out.set(path, lastmod);
         return out;
@@ -942,7 +944,7 @@ export class SeoService {
         }
     }
 
-    /** Fetch a small text file (robots/sitemap/llms) from a URL. */
+    /** Fetch a small text file (robots/llms) from a URL. */
     private async fetchText(url: string): Promise<{ ok: boolean; status: number; text: string }> {
         try {
             const res = await safeFetch(
@@ -957,23 +959,43 @@ export class SeoService {
         }
     }
 
+    /** One sitemap file, read whole (up to SITEMAP_MAX_BYTES) through the host gate. */
+    private fetchSitemap(url: string, rate: Rate): Promise<{ ok: boolean; status: number; text: string; retryAfter?: number; rateLimit?: RateLimit }> {
+        let host = url;
+        try { host = new URL(url).host; } catch { /* fetched and reported as unreachable below */ }
+        return politeRequest(this.gate, host, rate, async () => {
+            try {
+                const res = await safeFetch(url, { headers: { "User-Agent": CRAWLER_UA } }, { timeoutMs: 20_000, maxRedirects: 3, maxBytes: SITEMAP_MAX_BYTES });
+                return {
+                    ok: res.ok, status: res.status, text: res.ok ? await res.text() : "",
+                    retryAfter: retryAfterMs(res.headers.get("retry-after"), Date.now()),
+                    rateLimit: rateLimitOf((n) => res.headers.get(n), Date.now()),
+                };
+            } catch {
+                return { ok: false, status: 0, text: "" };
+            }
+        });
+    }
+
+    /** The sitemap's text, or for an index the text of each child file, fetched one at a time. */
+    private async sitemapTexts(url: string, rate: Rate): Promise<string[]> {
+        const root = await this.fetchSitemap(url, rate);
+        if (!/<sitemapindex/i.test(root.text)) return [root.text];
+        const out: string[] = [];
+        for (const u of sitemapLocs(root.text).slice(0, SITEMAP_CHILDREN)) out.push((await this.fetchSitemap(u, rate)).text);
+        return out;
+    }
+
     /** Check the site-root SEO/AEO files: robots.txt, sitemap.xml, llms.txt. */
-    private async rootFiles(site: string) {
+    private async rootFiles(site: string, rate: Rate = DEFAULT_RATE) {
         const root = site.endsWith("/") ? site : `${site}/`;
-        const [robots, sitemap, llms] = await Promise.all([
-            this.fetchText(`${root}robots.txt`),
-            this.fetchText(`${root}sitemap.xml`),
-            this.fetchText(`${root}llms.txt`),
-        ]);
+        const [robots, llms] = await Promise.all([this.fetchText(`${root}robots.txt`), this.fetchText(`${root}llms.txt`)]);
+        const sitemapFiles = await this.sitemapTexts(`${root}sitemap.xml`, rate);
+        const sitemap = { ok: sitemapFiles.some((t) => t), text: sitemapFiles.join("\n") };
         const aiBots = ["gptbot", "perplexitybot", "claudebot", "google-extended", "ccbot", "oai-searchbot"];
         // "blocked" = an AI bot is explicitly disallowed everywhere.
         const blocksAiBots = aiBots.some((b) => new RegExp(`user-agent:\\s*${b}[\\s\\S]*?disallow:\\s*/\\s`, "i").test(robots.text + "\n"));
-        // A sitemap index lists child sitemaps: read the first few for page URLs.
-        let locs = sitemapLocs(sitemap.text);
-        if (/<sitemapindex/i.test(sitemap.text)) {
-            const children = await Promise.all(locs.slice(0, 3).map((u) => this.fetchText(u)));
-            locs = children.flatMap((c) => sitemapLocs(c.text));
-        }
+        const locs = sitemapFiles.flatMap(sitemapLocs);
         return {
             robots: { present: robots.ok, hasSitemapRef: /sitemap:\s*http/i.test(robots.text), blocksAiBots },
             sitemap: { present: sitemap.ok, urls: locs.length },
@@ -1064,7 +1086,7 @@ export class SeoService {
         if (!site) return { hasData: false, reason: "no-site" };
 
         const [{ locs, ...files }, pageMap, mapped] = await Promise.all([
-            this.rootFiles(site),
+            this.rootFiles(site, await this.sitePages.crawlRate(workspaceId)),
             this.gscDimension(workspaceId, "page"),
             this.sitePages.pages(workspaceId).catch(() => []),
         ]);
