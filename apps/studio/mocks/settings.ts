@@ -105,6 +105,7 @@ export const notificationPrefs = [
     { id: "n3", label: "Comments & mentions", on: true },
     { id: "n4", label: "Weekly SEO digest", on: false },
     { id: "n5", label: "AI generation completed", on: false },
+    { id: "n6", label: "Weekly internal link opportunities email", on: true },
 ];
 
 export const apiEndpoints = [

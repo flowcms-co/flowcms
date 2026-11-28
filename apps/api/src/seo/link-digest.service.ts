@@ -13,8 +13,8 @@ import { DIGEST_HREF, DIGEST_KEY, DIGEST_TYPE, linkDigestVars } from "./link-dig
 const WEEK_MS = 6 * 86400_000;
 const MONDAY = 1;
 const SEND_FROM_HOUR_UTC = 9;
-// The user setting "Weekly SEO digest" (Settings > Profile). Only an explicit off skips a member.
-const USER_DIGEST_PREF = "n4";
+// The user setting "Weekly internal link opportunities email" (Settings > Profile), on by default. Only an explicit off skips a member.
+const USER_DIGEST_PREF = "n6";
 const TICK_MS = 60 * 60 * 1000; // hourly, like DigestScheduler
 const RECIPIENT_ROLES = new Set(["super_admin", "admin", "search_strategist"]);
 

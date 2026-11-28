@@ -75,7 +75,7 @@ describe("weekly link digest", () => {
     });
 
     it("skips a member who turned the weekly SEO digest off, but still notifies them in the app", async () => {
-        const { svc, mail, notifications } = make({ prefs: { u1: { n4: false } } });
+        const { svc, mail, notifications } = make({ prefs: { u1: { n6: false } } });
         await svc.run(NOW);
         expect(mail.sendTemplate.mock.calls.map((c: any[]) => c[2])).toEqual(["b@x.com", "c@x.com"]);
         expect((notifications.createMany.mock.calls[0] as any[])[1]).toEqual(["u1", "u2", "u3"]);
