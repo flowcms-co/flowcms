@@ -28,7 +28,11 @@ export class CacheService {
     }
 
     async set(key: string, value: unknown, ttlSec: number): Promise<void> {
-        const raw = JSON.stringify(value);
+        return this.setRaw(key, JSON.stringify(value), ttlSec);
+    }
+
+    /** Store a value already serialized (a big one, stringified in slices so it does not hold the event loop). */
+    async setRaw(key: string, raw: string, ttlSec: number): Promise<void> {
         if (this.redis.enabled && this.redis.client) {
             await this.redis.client.set(key, raw, "EX", ttlSec).catch(() => undefined);
             return;

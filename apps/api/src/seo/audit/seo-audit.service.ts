@@ -34,6 +34,7 @@ import { SeoService } from "../seo.service";
 import { AssetsService } from "../../assets/assets.service";
 import { SimilarityService, type AuditCluster } from "../similarity/similarity.service";
 import { openHeavy, type Heavy } from "./audit-heavy";
+import { stringifyChunked } from "../../common/chunked-json";
 
 /** Synthetic task scope for a full-page L1 audit row. */
 const PAGE = "page";
@@ -721,7 +722,8 @@ export class SeoAuditService {
             // same millisecond as this start cannot read as newer than the build that already covers it.
             const builtAt = Math.max(Date.now(), ((await this.cache.get<number>(this.staleKey(workspaceId))) ?? 0) + 1);
             const result = await this.buildIssueSet(workspaceId);
-            await this.cache.set(this.snapKey(workspaceId), { builtAt, result } satisfies Snapshot, SNAPSHOT_TTL);
+            // Stringified in slices: at 20,000 pages the snapshot is 13 MB, a 100 ms block for JSON.stringify.
+            await this.cache.setRaw(this.snapKey(workspaceId), await stringifyChunked({ builtAt, result } satisfies Snapshot), SNAPSHOT_TTL);
         })()
             .catch((e: unknown) => this.logger.warn(`Issue set build failed for ${workspaceId}: ${e instanceof Error ? e.message : String(e)}`))
             .finally(() => this.builds.delete(workspaceId));
