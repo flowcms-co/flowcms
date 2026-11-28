@@ -132,7 +132,7 @@ describe("audit fetch prefix", () => {
 
 describe("audit fetch prefix: the setting and the audit run", () => {
     function workspace(row: Record<string, any> = {}) {
-        const state: Record<string, any> = { id: "w", name: "W", slug: "w", locales: ["en"], defaultLocale: "en", onboardedAt: null, seoLearnedRate: { "example.com": 1.4 }, ...row };
+        const state: Record<string, any> = { id: "w", name: "W", slug: "w", locales: ["en"], defaultLocale: "en", onboardedAt: null, seoLearnedRate: { "example.com": 1.4, "example.com@at": Date.now() - 3600_000 }, ...row };
         const prisma = { workspace: { findUniqueOrThrow: async () => state, findUnique: async () => state, update: async ({ data }: any) => Object.assign(state, Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v && typeof v === "object" && v.constructor?.name === "DbNull" ? null : v]))) } };
         return { ctrl: new WorkspaceController(prisma as any), state, prisma };
     }
@@ -158,8 +158,18 @@ describe("audit fetch prefix: the setting and the audit run", () => {
     it("reaches the fetcher from the stored setting, with a learned ceiling per host", async () => {
         const { prisma } = workspace({ seoFetchPrefixEnc: encryptSecret(PREFIX), seoCrawlRps: 1, seoCrawlMaxRps: 10 });
         const rate = await new SitePagesService(prisma as any).crawlRate("w");
-        expect(rate).toMatchObject({ start: 1, max: 10, prefix: PREFIX, learned: { "example.com": 1.4 } });
+        // The row stores 1 and 10; every site starts at 2 and never goes above 3.
+        expect(rate).toMatchObject({ start: 2, max: 3, prefix: PREFIX, learned: { "example.com": 1.4 } });
         expect(rate.epoch).not.toContain(KEY);
+    });
+
+    it("clamps any stored rate to 3, keeps a deliberate rate under 1, and forgets a learned ceiling after 7 days", async () => {
+        const rateOf = async (row: Record<string, unknown>) => new SitePagesService(workspace(row).prisma as any).crawlRate("w");
+        expect(await rateOf({ seoCrawlRps: 8, seoCrawlMaxRps: 10 })).toMatchObject({ start: 3, max: 3 });
+        expect(await rateOf({ seoCrawlRps: 2.5, seoCrawlMaxRps: 2.6 })).toMatchObject({ start: 2.5, max: 2.6 });
+        expect(await rateOf({ seoCrawlRps: 0.5, seoCrawlMaxRps: 10 })).toMatchObject({ start: 0.5, max: 3 });
+        const day = 86_400_000;
+        expect((await rateOf({ seoLearnedRate: { "a.com": 1, "a.com@at": Date.now() - 8 * day, "b.com": 1, "b.com@at": Date.now() - 6 * day, "old.com": 1 } })).learned).toEqual({ "b.com": 1 });
     });
 
     it("the audit stores and reports real URLs, and nothing about the run carries the prefix", async () => {

@@ -163,6 +163,45 @@ export async function assertPublicEndpoint(raw: string, what: string): Promise<v
     }
 }
 
+type Pinned = { address: string; family: number };
+function pinnedAgent(pinned: Pinned, connections?: number): Agent {
+    return new Agent({
+        ...(connections ? { connections } : {}),
+        connect: {
+            // Pin DNS to the validated IP. `any`-typed to satisfy undici's LookupFunction
+            // overloads (single-address vs all:[] callback forms).
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            lookup: (_hostname: string, options: any, cb: any) => {
+                if (options && options.all) cb(null, [{ address: pinned.address, family: pinned.family }]);
+                else cb(null, pinned.address, pinned.family);
+            },
+        },
+    });
+}
+
+/**
+ * Keep-alive for one run: one connection per host, reused by the requests of that run.
+ * It changes nothing about the checks: every request still resolves its host and
+ * validates every address against the private ranges first, and the connection is reused
+ * only when the host still resolves to the IP it is pinned to (a different answer gets a
+ * new pinned connection; a private one is refused before any agent is looked at).
+ */
+export class FetchSession {
+    private readonly agents = new Map<string, { agent: Agent; ip: string }>();
+    agentFor(host: string, pinned: Pinned): Agent {
+        const hit = this.agents.get(host);
+        if (hit && hit.ip === pinned.address) return hit.agent;
+        if (hit) void hit.agent.destroy();
+        const agent = pinnedAgent(pinned, 1);
+        this.agents.set(host, { agent, ip: pinned.address });
+        return agent;
+    }
+    close() {
+        for (const { agent } of this.agents.values()) void agent.destroy();
+        this.agents.clear();
+    }
+}
+
 /**
  * fetch() hardened against SSRF: validates the URL, PINS the connection to the
  * already-validated IP (no re-resolution → no DNS rebinding), enforces a timeout,
@@ -171,7 +210,7 @@ export async function assertPublicEndpoint(raw: string, what: string): Promise<v
 export async function safeFetch(
     raw: string,
     init: RequestInit = {},
-    opts: { timeoutMs?: number; maxRedirects?: number; maxBytes?: number } = {},
+    opts: { timeoutMs?: number; maxRedirects?: number; maxBytes?: number; session?: FetchSession } = {},
 ) {
     const timeoutMs = opts.timeoutMs ?? 10_000;
     const maxRedirects = opts.maxRedirects ?? 0;
@@ -180,17 +219,7 @@ export async function safeFetch(
     for (let hop = 0; ; hop++) {
         const { url, addresses } = await resolveValidated(target);
         const pinned = addresses[0]; // every address was validated; connect to this one only
-        const agent = new Agent({
-            connect: {
-                // Pin DNS to the validated IP. `any`-typed to satisfy undici's LookupFunction
-                // overloads (single-address vs all:[] callback forms).
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                lookup: (_hostname: string, options: any, cb: any) => {
-                    if (options && options.all) cb(null, [{ address: pinned.address, family: pinned.family }]);
-                    else cb(null, pinned.address, pinned.family);
-                },
-            },
-        });
+        const agent = opts.session ? opts.session.agentFor(url.host, pinned) : pinnedAgent(pinned);
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         let res;
@@ -199,14 +228,14 @@ export async function safeFetch(
             res = await undiciFetch(url.toString(), { ...(init as any), redirect: "manual", signal: controller.signal, dispatcher: agent });
         } catch (e) {
             clearTimeout(timer);
-            void agent.destroy();
+            if (!opts.session) void agent.destroy();
             throw e;
         }
 
         const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
         if (location && hop < maxRedirects) {
             clearTimeout(timer);
-            void agent.destroy(); // headers already read; body of a redirect is unused
+            if (!opts.session) void agent.destroy(); // headers already read; body of a redirect is unused
             target = new URL(location, url).toString();
             continue;
         }
@@ -228,7 +257,7 @@ export async function safeFetch(
             return new Response(buf, { status: res.status, statusText: res.statusText, headers });
         } finally {
             clearTimeout(timer);
-            void agent.destroy();
+            if (!opts.session) void agent.destroy();
         }
     }
 }

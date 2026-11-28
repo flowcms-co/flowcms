@@ -5,7 +5,7 @@ import { fieldsOf } from "../content/entry-validation";
 import { placeholdersIn, resolvePlaceholders } from "../content/slug-pattern";
 import { createHash } from "node:crypto";
 import { decryptSecret } from "@flowcms/shared";
-import { DEFAULT_RATE, clampRps, type Rate } from "./polite";
+import { DEFAULT_RATE, LEARNED_TTL_MS, RATE_CEILING, RATE_START, clampRps, type Rate } from "./polite";
 
 export type SitePage = {
     id: string;
@@ -69,6 +69,19 @@ export const absoluteUrl = (site: string, path: string) => `${site.replace(/\/+$
  * The workspace's public site: its URL and which entries are pages on it, at which
  * path. One place so the audit, the crawler, internal links and "View live" agree.
  */
+/** The learned ceilings younger than LEARNED_TTL_MS (the row keeps `host` and `host@at`); older or untimed ones are ignored. */
+function freshCeilings(raw: unknown): Record<string, number> | undefined {
+    if (!raw || typeof raw !== "object") return undefined;
+    const row = raw as Record<string, number>;
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(row)) {
+        if (k.endsWith("@at") || typeof v !== "number") continue;
+        const at = row[`${k}@at`];
+        if (typeof at === "number" && Date.now() - at < LEARNED_TTL_MS) out[k] = v;
+    }
+    return out;
+}
+
 /** Entries read per query when loading every page. */
 const PAGE_CHUNK = 1000;
 
@@ -94,8 +107,11 @@ export class SitePagesService {
     /** The rate the audit and crawler start at, and the most they may adapt up to. */
     async crawlRate(workspaceId: string): Promise<Rate> {
         const ws = await this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { seoCrawlRps: true, seoCrawlMaxRps: true, seoLearnedRate: true, seoFetchPrefixEnc: true } });
-        const start = clampRps(ws?.seoCrawlRps);
-        const max = Math.max(start, clampRps(ws?.seoCrawlMaxRps, DEFAULT_RATE.max));
+        // Polite for every site: start at 2 requests a second, never above 3, whatever the row
+        // stores (its defaults are 1 and 10). A deliberate setting under 1 is kept.
+        const stored = clampRps(ws?.seoCrawlRps);
+        const start = stored < 1 ? stored : Math.min(RATE_CEILING, Math.max(RATE_START, stored));
+        const max = Math.min(RATE_CEILING, Math.max(start, clampRps(ws?.seoCrawlMaxRps, DEFAULT_RATE.max)));
         const prefix = ws?.seoFetchPrefixEnc ? decryptSecret(ws.seoFetchPrefixEnc) : undefined;
         return {
             start,
@@ -103,7 +119,7 @@ export class SitePagesService {
             prefix,
             // A ceiling was learned for one maximum and one fetch path; either changing voids it.
             epoch: `${max}|${ws?.seoFetchPrefixEnc ? createHash("sha256").update(ws.seoFetchPrefixEnc).digest("hex").slice(0, 8) : "direct"}`,
-            learned: (ws?.seoLearnedRate ?? undefined) as Record<string, number> | undefined,
+            learned: freshCeilings(ws?.seoLearnedRate),
             onLearn: (host, rps) => void this.rememberCeiling(workspaceId, host, rps).catch(() => undefined),
         };
     }
@@ -111,7 +127,8 @@ export class SitePagesService {
     /** Store the ceiling a host taught us, so later runs start below it. */
     private async rememberCeiling(workspaceId: string, host: string, rps: number) {
         const ws = await this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { seoLearnedRate: true } });
-        const learned = { ...((ws?.seoLearnedRate ?? {}) as Record<string, number>), [host]: Math.round(rps * 100) / 100 };
+        // Each ceiling carries the time it was learned, so it can expire.
+        const learned = { ...((ws?.seoLearnedRate ?? {}) as Record<string, number>), [host]: Math.round(rps * 100) / 100, [`${host}@at`]: Date.now() };
         await this.prisma.workspace.update({ where: { id: workspaceId }, data: { seoLearnedRate: learned } });
     }
 

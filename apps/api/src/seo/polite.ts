@@ -9,6 +9,8 @@
  * Pure: no Nest/Prisma/network.
  */
 
+import type { FetchSession } from "../common/ssrf";
+
 export type Clock = { now(): number; sleep(ms: number): Promise<void> };
 const realClock: Clock = { now: () => Date.now(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
 
@@ -29,8 +31,15 @@ export type Rate = {
     stop?: () => boolean | Promise<boolean>;
     /** Secret path prefix live fetches go through (see fetchTarget). Never logged. */
     prefix?: string;
+    /** One keep-alive connection per host for the run that holds this (see FetchSession). */
+    session?: FetchSession;
 };
-export const DEFAULT_RATE: Rate = { start: 1, max: 10 };
+/** Every site starts here and may speed up to the ceiling, whatever the workspace row stores. */
+export const RATE_START = 2;
+export const RATE_CEILING = 3;
+/** A ceiling learned from a refusal is remembered this long, then probed again. */
+export const LEARNED_TTL_MS = 7 * 24 * 3600 * 1000;
+export const DEFAULT_RATE: Rate = { start: RATE_START, max: RATE_CEILING };
 const MIN_RPS = 0.1;
 /** A workspace's requests-per-second setting, clamped to a sane range. */
 export const clampRps = (v: unknown, fallback = DEFAULT_RATE.start): number => {

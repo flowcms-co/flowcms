@@ -4,7 +4,7 @@ import { decryptSecret, encryptSecret } from "@flowcms/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AiService } from "../ai/ai.service";
 import { KnowledgeService, SEO_LEARN_START, SEO_LEARN_END } from "../knowledge/knowledge.service";
-import { safeFetch } from "../common/ssrf";
+import { FetchSession, safeFetch } from "../common/ssrf";
 import { CacheService } from "../cache/cache.service";
 import { ContentEntriesService } from "../content/content-entries.service";
 import { SitePagesService, absoluteUrl } from "./site-pages.service";
@@ -846,7 +846,7 @@ export class SeoService {
     private fetchHtml(url: string, rate: Rate = DEFAULT_RATE, validators?: { etag?: string; lastModified?: string }): Promise<FetchedHtml> {
         let host = url;
         try { host = new URL(url).host; } catch { /* fetched and reported as unreachable below */ }
-        return politeRequest(this.gate, host, rate, () => this.fetchHtmlNow(url, validators, rate.prefix));
+        return politeRequest(this.gate, host, rate, () => this.fetchHtmlNow(url, validators, rate.prefix, rate.session));
     }
 
     /** When requests to a site resume, while it is held after the site refused. */
@@ -907,7 +907,7 @@ export class SeoService {
      *  understood as the real URL it stands for (and requested through the prefix
      *  again), while a redirect that leaves the prefix is followed as it is. The
      *  prefix never reaches the returned HTML, the result, or a log line. */
-    private async fetchHtmlNow(url: string, validators?: { etag?: string; lastModified?: string }, prefix?: string): Promise<FetchedHtml> {
+    private async fetchHtmlNow(url: string, validators?: { etag?: string; lastModified?: string }, prefix?: string, session?: FetchSession): Promise<FetchedHtml> {
         try {
             // Conditional request: a 304 costs the site almost nothing and us no parsing.
             const conditional: Record<string, string> = {};
@@ -919,7 +919,7 @@ export class SeoService {
                 // SSRF-guarded: each hop is validated against private ranges. 8s timeout.
                 // The prefix only ever applies on the site's own origin.
                 const target = new URL(real).origin === origin ? fetchTarget(real, prefix) : real;
-                const res = await safeFetch(target, { headers: { "User-Agent": CRAWLER_UA, ...conditional } }, { timeoutMs: 8000, maxRedirects: 0 });
+                const res = await safeFetch(target, { headers: { "User-Agent": CRAWLER_UA, ...conditional } }, { timeoutMs: 8000, maxRedirects: 0, session });
                 const location = res.status >= 300 && res.status < 400 && res.status !== 304 ? res.headers.get("location") : null;
                 if (location && hop < 3) {
                     real = realUrl(new URL(location, target).toString(), prefix);
@@ -965,7 +965,7 @@ export class SeoService {
         try { host = new URL(url).host; } catch { /* fetched and reported as unreachable below */ }
         return politeRequest(this.gate, host, rate, async () => {
             try {
-                const res = await safeFetch(url, { headers: { "User-Agent": CRAWLER_UA } }, { timeoutMs: 20_000, maxRedirects: 3, maxBytes: SITEMAP_MAX_BYTES });
+                const res = await safeFetch(url, { headers: { "User-Agent": CRAWLER_UA } }, { timeoutMs: 20_000, maxRedirects: 3, maxBytes: SITEMAP_MAX_BYTES, session: rate.session });
                 return {
                     ok: res.ok, status: res.status, text: res.ok ? await res.text() : "",
                     retryAfter: retryAfterMs(res.headers.get("retry-after"), Date.now()),
@@ -1104,7 +1104,7 @@ export class SeoService {
 
         // Two in flight at most; the gate spaces them to the workspace's crawl rate.
         const rate = await this.sitePages.crawlRate(workspaceId);
-        const fetched = await mapLimit(urls, 4, (u) => this.fetchHtml(u, rate));
+        const fetched = await mapLimit(urls, 2, (u) => this.fetchHtml(u, rate));
         // Non-200 responses are reported, never audited: a 403 or 404 page would
         // otherwise show up as "missing canonical, missing H1".
         // Where the site itself says a page should be found: its sitemap, its

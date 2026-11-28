@@ -249,7 +249,7 @@ describe("HostGate", () => {
         expect(rateLimitOf(headers({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1700000060" }), 1_700_000_000_000)).toEqual({ remaining: 0, resetMs: 60_000 });
         expect(rateLimitOf(headers({ ratelimit: "limit=100, remaining=40, reset=10" }), 0)).toEqual({ remaining: 40, resetMs: 10_000 });
         expect(rateLimitOf(headers({}), 0)).toBeUndefined();
-        expect([clampRps(undefined), clampRps(50), clampRps(0.01), clampRps(2)]).toEqual([1, 10, 0.1, 2]);
+        expect([clampRps(undefined), clampRps(50), clampRps(0.01), clampRps(2)]).toEqual([2, 10, 0.1, 2]);
         expect([429, 500, 503, 0].every(isTransient)).toBe(true);
         expect([200, 304, 403, 404].some(isTransient)).toBe(false);
     });
