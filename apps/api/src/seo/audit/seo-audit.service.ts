@@ -878,7 +878,8 @@ export class SeoAuditService {
             }
             return s;
         };
-        const textById = new Map(entryMeta.map((e) => [e.id, e.text.toLowerCase()]));
+        // Only the number of question marks is read from a page body here, so count them once, not a lowercased copy of every body.
+        const questionsById = new Map(entryMeta.map((e) => { let n = 0; for (let i = e.text.indexOf("?"); i >= 0 && n < 3; i = e.text.indexOf("?", i + 1)) n++; return [e.id, n] as const; }));
         const schemaPages: Record<"article" | "faq" | "org" | "service", IssuePage[]> = { article: [], faq: [], org: [], service: [] };
         let seen = 0;
         for (const e of indexable) {
@@ -892,12 +893,11 @@ export class SeoAuditService {
             const live = liveById.get(e.id);
             if (siteUrl && live?.status !== 200) continue;
             const have = live?.status === 200 ? new Set(live.ldTypes.map((t) => t.toLowerCase())) : schemaTypesOf(d);
-            const text = textById.get(e.id) ?? "";
             const hay = `${slug} ${title.toLowerCase()}`;
             const isHome = url === "/" || slug === "home";
             const isOrgPage = isHome || /^(about|contact|team|company|careers)/.test(slug);
             const isService = /(service|pricing|solution|capabilit|what-we-do|offering|package)/.test(hay);
-            const looksFaq = /\bfaq\b|frequently asked/.test(hay) || (text.match(/\?/g) || []).length >= 3;
+            const looksFaq = /\bfaq\b|frequently asked/.test(hay) || (questionsById.get(e.id) ?? 0) >= 3;
             if (expectsArticle({ pageType: e.pageType, jsonLd: e.typeJsonLd }) && missingArticle(have))
                 schemaPages.article.push({ id: e.id, url, title, schemaType: "Article", priority: /\/blog\//.test(url) ? "high" : "med" });
             if (looksFaq && !have.has("faqpage"))
