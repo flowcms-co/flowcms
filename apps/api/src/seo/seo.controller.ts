@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Put, Query, UseGuards } from "@nestjs/common";
-import { Type } from "class-transformer";
-import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Max, Min, ValidateNested } from "class-validator";
+import { Transform, Type } from "class-transformer";
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from "class-validator";
 import { PERMISSIONS } from "@flowcms/shared";
 import { CurrentUser, RequirePermissions } from "../auth/decorators";
 import type { AuthUser } from "../auth/types";
@@ -53,19 +53,21 @@ class FetchPrefixDto {
     @IsOptional() @IsString() prefix?: string;
 }
 
-class BulkLink {
-    @IsString() targetId!: string;
-    @IsString() anchor!: string;
+const trimmed = ({ value }: { value: unknown }) => (typeof value === "string" ? value.trim() : value);
+
+export class BulkLink {
+    @IsString() @MaxLength(64) targetId!: string;
+    @Transform(trimmed) @IsString() @IsNotEmpty() @MaxLength(200) anchor!: string;
 }
 
-class ApplyLinksDto {
-    @IsString() sourceId!: string;
-    @IsArray() @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => BulkLink) links!: BulkLink[];
+export class ApplyLinksDto {
+    @IsString() @MaxLength(64) sourceId!: string;
+    @IsArray() @ArrayMaxSize(500) @ValidateNested({ each: true }) @Type(() => BulkLink) links!: BulkLink[];
 }
 
 class DismissLinkDto {
-    @IsString() sourceId!: string;
-    @IsString() targetId!: string;
+    @IsString() @MaxLength(64) sourceId!: string;
+    @IsString() @MaxLength(64) targetId!: string;
 }
 
 class LinkSettingsDto {
@@ -76,10 +78,10 @@ class LinkSettingsDto {
     @IsArray() @ArrayMaxSize(500) @IsString({ each: true }) neverPaths!: string[];
 }
 
-class ApplyLinkDto {
-    @IsString() sourceId!: string;
-    @IsString() targetId!: string;
-    @IsString() anchor!: string;
+export class ApplyLinkDto {
+    @IsString() @MaxLength(64) sourceId!: string;
+    @IsString() @MaxLength(64) targetId!: string;
+    @Transform(trimmed) @IsString() @IsNotEmpty() @MaxLength(200) anchor!: string;
 }
 
 @Controller("seo")
@@ -138,6 +140,12 @@ export class SeoController {
         return this.seo.internalLinks(user.workspaceId, await this.license.has("link_assist"));
     }
 
+    /** Just the counts of the same (cached) result, for the Overview card. */
+    @Get("internal-links/count")
+    async internalLinksCount(@CurrentUser() user: AuthUser) {
+        return this.seo.internalLinksCount(user.workspaceId, await this.license.has("link_assist"));
+    }
+
     /** Link Assist settings. Anyone with SEO read sees them; saving needs `link_assist`. */
     @Get("link-assist/settings")
     linkSettings(@CurrentUser() user: AuthUser) {
@@ -155,7 +163,7 @@ export class SeoController {
     @Post("internal-links/apply")
     @RequirePermissions(PERMISSIONS.CONTENT_UPDATE)
     applyInternalLink(@CurrentUser() user: AuthUser, @Body() dto: ApplyLinkDto) {
-        return this.seo.applyInternalLink(user.workspaceId, user.id, dto);
+        return this.seo.applyInternalLink(user.workspaceId, user.id, dto, { role: user.role, permissions: user.role.permissions });
     }
 
     /** Many links on one page in one draft save (Enterprise `link_assist`). */
@@ -164,7 +172,7 @@ export class SeoController {
     @RequireFeature("link_assist")
     @RequirePermissions(PERMISSIONS.CONTENT_UPDATE)
     applyInternalLinks(@CurrentUser() user: AuthUser, @Body() dto: ApplyLinksDto) {
-        return this.seo.applyInternalLinks(user.workspaceId, user.id, dto);
+        return this.seo.applyInternalLinks(user.workspaceId, user.id, dto, { role: user.role, permissions: user.role.permissions });
     }
 
     /** Never offer this link again, in the page, the finder or the weekly email (Enterprise `link_assist`). */

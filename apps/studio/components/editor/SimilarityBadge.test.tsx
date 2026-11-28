@@ -34,4 +34,17 @@ describe("SimilarityBadge", () => {
         await new Promise((r) => setTimeout(r, 900));
         expect(container.textContent).toBe("");
     });
+
+    it("stops posting after a null answer until the slug changes", async () => {
+        api.mockResolvedValue(null);
+        const { rerender } = render(<SimilarityBadge entryId="e1" getDraft={() => ({})} tick={1} scope="a" />);
+        await new Promise((r) => setTimeout(r, 900));
+        expect(api).toHaveBeenCalledTimes(1);
+        rerender(<SimilarityBadge entryId="e1" getDraft={() => ({})} tick={2} scope="a" />);
+        await new Promise((r) => setTimeout(r, 900));
+        expect(api).toHaveBeenCalledTimes(1);
+        rerender(<SimilarityBadge entryId="e1" getDraft={() => ({})} tick={3} scope="b" />);
+        await new Promise((r) => setTimeout(r, 900));
+        expect(api).toHaveBeenCalledTimes(2);
+    });
 });

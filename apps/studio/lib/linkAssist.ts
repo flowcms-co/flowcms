@@ -97,7 +97,7 @@ export const SCAN_DELAY_MS = 400;
  * Underlines phrases that match another page. Decorations only: the document, `getHTML()` and anything saved are untouched.
  * ponytail: rescans the whole open field 400 ms after typing stops (fields are small); scan only changed blocks if one gets huge.
  */
-export function createLinkAssist(o: { getMatcher: () => Matcher | null; getSelfId: () => string | undefined; getMax?: () => number | undefined; onOpen: (hit: Hit | null, view: EditorView) => void }): { extension: AnyExtension; rescanAll: () => void } {
+export function createLinkAssist(o: { getMatcher: () => Matcher | null; getSelfId: () => string | undefined; getMax?: () => number | undefined; onOpen: (hit: Hit | null, view: EditorView, viaKeyboard?: boolean) => void }): { extension: AnyExtension; rescanAll: () => void } {
     const scanners = new Set<() => void>();
     const extension = Extension.create({
         name: "linkAssist",
@@ -124,6 +124,15 @@ export function createLinkAssist(o: { getMatcher: () => Matcher | null; getSelfI
                             o.onOpen(d ? { ...(d.spec as { hit: Hit }).hit, from: d.from, to: d.to } : null, view);
                             return false;
                         },
+                        // Keyboard: Alt+Enter opens the suggestion under the caret (plain Enter stays a new line).
+                        handleKeyDown(view, e) {
+                            if (e.key !== "Enter" || !e.altKey) return false;
+                            const { from, to } = view.state.selection;
+                            const d = linkAssistKey.getState(view.state)?.deco.find(from, to).find((x) => x.from <= from && x.to >= to);
+                            if (!d) return false;
+                            o.onOpen({ ...(d.spec as { hit: Hit }).hit, from: d.from, to: d.to }, view, true);
+                            return true;
+                        },
                     },
                     view(view) {
                         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -137,7 +146,8 @@ export function createLinkAssist(o: { getMatcher: () => Matcher | null; getSelfI
                         scanners.add(later);
                         later();
                         return {
-                            update: (v, prev) => { if (!v.state.doc.eq(prev.doc)) later(); },
+                            // Any edit moves the text under an open suggestion: close it, then rescan.
+                            update: (v, prev) => { if (!v.state.doc.eq(prev.doc)) { o.onOpen(null, v); later(); } },
                             destroy: () => { clearTimeout(timer); scanners.delete(later); },
                         };
                     },

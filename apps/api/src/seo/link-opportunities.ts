@@ -1,5 +1,5 @@
 import { stripTags } from "@flowcms/shared";
-import { linkableHtml } from "./link-edit";
+import { linkableHtml, maskProtected } from "./link-edit";
 import { buildLinkTargets, isNoindex, MAX_PHRASE_WORDS, type LinkTarget, type NeverLink, type PhraseKind } from "./link-targets";
 
 /**
@@ -51,7 +51,7 @@ const MAX_TOTAL = 2000;
 const WEIGHT: Record<LinkKind, number> = { "to-hub": 0, hub: 1, sibling: 2, phrase: 3 };
 const PHRASE_RANK: Record<PhraseKind, number> = { keyword: 0, title: 1, phrase: 2 };
 
-const norm = (p: string) => (p.replace(/[?#].*$/, "").replace(/(.)\/+$/, "$1") || "/").toLowerCase();
+export const norm = (p: string) => (p.replace(/[?#].*$/, "").replace(/(.)\/+$/, "$1") || "/").toLowerCase();
 const WORD = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu;
 /** Words of a text with their offsets. */
 const words = (t: string) => [...t.matchAll(WORD)].map((m) => ({ w: m[0].toLowerCase(), start: m.index!, end: m.index! + m[0].length }));
@@ -73,16 +73,26 @@ export function linkedPaths(htmls: string[], siteHost?: string | null): Set<stri
     return out;
 }
 
-export function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOptions = {}): { opportunities: LinkOpportunity[]; orphans: Orphan[]; unchecked: number; pages: number; total: number; hidden: HiddenLink[] } {
+/** Pages scanned between two yields to the event loop, so a big site never blocks other requests. */
+const YIELD_EVERY = 50;
+const tick = () => new Promise<void>((r) => setImmediate(r));
+
+export async function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOptions = {}): Promise<{ opportunities: LinkOpportunity[]; orphans: Orphan[]; unchecked: number; pages: number; total: number; hidden: HiddenLink[] }> {
     const targets = buildLinkTargets(pages, opts.impressions ?? new Map(), opts.never ?? {});
     const byId = new Map(targets.map((t) => [t.id, t]));
     const layout = new Set([...(opts.layoutPaths ?? [])].map(norm));
 
     // What each page links to now, and how many CMS pages link to each page.
-    const htmlOf = new Map(pages.map((p) => [p.id, linkableHtml(p.data)]));
     const rendered = new Map([...(opts.renderedLinks ?? [])].map(([k, v]) => [norm(k), v]));
+    const htmlOf = new Map<string, string[]>();
     // A page's known outbound links: its CMS text plus what its crawled HTML really links to.
-    const linksOf = new Map(pages.map((p) => [p.id, new Set([...linkedPaths(htmlOf.get(p.id)!, opts.siteHost), ...(rendered.get(norm(p.path)) ?? [])])]));
+    const linksOf = new Map<string, Set<string>>();
+    for (const [i, p] of pages.entries()) {
+        if (i % YIELD_EVERY === YIELD_EVERY - 1) await tick();
+        const h = linkableHtml(p.data);
+        htmlOf.set(p.id, h);
+        linksOf.set(p.id, new Set([...linkedPaths(h, opts.siteHost), ...(rendered.get(norm(p.path)) ?? [])]));
+    }
     const crawled = (id: string) => !!byPath(id) && rendered.has(norm(byPath(id)));
     const pathOf = new Map(pages.map((p) => [norm(p.path), p.id]));
     const pathById = new Map(pages.map((p) => [p.id, p.path]));
@@ -114,12 +124,14 @@ export function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOptions =
     const opps: LinkOpportunity[] = [];
     const paired = new Set<string>();
     const title = new Map(pages.map((p) => [p.id, p.title]));
+    let scanned = 0;
     for (const p of pages) {
+        if (++scanned % YIELD_EVERY === 0) await tick();
         const linked = linksOf.get(p.id)!;
         const used = new Set<string>();
         for (const html of htmlOf.get(p.id)!) {
             // Only unlinked text: an existing link is never offered again.
-            const text = stripTags(html.replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, " ").replace(/&nbsp;/g, " "));
+            const text = stripTags(maskProtected(html).replace(/&nbsp;/g, " "));
             const ws = words(text);
             const found: { from: number; to: number; n: number; key: string }[] = [];
             for (let i = 0; i < ws.length; i++) {

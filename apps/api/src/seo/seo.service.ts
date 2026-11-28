@@ -10,9 +10,10 @@ import { ContentEntriesService } from "../content/content-entries.service";
 import { SitePagesService, absoluteUrl } from "./site-pages.service";
 import { sitemapLastmods, crawlSeeds, mapLimit, parsePsi, pctChange, periods, psiReason, psiUrl, singleFlight, sitemapLocs, speedScore, weightedCtr, weightedPosition, type PsiResult } from "./seo-math";
 import type { LiveFacts } from "./audit/audit-engine";
-import { findLinkOpportunities, linkedPaths } from "./link-opportunities";
+import { findLinkOpportunities, linkedPaths, norm } from "./link-opportunities";
 import { entitySignals, isListingPath, ldNodes, readiness, spreadByType, type LdNode } from "./readiness";
-import { linkMany, type LinkRequest } from "./link-edit";
+import { linkMany, linkableHtml, type LinkRequest } from "./link-edit";
+import type { RoleRules } from "../content/rbac.port";
 import { buildLinkTargets, type LinkTarget } from "./link-targets";
 import { dismissKey, neverOf, parseLinkSettings, withDismissed, type LinkSettings } from "./link-settings";
 import { HostGate, DEFAULT_RATE, fetchTarget, politeRequest, rateLimitOf, realUrl, retryAfterMs, type Rate, type RateLimit } from "./polite";
@@ -23,6 +24,9 @@ import { navHrefs, rankSignal, toPaths } from "./audit/indexing";
 export const CRAWLER_UA = "FlowCMS-SEO-Auditor/1.0 (+https://flowcms.co)";
 
 /** Splits the packed "querypage" dimensionValue. */
+/** How long the finder result is reused per workspace. */
+const LINKS_TTL_SEC = 300;
+
 const PAIR_SEP = String.fromCharCode(1);
 
 
@@ -105,29 +109,33 @@ export class SeoService {
     async saveLinkSettings(workspaceId: string, raw: unknown): Promise<LinkSettings> {
         const cfg = parseLinkSettings(raw);
         // The form does not carry the dismissed pairs or the digest time: keep what is stored.
-        const old = await this.linkSettings(workspaceId);
-        const next = { ...cfg, dismissed: old.dismissed, lastSentAt: old.lastSentAt, weeklyEmail: (raw as { weeklyEmail?: unknown })?.weeklyEmail === undefined ? old.weeklyEmail : cfg.weeklyEmail };
-        await this.prisma.workspace.update({ where: { id: workspaceId }, data: { linkAssistConfig: next } });
+        const weeklyEmail = (raw as { weeklyEmail?: unknown })?.weeklyEmail;
+        const next = await this.patchLinkSettings(workspaceId, (old) => ({ ...cfg, dismissed: old.dismissed, lastSentAt: old.lastSentAt, weeklyEmail: weeklyEmail === undefined ? old.weeklyEmail : cfg.weeklyEmail }));
+        await this.invalidateLinks(workspaceId);
         return next;
     }
 
-    // ponytail: read-modify-write on the JSON, so two dismissals in the same instant can lose one; add a row lock if reviewers ever work in parallel.
-    private async patchLinkSettings(workspaceId: string, patch: (c: LinkSettings) => Partial<LinkSettings>) {
-        const cur = await this.linkSettings(workspaceId);
-        const next = { ...cur, ...patch(cur) };
-        await this.prisma.workspace.update({ where: { id: workspaceId }, data: { linkAssistConfig: next } });
-        return next;
+    /** Read-modify-write of the settings JSON under a row lock, so two writers (two reviewers, the digest) never drop each other's change. */
+    private patchLinkSettings(workspaceId: string, patch: (c: LinkSettings) => Partial<LinkSettings>) {
+        return this.prisma.$transaction(async (tx) => {
+            const rows = await tx.$queryRaw<{ linkAssistConfig: unknown }[]>`SELECT "linkAssistConfig" FROM "Workspace" WHERE "id" = ${workspaceId} FOR UPDATE`;
+            const next = { ...parseLinkSettings(rows[0]?.linkAssistConfig), ...patch(parseLinkSettings(rows[0]?.linkAssistConfig)) };
+            await tx.workspace.update({ where: { id: workspaceId }, data: { linkAssistConfig: next } });
+            return next;
+        });
     }
 
     /** Never offer this source-to-target link again (page, finder and weekly email). */
     async dismissLink(workspaceId: string, sourceId: string, targetId: string) {
         const n = await this.patchLinkSettings(workspaceId, (c) => ({ dismissed: withDismissed(c.dismissed, dismissKey(sourceId, targetId)) }));
+        await this.invalidateLinks(workspaceId);
         return { ok: true, dismissed: n.dismissed.length };
     }
 
     async restoreLink(workspaceId: string, sourceId: string, targetId: string) {
         const key = dismissKey(sourceId, targetId);
         await this.patchLinkSettings(workspaceId, (c) => ({ dismissed: c.dismissed.filter((k) => k !== key) }));
+        await this.invalidateLinks(workspaceId);
         return { ok: true };
     }
 
@@ -136,12 +144,30 @@ export class SeoService {
         return this.patchLinkSettings(workspaceId, () => ({ lastSentAt: iso }));
     }
 
-    /** Site-wide link opportunities (v2): every page, ranked candidates, hub and sibling links, orphans. */
-    async internalLinks(workspaceId: string, useSettings = false) {
+    private linksKey = (workspaceId: string, useSettings: boolean, cachedCrawl: boolean) => `seo:links:${workspaceId}:${useSettings ? "s" : "d"}${cachedCrawl ? "c" : ""}`;
+    /** Drop the cached finder result (after an apply, a dismiss, a restore or a settings save). */
+    invalidateLinks(workspaceId: string) {
+        return this.cache.delByPrefix(`seo:links:${workspaceId}:`);
+    }
+
+    /** Site-wide link opportunities (v2): every page, ranked candidates, hub and sibling links, orphans. Cached 5 minutes per workspace. */
+    internalLinks(workspaceId: string, useSettings = false, cachedCrawl = false) {
+        return this.cache.wrap(this.linksKey(workspaceId, useSettings, cachedCrawl), LINKS_TTL_SEC, () => this.scanLinks(workspaceId, useSettings, cachedCrawl));
+    }
+
+    /** Just the counts, from the cached result, for the Overview card. */
+    async internalLinksCount(workspaceId: string, useSettings = false) {
+        const r = await this.internalLinks(workspaceId, useSettings);
+        return { opportunities: r.opportunities.length, withPhrase: r.opportunities.filter((o) => o.anchor).length, orphans: r.orphans.length };
+    }
+
+    /** `cachedCrawl`: read the stored crawl only, never start one (the weekly digest). */
+    private async scanLinks(workspaceId: string, useSettings: boolean, cachedCrawl: boolean) {
         const [pages, impressions, crawl, siteUrl] = await Promise.all([
-            this.sitePages.pages(workspaceId),
+            // The working copy (draft over live), so a link just applied is not offered again.
+            this.sitePages.pages(workspaceId, undefined, true),
             this.impressionsByPath(workspaceId),
-            this.crawl(workspaceId).catch(() => null),
+            (cachedCrawl ? this.cache.get<SeoCacheResult>(this.crawlKey(workspaceId)) : this.crawl(workspaceId)).catch(() => null),
             this.sitePages.siteUrl(workspaceId),
         ]);
         // The never-link list and density are Enterprise settings; Community gets the defaults.
@@ -152,7 +178,7 @@ export class SeoService {
         const layoutPaths = (crawl as { navPaths?: string[] } | null)?.navPaths ?? [];
         const byPath = (crawl as { linksByPath?: Record<string, string[]> } | null)?.linksByPath ?? {};
         const renderedLinks = new Map(Object.entries(byPath).map(([k, v]) => [k, new Set(v)]));
-        const found = findLinkOpportunities(pages, { impressions, layoutPaths, siteHost, headless: !!siteUrl, renderedLinks, ...(cfg ? { never: neverOf(cfg), maxLinks: cfg.maxLinks, dismissed: new Set(cfg.dismissed) } : {}) });
+        const found = await findLinkOpportunities(pages, { impressions, layoutPaths, siteHost, headless: !!siteUrl, renderedLinks, ...(cfg ? { never: neverOf(cfg), maxLinks: cfg.maxLinks, dismissed: new Set(cfg.dismissed) } : {}) });
         return { ...found, siteUrl, scannedAt: new Date().toISOString() };
     }
 
@@ -166,37 +192,52 @@ export class SeoService {
         workspaceId: string,
         userId: string,
         dto: { sourceId: string; links: { targetId: string; anchor: string }[] },
+        actor?: { role?: RoleRules; permissions?: string[] },
     ) {
         const ids = [...new Set(dto.links.map((l) => l.targetId))];
-        const [src, targets] = await Promise.all([
+        const [src, targets, siteUrl] = await Promise.all([
             this.prisma.contentEntry.findFirst({ where: { id: dto.sourceId, workspaceId }, select: { data: true, draftData: true } }),
             this.sitePages.pages(workspaceId, ids),
+            this.sitePages.siteUrl(workspaceId),
         ]);
         if (!src) throw new BadRequestException("Source page not found.");
+        const working = ((src.draftData ?? src.data) ?? {}) as Record<string, unknown>;
+        let host: string | null = null;
+        try { host = siteUrl ? new URL(siteUrl).host : null; } catch { /* no site URL */ }
+        // A target the working copy already links to is not an error: it is reported as already linked.
+        const linked = linkedPaths(linkableHtml(working), host);
         const pathOf = new Map(targets.map((t) => [t.id, t.path]));
         const reqs: (LinkRequest & { targetId: string })[] = [];
         const failed: { targetId: string; anchor: string }[] = [];
+        const alreadyLinked: string[] = [];
+        const seen = new Set<string>();
         for (const l of dto.links) {
             const url = pathOf.get(l.targetId);
             // Only published targets at their routed path; an unknown target is never linked.
-            if (!url || l.targetId === dto.sourceId) failed.push(l); else reqs.push({ ...l, url });
+            if (!url || l.targetId === dto.sourceId) failed.push(l);
+            else if (linked.has(norm(url)) || seen.has(l.targetId)) alreadyLinked.push(l.targetId);
+            else { seen.add(l.targetId); reqs.push({ ...l, url }); }
         }
-        if (!reqs.length && dto.links.length === 1) throw new BadRequestException("Target page not found.");
-        const r = linkMany(((src.draftData ?? src.data) ?? {}) as Record<string, unknown>, reqs);
-        if (!r.applied.length) throw new BadRequestException("Couldn't find that phrase to link (the content may have changed).");
-        // update() shallow-merges top-level keys, so each whole changed field goes in, in one save.
-        await this.entries.update(workspaceId, dto.sourceId, { data: r.changes }, userId);
+        if (!reqs.length && !alreadyLinked.length && dto.links.length === 1) throw new BadRequestException("Target page not found.");
+        const r = linkMany(working, reqs);
+        if (!r.applied.length && !alreadyLinked.length) throw new BadRequestException("Couldn't find that phrase to link (the content may have changed).");
+        if (r.applied.length) {
+            // update() shallow-merges top-level keys, so each whole changed field goes in, in one save.
+            await this.entries.update(workspaceId, dto.sourceId, { data: r.changes }, userId, actor?.role, actor?.permissions);
+            await this.invalidateLinks(workspaceId);
+        }
         return {
             ok: true,
             applied: r.applied.length,
+            alreadyLinked,
             failed: [...failed, ...r.failed.map((f) => ({ targetId: (f as LinkRequest & { targetId: string }).targetId, anchor: f.anchor }))],
             urls: r.applied.map((a) => a.url),
         };
     }
 
-    async applyInternalLink(workspaceId: string, userId: string, dto: { sourceId: string; targetId: string; anchor: string }) {
-        const r = await this.applyInternalLinks(workspaceId, userId, { sourceId: dto.sourceId, links: [dto] });
-        return { ok: true, url: r.urls[0] };
+    async applyInternalLink(workspaceId: string, userId: string, dto: { sourceId: string; targetId: string; anchor: string }, actor?: { role?: RoleRules; permissions?: string[] }) {
+        const r = await this.applyInternalLinks(workspaceId, userId, { sourceId: dto.sourceId, links: [dto] }, actor);
+        return { ok: true, url: r.urls[0], alreadyLinked: r.alreadyLinked.length > 0 };
     }
 
     // ─── SEO learning memory ────────────────────────────────────────────────
@@ -1030,11 +1071,11 @@ export class SeoService {
         const gscTop = [...pageMap.entries()].sort((a, b) => b[1].impressions - a[1].impressions).map(([u]) => u).slice(0, 10);
         const seenType = new Set<string>();
         const perType = mapped.filter((p) => !seenType.has(p.typeId) && !!seenType.add(p.typeId)).map((p) => absoluteUrl(site, p.path));
-        // Same cap, same agent, same pace. Pages already known to be noindex (from the
-        // last crawl, or marked so by their type) and listing pages are not worth a request;
+        // Same cap, same agent, same pace. Pages already known to be noindex (marked so by their type) and listing pages are not worth a request;
         // CMS pages are taken across page types, not in id order.
-        const prev = await this.cache.get<SeoCacheResult>(this.crawlKey(workspaceId)).catch(() => null);
-        const known = new Set<string>((prev?.noindexPaths ?? []) as string[]);
+        // Only the types' own noindex marker skips a page: a previous crawl's noindex would hide it from the
+        // next one, and the finding would flap every other crawl.
+        const known = new Set<string>();
         for (const p of mapped) if (p.noindexIntended) known.add(p.path.replace(/(.)\/+$/, "$1"));
         const worth = (u: string) => { try { const path = new URL(u).pathname.replace(/(.)\/+$/, "$1"); return !known.has(path) && !isListingPath(path); } catch { return false; } };
         const urls = crawlSeeds(site, [gscTop, perType, locs, spreadByType(mapped).map((p) => absoluteUrl(site, p.path))].map((l) => l.filter(worth)), this.CRAWL_MAX);
@@ -1158,7 +1199,6 @@ export class SeoService {
             hasData: true,
             site,
             crawledAt,
-            noindexPaths: pages.filter((p) => !p.indexable).map((p) => p.path.replace(/(.)\/+$/, "$1")),
             readiness: readiness(pages, linksByPath, files.sitemap.present ? files.sitemap.urls : null, new URL(site).host),
             crawled: pages.length,
             attempted: urls.length,

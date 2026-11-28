@@ -25,6 +25,8 @@ const PATHS: Record<string, string> = {
     t1: "/gutters/exampleton", t2: "/storm/exampleton", t3: "/chimney/exampleton", t4: "/skylights/exampleton", t5: "/insulation/exampleton",
 };
 
+const cacheStub = { wrap: async (_k: string, _t: number, fn: () => unknown) => fn(), delByPrefix: async () => undefined };
+
 function make() {
     const row: any = { data: structuredClone(LIVE), draftData: structuredClone(DRAFT) };
     const liveBefore = JSON.stringify(row.data);
@@ -32,8 +34,8 @@ function make() {
     // Mirrors ContentEntriesService.update for a published entry: shallow merge into the draft.
     const saves: any[] = [];
     const entries = { update: async (_w: string, _id: string, dto: any) => { saves.push(dto); row.draftData = { ...(row.draftData ?? row.data), ...dto.data }; } };
-    const sitePages = { pages: async (_w: string, ids: string[]) => ids.filter((i) => PATHS[i]).map((i) => ({ id: i, path: PATHS[i] })) };
-    const seo = new SeoService(prisma as any, null as any, null as any, entries as any, null as any, sitePages as any);
+    const sitePages = { pages: async (_w: string, ids: string[]) => ids.filter((i) => PATHS[i]).map((i) => ({ id: i, path: PATHS[i] })), siteUrl: async () => null };
+    const seo = new SeoService(prisma as any, null as any, null as any, entries as any, cacheStub as any, sitePages as any);
     return { seo, row, liveBefore, saves };
 }
 const apply = (seo: SeoService, targetId: string, anchor: string) => seo.applyInternalLink("w", "u", { sourceId: "s", targetId, anchor });
@@ -42,7 +44,7 @@ describe("applyInternalLink", () => {
     it("links in the right draft section with the routed path, keeps draft edits, leaves data alone", async () => {
         const { seo, row, liveBefore } = make();
         const r = await apply(seo, "t1", "gutter cleaning");
-        expect(r).toEqual({ ok: true, url: "/gutters/exampleton" });
+        expect(r).toEqual({ ok: true, url: "/gutters/exampleton", alreadyLinked: false });
         expect(row.draftData.sections[1].content).toContain('<a href="/gutters/exampleton">gutter cleaning</a>');
         expect(row.draftData.sections[2]).toEqual(DRAFT.sections[2]);
         expect(row.draftData.sections[0]).toEqual(DRAFT.sections[0]);

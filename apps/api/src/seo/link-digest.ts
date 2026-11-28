@@ -34,7 +34,8 @@ export function linkDigestVars(opps: Row[], siteUrl: string | null, name = "ther
         name: e(name),
         count: String(n),
         plural: n === 1 ? "" : "s",
-        rows: opps.slice(0, DIGEST_ROWS).map((o) => rowHtml(o, siteUrl)).join(""),
+        // Rows with a phrase to link come first; "add by hand" rows fill what is left.
+        rows: [...opps.filter((o) => o.anchor), ...opps.filter((o) => !o.anchor)].slice(0, DIGEST_ROWS).map((o) => rowHtml(o, siteUrl)).join(""),
         more: n > DIGEST_ROWS ? `and ${n - DIGEST_ROWS} more` : "",
     };
 }

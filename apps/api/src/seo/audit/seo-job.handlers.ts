@@ -1,3 +1,4 @@
+import { LicenseService } from "../../license/license.service";
 import { Injectable, OnModuleInit } from "@nestjs/common";
 import { JobsService, type JobRow, type JobHelpers } from "../../jobs/jobs.service";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -45,6 +46,9 @@ export function writableMeta(own: { metaTitle?: unknown; metaDescription?: unkno
  * alt/content, deterministic for canonical/noindex), reusing the same services the
  * single-fix modals call, and records accepted meta/schema fixes into The Brain.
  */
+/** Most internal links one "apply all safe fixes" run adds. */
+const AUTO_LINK_CAP = 60;
+
 @Injectable()
 export class SeoJobHandlers implements OnModuleInit {
     constructor(
@@ -56,6 +60,7 @@ export class SeoJobHandlers implements OnModuleInit {
         private readonly audit: SeoAuditService,
         private readonly sitePages: SitePagesService,
         private readonly similarity: SimilarityService,
+        private readonly license: LicenseService,
     ) {}
 
     onModuleInit() {
@@ -106,7 +111,14 @@ export class SeoJobHandlers implements OnModuleInit {
         const linkOps: [string, { targetId: string; anchor: string }[]][] = [];
         if (links) {
             const bySource = new Map<string, { targetId: string; anchor: string }[]>();
-            for (const o of (await this.seo.internalLinks(job.workspaceId)).opportunities) if (o.anchor) bySource.set(o.sourceId, [...(bySource.get(o.sourceId) ?? []), o]);
+            // The never-link list and dismissed pairs apply; one run applies at most AUTO_LINK_CAP links.
+            const found = await this.seo.internalLinks(job.workspaceId, await this.license.has("link_assist"));
+            let left = AUTO_LINK_CAP;
+            for (const o of found.opportunities) {
+                if (!o.anchor || left <= 0) continue;
+                left--;
+                bySource.set(o.sourceId, [...(bySource.get(o.sourceId) ?? []), o]);
+            }
             linkOps.push(...bySource);
         }
 

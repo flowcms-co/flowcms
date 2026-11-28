@@ -10,17 +10,17 @@ import { SITE } from "./link-fixture";
 const WEEK = 7 * 86400_000;
 const NOW = Date.parse("2026-11-30T09:00:00Z");
 
-function make(opts: { cfg?: any; opps?: any[]; acquired?: boolean } = {}) {
+function make(opts: { cfg?: any; opps?: any[]; acquired?: boolean; connected?: boolean; sent?: boolean; prefs?: Record<string, any> } = {}) {
     const members = [
-        { userId: "u1", role: { key: "super_admin" }, user: { email: "a@x.com", name: "A", isActive: true } },
+        { userId: "u1", role: { key: "super_admin" }, user: { email: "a@x.com", name: "A", isActive: true, notificationPrefs: opts.prefs?.u1 ?? {} } },
         { userId: "u2", role: { key: "admin" }, user: { email: "b@x.com", name: "B", isActive: true } },
         { userId: "u3", role: { key: "search_strategist" }, user: { email: "c@x.com", name: "C", isActive: true } },
         { userId: "u4", role: { key: "editor" }, user: { email: "d@x.com", name: "D", isActive: true } },
         { userId: "u5", role: { key: "viewer" }, user: { email: "e@x.com", name: "E", isActive: true } },
     ];
     const prisma = { workspace: { findMany: async () => [{ id: "w", linkAssistConfig: opts.cfg ?? null }] }, membership: { findMany: async () => members } };
-    const seo = { internalLinks: vi.fn(async () => ({ opportunities: opts.opps ?? FIXTURE_ROWS })), markDigestRun: vi.fn(async () => ({})) };
-    const mail = { sendTemplate: vi.fn(async () => ({ sent: true })) };
+    const seo = { internalLinks: vi.fn(async () => ({ opportunities: opts.opps ?? FIXTURE_ROWS })), markDigestRun: vi.fn(async () => ({})), linkSettings: vi.fn(async () => parseLinkSettings(opts.cfg)) };
+    const mail = { sendTemplate: vi.fn(async () => ({ sent: opts.sent ?? true })), status: vi.fn(async () => ({ connected: opts.connected ?? true })) };
     const notifications = { createMany: vi.fn(async () => ({ count: 0 })) };
     const redis = { tryAcquire: vi.fn(async () => opts.acquired ?? true) };
     const svc = new LinkDigestService(prisma as any, seo as any, { siteUrl: async () => "https://example.com" } as any, mail as any, notifications as any, redis as any, { has: async () => true } as any);
@@ -39,12 +39,51 @@ describe("weekly link digest", () => {
         expect(opts).toEqual({ email: false });
     });
 
-    it("sends nothing at 0 opportunities, but counts the week as done", async () => {
-        const { svc, mail, notifications, seo } = make({ opps: [] });
+    it("sends nothing at 0 opportunities", async () => {
+        const { svc, mail, notifications } = make({ opps: [] });
         expect(await svc.run(NOW)).toEqual({ sent: 0 });
         expect(mail.sendTemplate).not.toHaveBeenCalled();
         expect(notifications.createMany).not.toHaveBeenCalled();
-        expect(seo.markDigestRun).toHaveBeenCalledOnce();
+    });
+
+    it("stamps the week only after a mail really went out", async () => {
+        const ok = make();
+        await ok.svc.run(NOW);
+        expect(ok.seo.markDigestRun).toHaveBeenCalledWith("w", new Date(NOW).toISOString());
+        const failed = make({ sent: false });
+        expect(await failed.svc.run(NOW)).toEqual({ sent: 0 });
+        expect(failed.seo.markDigestRun).not.toHaveBeenCalled();
+        expect(failed.notifications.createMany).not.toHaveBeenCalled();
+    });
+
+    it("with no mail provider it skips without using up the week", async () => {
+        const { svc, seo, mail } = make({ connected: false });
+        expect(await svc.run(NOW)).toEqual({ sent: 0 });
+        expect(seo.internalLinks).not.toHaveBeenCalled();
+        expect(mail.sendTemplate).not.toHaveBeenCalled();
+        expect(seo.markDigestRun).not.toHaveBeenCalled();
+    });
+
+    it("runs on Mondays from 09:00 UTC only, with the cached crawl only", async () => {
+        const mondayEarly = Date.parse("2026-11-30T08:59:00Z");
+        const tuesday = Date.parse("2026-12-01T10:00:00Z");
+        expect(await make().svc.run(mondayEarly)).toEqual({ sent: 0 });
+        expect(await make().svc.run(tuesday)).toEqual({ sent: 0 });
+        const m = make();
+        await m.svc.run(NOW);
+        expect(m.seo.internalLinks).toHaveBeenCalledWith("w", true, true);
+    });
+
+    it("skips a member who turned the weekly SEO digest off, but still notifies them in the app", async () => {
+        const { svc, mail, notifications } = make({ prefs: { u1: { n6: false } } });
+        await svc.run(NOW);
+        expect(mail.sendTemplate.mock.calls.map((c: any[]) => c[2])).toEqual(["b@x.com", "c@x.com"]);
+        expect((notifications.createMany.mock.calls[0] as any[])[1]).toEqual(["u1", "u2", "u3"]);
+    });
+
+    it("puts rows with a phrase before add-by-hand rows", () => {
+        const six = linkDigestVars([{ ...FIXTURE_ROWS[0], anchor: "", sourceTitle: "ByHand" }, ...FIXTURE_ROWS.slice(1, 4)], null).rows;
+        expect(six.indexOf("ByHand")).toBeGreaterThan(six.indexOf("Roof repair"));
     });
 
     it("does not send twice in the same week, and sends again after it", async () => {
@@ -65,7 +104,7 @@ describe("weekly link digest", () => {
         vi.useFakeTimers();
         const { svc, seo, redis } = make({ acquired: false });
         svc.onModuleInit();
-        await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 10);
+        await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000 + 10);
         svc.onModuleDestroy();
         vi.useRealTimers();
         expect(redis.tryAcquire).toHaveBeenCalledWith("sched:link-digest", expect.any(Number));
@@ -73,12 +112,24 @@ describe("weekly link digest", () => {
     });
 });
 
+describe("deploy guard", () => {
+    it("the first hourly tick after a start does nothing", async () => {
+        vi.useFakeTimers();
+        const { svc, redis } = make();
+        svc.onModuleInit();
+        await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 10);
+        svc.onModuleDestroy();
+        vi.useRealTimers();
+        expect(redis.tryAcquire).not.toHaveBeenCalled();
+    });
+});
+
 describe("dismissed pairs", () => {
-    it("drop out of the finder (and are kept in hidden), the next candidate taking over", () => {
-        const base = findLinkOpportunities(SITE);
+    it("drop out of the finder (and are kept in hidden), the next candidate taking over", async () => {
+        const base = await findLinkOpportunities(SITE);
         const first = base.opportunities.find((o) => o.anchor)!;
         const dismissed = new Set([dismissKey(first.sourceId, first.targetId)]);
-        const r = findLinkOpportunities(SITE, { dismissed });
+        const r = await findLinkOpportunities(SITE, { dismissed });
         expect(r.opportunities.some((o) => o.sourceId === first.sourceId && o.targetId === first.targetId)).toBe(false);
         expect(r.opportunities.some((o) => o.candidates.some((c) => dismissed.has(`${o.sourceId}>${c.targetId}`)))).toBe(false);
         expect(r.hidden.some((h) => h.sourceId === first.sourceId && h.targetId === first.targetId)).toBe(true);

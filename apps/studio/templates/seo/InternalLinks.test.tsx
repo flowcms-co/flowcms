@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-const { api, state } = vi.hoisted(() => ({ api: vi.fn(), state: { bulk: true, from: null as string | null } }));
+const { api, state, confirm, runAi, extractJson } = vi.hoisted(() => ({ api: vi.fn(), state: { bulk: true, from: null as string | null, ai: false }, confirm: vi.fn(async (_o?: unknown) => true), runAi: vi.fn(), extractJson: vi.fn() }));
+vi.mock("@/components/providers/ConfirmProvider", () => ({ confirm }));
 vi.mock("@/lib/api", () => ({ api }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => ({ get: (k: string) => (k === "from" ? state.from : null) }) }));
 vi.mock("next/link", () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }));
 vi.mock("@/components/providers/LicenseProvider", () => ({ usePlanIfAny: () => ({ has: () => state.bulk }) }));
-vi.mock("@/lib/useAi", () => ({ useAiProviders: () => ({ hasProvider: false }), runAi: vi.fn(), extractJson: vi.fn(), aiErrorMessage: () => "" }));
+vi.mock("@/lib/useAi", () => ({ useAiProviders: () => ({ hasProvider: state.ai }), runAi, extractJson, aiErrorMessage: () => "" }));
 vi.mock("@/components/ui/Card", () => ({ default: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 vi.mock("@/components/ui/Icon", () => ({ default: () => <i /> }));
 
@@ -28,6 +29,11 @@ beforeEach(() => {
     api.mockReset();
     state.bulk = true;
     state.from = null;
+    state.ai = false;
+    confirm.mockReset();
+    confirm.mockResolvedValue(true);
+    runAi.mockReset();
+    extractJson.mockReset();
     api.mockImplementation(async (p: string) => (p === "/seo/internal-links" ? structuredClone(SCAN) : p.endsWith("apply-many") ? { failed: [] } : { ok: true }));
 });
 afterEach(cleanup);
@@ -93,5 +99,45 @@ describe("Internal links review page", () => {
         expect(screen.getByText(/part of Link Assist/)).toBeTruthy();
         fireEvent.click(screen.getAllByText("Apply")[0]);
         await waitFor(() => expect(posts()[0][0]).toBe("/seo/internal-links/apply"));
+    });
+
+    const many = (n: number) => ({ ...SCAN, opportunities: Array.from({ length: n }, (_, i) => opp(`s${i % 4}`, `t${i}`, `phrase number ${i}`)) });
+
+    it("Apply all over 10 links asks first with the page and link counts, and a no sends nothing", async () => {
+        api.mockImplementation(async (p: string) => (p === "/seo/internal-links" ? structuredClone(many(12)) : { failed: [] }));
+        confirm.mockResolvedValueOnce(false);
+        render(<InternalLinks />);
+        await screen.findByText("Page s0");
+        fireEvent.click(screen.getByText("Apply all"));
+        await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+        expect(confirm.mock.calls[0][0]).toMatchObject({ title: "Add 12 links?", message: expect.stringContaining("12 links across 4 pages") });
+        expect(posts()).toHaveLength(0);
+        fireEvent.click(screen.getByText("Apply all"));
+        await waitFor(() => expect(posts()).toHaveLength(4));
+    });
+
+    it("10 links or fewer apply without asking", async () => {
+        render(<InternalLinks />);
+        await screen.findByText("Page s1");
+        fireEvent.click(screen.getByText("Apply all"));
+        await waitFor(() => expect(posts()).toHaveLength(2));
+        expect(confirm).not.toHaveBeenCalled();
+    });
+
+    it("Refine with AI sends only the first 60 anchored rows and keeps structural rows", async () => {
+        state.ai = true;
+        const scan = { ...many(70), opportunities: [...many(70).opportunities, opp("s9", "t99", "")] };
+        api.mockImplementation(async (p: string) => (p === "/seo/internal-links" ? structuredClone(scan) : { ok: true }));
+        runAi.mockResolvedValue({ text: "x" });
+        extractJson.mockReturnValue({ keep: [3, 1] });
+        render(<InternalLinks />);
+        await screen.findByText("Page s0");
+        fireEvent.click(screen.getByText("Refine with AI"));
+        await waitFor(() => expect(runAi).toHaveBeenCalledTimes(1));
+        const lines = (runAi.mock.calls[0][0] as { prompt: string }).prompt.split("\n");
+        expect(lines).toHaveLength(60);
+        expect(lines[59]).toContain("phrase number 59");
+        expect(await screen.findByText(/Refined with AI/)).toBeTruthy();
+        expect(screen.getByText(/Add by hand/)).toBeTruthy();
     });
 });

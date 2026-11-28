@@ -18,6 +18,15 @@ export type PageCheck = {
 /** Siblings compared per check. A cluster over this is sampled (by id, so a rerun picks the same pages). */
 export const SIBLING_CAP = 200;
 
+/** Each sibling's shingle set, built once per page object. The pages live in the service's cluster cache entry, so the sets
+ *  live exactly as long as the entry: typing in the editor never reshingles the siblings. */
+const shingleMemo = new WeakMap<ScorePage, ReturnType<typeof shingles>>();
+const shinglesOf = (p: ScorePage) => {
+    let set = shingleMemo.get(p);
+    if (!set) shingleMemo.set(p, (set = shingles(pageWords(p.text, p.maskTerms))));
+    return set;
+};
+
 /** `draft` is the open text (same shape the scan builds); without it the saved copy is checked. */
 export function checkPage(cluster: ClusterInput, entryId: string, titles: Map<string, string>, draft?: ScorePage): PageCheck | null {
     const self = cluster.pages.find((p) => p.id === entryId);
@@ -25,7 +34,7 @@ export function checkPage(cluster: ClusterInput, entryId: string, titles: Map<st
     const others = cluster.pages.filter((p) => p.id !== entryId).sort((a, b) => (a.id < b.id ? -1 : 1));
     const used = others.slice(0, SIBLING_CAP);
     const me = draft ?? self;
-    const s = scoreAgainst(pageWords(me.text, me.maskTerms), used.map((p) => ({ id: p.id, path: p.path, set: shingles(pageWords(p.text, p.maskTerms)) })));
+    const s = scoreAgainst(pageWords(me.text, me.maskTerms), used.map((p) => ({ id: p.id, path: p.path, set: shinglesOf(p) })));
     return { percent: s.mean, closest: s.closest, closestId: s.closestId, closestPath: s.closestPath ?? null, closestTitle: s.closestId ? titles.get(s.closestId) ?? null : null, passages: s.passages, siblings: used.length, sampled: others.length > used.length };
 }
 

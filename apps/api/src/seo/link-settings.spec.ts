@@ -30,6 +30,7 @@ describe("Community licence", () => {
         const seo = new SeoService({ workspace: { findUnique: async () => ({ linkAssistConfig: stored }) } } as any, null as any, null as any, null as any, null as any, {
             pages: async () => SITE, siteUrl: async () => null,
         } as any);
+        (seo as any).cache = { wrap: async (_k: string, _t: number, fn: () => unknown) => fn() };
         (seo as any).impressionsByPath = async () => new Map();
         (seo as any).crawl = async () => null;
         const ctl = new SeoController(seo, { has: async (f: string) => f === "link_assist" && licensed } as any);
@@ -44,11 +45,11 @@ describe("Community licence", () => {
 
 describe("never-link list", () => {
     it("never appears in link targets or opportunities, by id or by path in any case", async () => {
-        const all = findLinkOpportunities(SITE, { layoutPaths: [] });
+        const all = await findLinkOpportunities(SITE, { layoutPaths: [] });
         const some = all.opportunities.find((o) => o.kind === "phrase")!;
-        const by = (never: object) => findLinkOpportunities(SITE, { never }).opportunities;
-        expect(by({ ids: [some.targetId] }).some((o) => o.targetId === some.targetId)).toBe(false);
-        expect(by({ paths: [some.targetUrl.toUpperCase() + "/"] }).some((o) => o.targetId === some.targetId)).toBe(false);
+        const by = async (never: object) => (await findLinkOpportunities(SITE, { never })).opportunities;
+        expect((await by({ ids: [some.targetId] })).some((o) => o.targetId === some.targetId)).toBe(false);
+        expect((await by({ paths: [some.targetUrl.toUpperCase() + "/"] })).some((o) => o.targetId === some.targetId)).toBe(false);
     });
 
     it("link-targets returns nothing but the flag when Link Assist is turned off", async () => {
@@ -66,9 +67,9 @@ describe("never-link list", () => {
 });
 
 describe("density", () => {
-    it("caps phrase suggestions per page at maxLinks", () => {
-        const per = (r: ReturnType<typeof findLinkOpportunities>) => Math.max(0, ...Object.values(r.opportunities.filter((o) => o.kind === "phrase" || o.kind === "sibling").reduce<Record<string, number>>((m, o) => ({ ...m, [o.sourceId]: (m[o.sourceId] ?? 0) + 1 }), {})));
-        expect(per(findLinkOpportunities(SITE, { maxLinks: 1 }))).toBeLessThanOrEqual(1);
+    it("caps phrase suggestions per page at maxLinks", async () => {
+        const per = (r: Awaited<ReturnType<typeof findLinkOpportunities>>) => Math.max(0, ...Object.values(r.opportunities.filter((o) => o.kind === "phrase" || o.kind === "sibling").reduce<Record<string, number>>((m, o) => ({ ...m, [o.sourceId]: (m[o.sourceId] ?? 0) + 1 }), {})));
+        expect(per(await findLinkOpportunities(SITE, { maxLinks: 1 }))).toBeLessThanOrEqual(1);
     });
 
     it("parses safely: defaults, clamps, normalises paths", () => {
