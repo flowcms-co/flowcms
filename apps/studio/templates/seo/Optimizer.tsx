@@ -164,6 +164,10 @@ const Optimizer = () => {
     const [loaded, setLoaded] = useState(false);
     const [running, setRunning] = useState(false);
     const [error, setError] = useState("");
+    // Its own flag: another message in `error` (a run that would not start) must not stop the retries, nor be shown for them.
+    const [loadFailed, setLoadFailed] = useState(false);
+    const [gaveUp, setGaveUp] = useState(false);
+    const asks = useRef(0);
     const [sort, setSort] = useState<SortKey>("priority");
     const [cat, setCat] = useState<string>("all");
 
@@ -190,7 +194,9 @@ const Optimizer = () => {
         try {
             const d = await api<IssuesResult>("/seo/scan/issues");
             setData(d);
+            setLoadFailed(false);
             setError("");
+            if (!d.building && !d.stale) { asks.current = 0; setGaveUp(false); }
             // A snapshot that is still being built has no counts to compare with or remember.
             const snap = d.building ? null : readSnap();
             if (d.building) {
@@ -213,6 +219,7 @@ const Optimizer = () => {
             return d;
         } catch {
             setError("Couldn't load the audit.");
+            setLoadFailed(true);
             return null;
         } finally {
             setLoaded(true);
@@ -246,15 +253,13 @@ const Optimizer = () => {
     // at once and says so, instead of "Building..." for ever.
     const building = !!data?.building;
     const stale = !!data?.stale;
-    const asks = useRef(0);
-    const [gaveUp, setGaveUp] = useState(false);
     useEffect(() => {
-        if (!building && !stale) { asks.current = 0; return; }
-        if (error) return;
+        if (!building && !stale) return;
+        if (loadFailed) return;
         if (asks.current >= 20) { setGaveUp(true); return; }
         const t = setTimeout(() => { asks.current++; void load(); }, Math.min(30_000, 3000 * 1.5 ** asks.current));
         return () => clearTimeout(t);
-    }, [building, stale, data, error]);
+    }, [building, stale, data, loadFailed, gaveUp]);
 
     // A run this browser did not start (a teammate, a deploy signal) sends no job updates
     // here: watch its one cache entry, not the issue set, and reload when it ends.
@@ -638,8 +643,8 @@ const Optimizer = () => {
             </div>
 
             {/* ---------- grouped issues ---------- */}
-            {building && (error || gaveUp) ? (
-                <Card className="text-body-sm text-grey">{error || "The audit summary is taking longer than expected to build. Reload the page in a few minutes."}</Card>
+            {building && (loadFailed || gaveUp) ? (
+                <Card className="text-body-sm text-grey">{loadFailed ? "Couldn't load the audit. Reload the page to try again." : "The audit summary is taking longer than expected to build. Reload the page in a few minutes."}</Card>
             ) : !loaded || building ? (
                 <Card className="text-body-sm text-grey">{building ? "Building the audit summary. This takes a moment on a large site." : "Loading audit…"}</Card>
             ) : !data || data.groups.length === 0 ? (

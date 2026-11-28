@@ -39,6 +39,7 @@ type AuditLive = {
     };
 };
 type IssuesResp = {
+    building?: boolean;
     score: number | null;
     counts: { total: number; pages: number; aiFixable: number; clean: number };
     categories: { key: string; label: string; count: number }[];
@@ -160,7 +161,7 @@ const Aeo = ({ range = "30" }: { range?: string }) => {
     useEffect(() => {
         api<AeoResp>("/seo/aeo").then(setAeo).catch(() => {});
         loadAudit();
-        api<IssuesResp>("/seo/scan/issues").then(setIssues).catch(() => setIssuesFailed(true));
+        api<IssuesResp>("/seo/scan/issues").then((d) => setIssues(d.building ? null : d)).catch(() => setIssuesFailed(true));
     }, [loadAudit]);
 
     /* ── platform data ── */

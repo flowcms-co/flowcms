@@ -35,7 +35,7 @@ type Kpi = {
 };
 
 /** The one issue total the Optimizer shows (`/seo/scan/issues`). */
-type IssuesTotal = { counts?: { total?: number }; run?: RunState | null };
+type IssuesTotal = { building?: boolean; counts?: { total?: number }; run?: RunState | null };
 
 /** What a tile shows: a pulse while loading, a dash when there is no number. */
 export const kpiDisplay = (value: number | null, loading: boolean): "loading" | "none" | number => (loading ? "loading" : value == null ? "none" : value);
@@ -56,7 +56,8 @@ const KpiStrip = () => {
     useEffect(() => {
         api<IssuesTotal>("/seo/scan/issues")
             .then((d) => {
-                setSeoIssues(typeof d.counts?.total === "number" ? d.counts.total : null);
+                // Still being built (building: true): no number yet, shown as a dash, never as 0.
+                setSeoIssues(!d.building && typeof d.counts?.total === "number" ? d.counts.total : null);
                 setSeoRun(d.run ?? null);
             })
             .catch(() => setSeoIssues(null));

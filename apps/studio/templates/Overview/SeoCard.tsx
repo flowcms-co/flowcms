@@ -12,7 +12,7 @@ import { useConnections } from "@/lib/useConnections";
 import { issueCounts, ratingOf, runProgress, scoreCta, type RunState } from "@/lib/seoDash";
 
 type ScoreResp = { hasData: boolean; score: number | null };
-type IssuesResp = { counts: { total: number; pages: number }; run?: RunState | null; groups: { severity: "high" | "med" | "low"; count: number }[] };
+type IssuesResp = { building?: boolean; counts: { total: number; pages: number }; run?: RunState | null; groups: { severity: "high" | "med" | "low"; count: number }[] };
 
 const Arrow = ({ className }: { className?: string }) => (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className={className}>
@@ -38,6 +38,7 @@ const SeoCard = () => {
     const [failed, setFailed] = useState(false);
     const [countsFailed, setCountsFailed] = useState(false);
     const [run, setRun] = useState<RunState | null>(null);
+    const [building, setBuilding] = useState(false);
 
     useEffect(() => {
         api<ScoreResp>("/seo/score")
@@ -45,7 +46,11 @@ const SeoCard = () => {
             .catch(() => setFailed(true))
             .finally(() => setLoaded(true));
         api<IssuesResp>("/seo/scan/issues")
-            .then((d) => { setCounts(issueCounts(d.groups ?? [])); setRun(d.run ?? null); })
+            .then((d) => {
+                // No snapshot yet: the counts are not zero, they are not known yet.
+                if (d.building) { setBuilding(true); return; }
+                setCounts(issueCounts(d.groups ?? [])); setRun(d.run ?? null);
+            })
             .catch(() => setCountsFailed(true));
         api<{ site?: string | null }>("/seo/connectors").then((d) => setSite(d.site ?? null)).catch(() => {});
     }, []);
@@ -114,7 +119,7 @@ const SeoCard = () => {
             </div>
 
             <p className="mt-2.5 truncate text-center text-caption-2 text-grey" title="The score blends Search Console, the live crawl and PageSpeed. The counts come from the page audit.">
-                {countsFailed ? "Couldn't load the issue counts." : run ? runProgress(run) : "Counts from the page audit, as in the AI Optimizer."}
+                {countsFailed ? "Couldn't load the issue counts." : building ? "Building the issue counts. Check back in a moment." : run ? runProgress(run) : "Counts from the page audit, as in the AI Optimizer."}
             </p>
             <button
                 type="button"
