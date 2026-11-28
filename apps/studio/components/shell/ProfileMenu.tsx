@@ -19,7 +19,7 @@ const ProfileMenu = () => {
     const name = user?.name || user?.email || meta.user.name;
 
     const Card = (
-        <div className="flex items-center gap-2.5 h-12 px-1.5 rounded-2xl transition-colors hover:bg-lavender-mist/60 dark:hover:bg-dark-3/50">
+        <div className="flex h-10 min-w-10 shrink-0 items-center justify-center gap-2.5 px-0.5 rounded-2xl md:h-12 md:px-1.5 transition-colors hover:bg-lavender-mist/60 dark:hover:bg-dark-3/50">
             <Avatar userId={user?.id} character={user?.avatarStyle} src={user?.avatarUrl} name={name} size={36} />
             <span className="hidden flex-col leading-tight text-left md:flex">
                 <span className="text-body-sm font-semibold text-black dark:text-white">{name}</span>
@@ -40,7 +40,7 @@ const ProfileMenu = () => {
     // Super Admin: "view as" role switcher.
     return (
         <Menu as="div" className="relative">
-            <Menu.Button className="transition-transform active:scale-[0.98]">{Card}</Menu.Button>
+            <Menu.Button className="shrink-0 transition-transform active:scale-[0.98]">{Card}</Menu.Button>
             <Transition
                 enter="transition duration-100 ease-out"
                 enterFrom="opacity-0 scale-95 -translate-y-1"

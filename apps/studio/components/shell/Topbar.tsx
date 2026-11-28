@@ -15,14 +15,14 @@ const Topbar = ({ onMenu }: { onMenu: () => void }) => {
     const recent = (items ?? []).slice(0, 5);
 
     return (
-        <header className="pt-safe-2 pb-2.5 sticky top-0 z-30 flex min-h-16 items-center gap-3 bg-surface px-4 shadow-[0_2px_12px_-2px_rgba(26,26,46,0.12)] lg:static lg:min-h-0 lg:h-20 lg:gap-4 lg:pt-0 lg:pb-0 lg:bg-transparent lg:px-6 lg:shadow-none dark:bg-dark-2 dark:shadow-[0_2px_12px_-2px_rgba(0,0,0,0.5)] lg:dark:bg-transparent lg:dark:shadow-none">
+        <header className="pt-safe-2 pb-2.5 sticky top-0 z-30 flex min-h-16 min-w-0 items-center gap-1.5 bg-surface px-3 sm:gap-3 sm:px-4 shadow-[0_2px_12px_-2px_rgba(26,26,46,0.12)] lg:static lg:min-h-0 lg:h-20 lg:gap-4 lg:pt-0 lg:pb-0 lg:bg-transparent lg:px-6 lg:shadow-none dark:bg-dark-2 dark:shadow-[0_2px_12px_-2px_rgba(0,0,0,0.5)] lg:dark:bg-transparent lg:dark:shadow-none">
             {/* Mobile menu (opens the sidebar drawer). Desktop collapse lives on
                 the sidebar logo icon. Header is fixed on mobile, static on desktop. */}
             <button
                 type="button"
                 aria-label="Open menu"
                 onClick={onMenu}
-                className="flex lg:hidden btn-circle h-11 w-11 dark:bg-dark-1"
+                className="flex lg:hidden btn-circle h-10 w-10 shrink-0 sm:h-11 sm:w-11 dark:bg-dark-1"
             >
                 <Icon className="fill-black dark:fill-white" name="menu-collapse" />
             </button>
@@ -30,11 +30,11 @@ const Topbar = ({ onMenu }: { onMenu: () => void }) => {
             {/* Global search — a trigger that opens the command palette. */}
             <GlobalSearch />
 
-            <div className="flex items-center gap-3 ml-auto">
+            <div className="flex min-w-0 shrink-0 items-center gap-1.5 ml-auto sm:gap-3">
                 {/* New content */}
                 <Link
                     href="/content/editor"
-                    className="btn-primary h-11 px-3 gap-2 md:px-4"
+                    className="btn-primary h-10 w-10 shrink-0 px-0 gap-2 sm:h-11 sm:w-auto sm:px-3 md:px-4"
                     aria-label="New content"
                 >
                     <Icon className="w-5 h-5 fill-white" name="plus" />
@@ -42,14 +42,16 @@ const Topbar = ({ onMenu }: { onMenu: () => void }) => {
                 </Link>
 
                 {/* Guided tour compass */}
-                <TourLauncher />
+                <div className="hidden sm:block">
+                    <TourLauncher />
+                </div>
 
                 {/* Theme toggle */}
                 <button
                     type="button"
                     aria-label="Toggle color theme"
                     onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-                    className="btn-circle dark:bg-dark-1"
+                    className="btn-circle h-10 w-10 shrink-0 sm:h-12 sm:w-12 dark:bg-dark-1"
                 >
                     <Icon className="fill-black dark:hidden" name="sun" />
                     <Icon className="hidden fill-lilac dark:inline-flex" name="moon" />
@@ -57,7 +59,7 @@ const Topbar = ({ onMenu }: { onMenu: () => void }) => {
 
                 {/* Notifications */}
                 <Menu as="div" className="relative">
-                    <Menu.Button className="relative btn-circle dark:bg-dark-1" aria-label="Notifications">
+                    <Menu.Button className="relative btn-circle h-10 w-10 shrink-0 sm:h-12 sm:w-12 dark:bg-dark-1" aria-label="Notifications">
                         <Icon className="fill-black dark:fill-white" name="bell" />
                         {unread > 0 && (
                             <span className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-orange ring-2 ring-white dark:ring-dark-1" />
