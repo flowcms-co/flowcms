@@ -62,6 +62,39 @@ describe("findLinkOpportunities", () => {
     });
 });
 
+describe("headless sites (layout links are rendered, not in CMS text)", () => {
+    const structural = (r: ReturnType<typeof scan>) => r.opportunities.filter((o) => !o.anchor);
+    // The crawled hub HTML links every city; each crawled city links its hub.
+    const crawl = new Map<string, Set<string>>([
+        ["/water-damage", new Set(["/water-damage/lodi", "/water-damage/stockton", "/water-damage/tracy"])],
+        ["/water-damage/stockton", new Set(["/water-damage"])],
+        ["/water-damage/tracy", new Set(["/water-damage"])],
+        ["/mold-remediation", new Set(["/mold-remediation/lodi", "/mold-remediation/stockton"])],
+    ]);
+
+    it("a crawled hub that links its cities leaves no structural opportunity and no orphan for them", () => {
+        const r = findLinkOpportunities(SITE, { layoutPaths: LAYOUT, headless: true, renderedLinks: crawl });
+        expect(structural(r)).toEqual([]);
+        const ids = r.orphans.map((o) => o.id);
+        for (const id of ["wd-stockton", "wd-tracy", "mold-stockton"]) expect(ids).not.toContain(id);
+        // phrase opportunities are unaffected
+        expect(r.opportunities.some((o) => o.sourceId === "wd" && o.targetId === "mold" && o.anchor)).toBe(true);
+    });
+
+    it("with no crawl nothing structural is guessed: no manual links, no orphans, every page unchecked", () => {
+        const r = findLinkOpportunities(SITE, { layoutPaths: LAYOUT, headless: true });
+        expect(structural(r)).toEqual([]);
+        expect(r.orphans).toEqual([]);
+        expect(r.unchecked).toBe(SITE.length);
+    });
+
+    it("a site the CMS renders keeps today's results", () => {
+        const r = scan();
+        expect(r.unchecked).toBe(0);
+        expect(pairs(r)).toEqual([...REAL].sort());
+    });
+});
+
 describe("few links", () => {
     it("is no longer an issue: pages with layout links are not flagged, not opportunities, not orphans", () => {
         const jax = SITE.filter((p) => p.id.startsWith("jax"));

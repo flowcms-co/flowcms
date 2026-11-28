@@ -19,7 +19,7 @@ type Opp = Candidate & {
     candidates: Candidate[];
 };
 type Orphan = { id: string; path: string; title: string };
-type ScanResult = { opportunities: Opp[]; orphans?: Orphan[]; pages: number; total?: number };
+type ScanResult = { opportunities: Opp[]; orphans?: Orphan[]; unchecked?: number; pages: number; total?: number };
 
 const KIND_LABEL: Record<Kind, string> = { phrase: "Mention", hub: "Hub to page", "to-hub": "Page to hub", sibling: "Same place, other service" };
 
@@ -132,7 +132,7 @@ const InternalLinks = () => {
             const order = parsed && Array.isArray(parsed.keep) ? parsed.keep.filter((i) => i >= 0 && i < opps.length) : [];
             const kept = order.map((i) => opps[i]);
             if (kept.length) {
-                setData({ opportunities: kept, orphans: data?.orphans, pages: data?.pages ?? 0, total: data?.total });
+                setData({ opportunities: kept, orphans: data?.orphans, unchecked: data?.unchecked, pages: data?.pages ?? 0, total: data?.total });
                 setRefined(true);
             }
         } catch (e) {
@@ -211,6 +211,9 @@ const InternalLinks = () => {
                         <p className="text-caption-2 text-grey">{coverageNote("Internal links", { checked: data!.pages, total: data!.total ?? data!.pages })}</p>
                     )}
                     {refined && <p className="text-caption-2 text-grey">Refined with AI — showing the most relevant matches first.</p>}
+                    {(data?.unchecked ?? 0) > 0 && (
+                        <p className="text-caption-2 text-grey">{data!.unchecked} pages not checked: their site layout links are unknown. They are checked once the site crawl has read them.</p>
+                    )}
                     {(data?.orphans?.length ?? 0) > 0 && (
                         <Card className="!p-5">
                             <h3 className="text-title text-black dark:text-white">Orphan pages ({data!.orphans!.length})</h3>

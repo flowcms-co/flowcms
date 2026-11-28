@@ -10,7 +10,7 @@ import { ContentEntriesService } from "../content/content-entries.service";
 import { SitePagesService, absoluteUrl } from "./site-pages.service";
 import { sitemapLastmods, crawlSeeds, mapLimit, parsePsi, pctChange, periods, psiReason, psiUrl, singleFlight, sitemapLocs, speedScore, weightedCtr, weightedPosition, type PsiResult } from "./seo-math";
 import type { LiveFacts } from "./audit/audit-engine";
-import { findLinkOpportunities } from "./link-opportunities";
+import { findLinkOpportunities, linkedPaths } from "./link-opportunities";
 import { linkMany, type LinkRequest } from "./link-edit";
 import { buildLinkTargets, type LinkTarget } from "./link-targets";
 import { HostGate, DEFAULT_RATE, fetchTarget, politeRequest, rateLimitOf, realUrl, retryAfterMs, type Rate, type RateLimit } from "./polite";
@@ -104,7 +104,9 @@ export class SeoService {
         try { siteHost = siteUrl ? new URL(siteUrl).host : null; } catch { /* no site URL */ }
         // The navigation the crawl saw links from every page, so those pages are not orphans.
         const layoutPaths = (crawl as { navPaths?: string[] } | null)?.navPaths ?? [];
-        return findLinkOpportunities(pages, { impressions, layoutPaths, siteHost });
+        const byPath = (crawl as { linksByPath?: Record<string, string[]> } | null)?.linksByPath ?? {};
+        const renderedLinks = new Map(Object.entries(byPath).map(([k, v]) => [k, new Set(v)]));
+        return findLinkOpportunities(pages, { impressions, layoutPaths, siteHost, headless: !!siteUrl, renderedLinks });
     }
 
     /**
@@ -1106,6 +1108,8 @@ export class SeoService {
             blocked, // URLs that did not return 200, with their status ("blocked: 403")
             sitemapPaths,
             navPaths,
+            // Internal links each crawled page really renders, so layout links count (headless sites).
+            linksByPath: Object.fromEntries(fetched.filter((f) => f.ok && f.html).map((f) => [new URL(f.url).pathname.replace(/(.)\/+$/, "$1") || "/", [...linkedPaths([f.html], new URL(site).host)]])),
             userAgent: CRAWLER_UA,
             overall,
             quickFixes,

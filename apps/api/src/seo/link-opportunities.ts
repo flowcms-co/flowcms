@@ -31,6 +31,10 @@ export type LinkScanOptions = {
     layoutPaths?: Iterable<string>;
     /** Host of the public site, so absolute links to it count as internal. */
     siteHost?: string | null;
+    /** A headless site renders its own layout links (hub city lists, hub links on city pages), which CMS text does not show. */
+    headless?: boolean;
+    /** Internal paths each crawled page really links to, by page path. */
+    renderedLinks?: Map<string, Set<string>>;
 };
 
 export const MAX_CANDIDATES = 5;
@@ -62,15 +66,20 @@ export function linkedPaths(htmls: string[], siteHost?: string | null): Set<stri
     return out;
 }
 
-export function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOptions = {}): { opportunities: LinkOpportunity[]; orphans: Orphan[]; pages: number; total: number } {
+export function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOptions = {}): { opportunities: LinkOpportunity[]; orphans: Orphan[]; unchecked: number; pages: number; total: number } {
     const targets = buildLinkTargets(pages, opts.impressions ?? new Map(), opts.never ?? {});
     const byId = new Map(targets.map((t) => [t.id, t]));
     const layout = new Set([...(opts.layoutPaths ?? [])].map(norm));
 
     // What each page links to now, and how many CMS pages link to each page.
     const htmlOf = new Map(pages.map((p) => [p.id, linkableHtml(p.data)]));
-    const linksOf = new Map(pages.map((p) => [p.id, linkedPaths(htmlOf.get(p.id)!, opts.siteHost)]));
+    const rendered = new Map([...(opts.renderedLinks ?? [])].map(([k, v]) => [norm(k), v]));
+    // A page's known outbound links: its CMS text plus what its crawled HTML really links to.
+    const linksOf = new Map(pages.map((p) => [p.id, new Set([...linkedPaths(htmlOf.get(p.id)!, opts.siteHost), ...(rendered.get(norm(p.path)) ?? [])])]));
+    const crawled = (id: string) => !!byPath(id) && rendered.has(norm(byPath(id)));
     const pathOf = new Map(pages.map((p) => [norm(p.path), p.id]));
+    const pathById = new Map(pages.map((p) => [p.id, p.path]));
+    const byPath = (id: string) => pathById.get(id) ?? "";
     const inbound = new Map<string, number>();
     for (const p of pages) for (const l of linksOf.get(p.id)!) { const id = pathOf.get(l); if (id && id !== p.id) inbound.set(id, (inbound.get(id) ?? 0) + 1); }
 
@@ -151,6 +160,8 @@ export function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOptions =
 
     // Structural links with no phrase on the page: the page needs the link added by hand.
     const manual = (s: string, t: LinkTarget, kind: LinkKind) => {
+        // On a headless site the layout links are only known for crawled pages; the rest are not guessed.
+        if (opts.headless && !crawled(s)) return;
         if (paired.has(`${s}|${t.id}`) || linksOf.get(s)!.has(norm(t.path)) || layout.has(norm(t.path))) return;
         const c = { targetId: t.id, targetTitle: t.title, targetUrl: t.path, kind };
         opps.push({ ...c, sourceId: s, sourceTitle: title.get(s) ?? "", anchor: "", snippet: "", candidates: [c] });
@@ -176,9 +187,12 @@ export function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOptions =
     }
 
     // Indexable pages no CMS page links to and the layout does not link either.
+    // Headless: only judged when the home page, or the page's hub, was crawled and does not link it.
+    const checkable = (id: string) => !opts.headless || crawled(pages.find((p) => p.path === "/")?.id ?? "") || crawled(hubOf.get(id) ?? "");
+    const unchecked = opts.headless ? pages.filter((p) => !crawled(p.id) && !checkable(p.id)).length : 0;
     const orphans = pages
-        .filter((p) => p.path !== "/" && !isNoindex(p.data) && !inbound.has(p.id) && !layout.has(norm(p.path)))
+        .filter((p) => p.path !== "/" && !isNoindex(p.data) && !inbound.has(p.id) && !layout.has(norm(p.path)) && checkable(p.id))
         .map((p) => ({ id: p.id, path: p.path, title: p.title }))
         .sort((a, b) => (opts.impressions?.get(b.path) ?? 0) - (opts.impressions?.get(a.path) ?? 0) || (a.path < b.path ? -1 : 1));
-    return { opportunities: limited, orphans, pages: pages.length, total: pages.length };
+    return { opportunities: limited, orphans, unchecked, pages: pages.length, total: pages.length };
 }
