@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { ForbiddenException } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import { FeatureGuard } from "../../license/feature.guard";
-import { SimilarityController } from "./similarity.controller";
+import { BadRequestException, ValidationPipe } from "@nestjs/common";
+import { SimilarityController, RuleDto } from "./similarity.controller";
 import { KEEP_REPORTS, SimilarityService } from "./similarity.service";
 import { buildClusters, maskTermsOf, suggestRules, type EntryRow, type RefRow, type RuleLike } from "./similarity-input";
 
@@ -84,5 +85,49 @@ describe("reports and licence", () => {
         await expect(guard(false).canActivate(ctx("remove"))).rejects.toThrow(ForbiddenException);
         expect(await guard(true).canActivate(ctx("put"))).toBe(true);
         for (const m of ["scan", "latest", "rules"]) expect(await guard(false).canActivate(ctx(m))).toBe(true);
+    });
+});
+
+describe("rule input", () => {
+    const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
+    const body = (bands?: unknown) => ({ contentTypeApiId: "t", maskFields: [], excludeFields: [], ...(bands ? { bands } : {}) });
+    const parse = (b: unknown) => pipe.transform(b, { type: "body", metatype: RuleDto });
+    const put = (key: string, bands?: unknown) => {
+        const ctl = new SimilarityController({ upsertRule: async (_w: string, _k: string, d: any) => d } as any, null as any);
+        return (async () => ctl.put({ workspaceId: "w" } as any, key, (await parse(body(bands))) as RuleDto))();
+    };
+
+    it("rejects out-of-range values, unknown keys and strings", async () => {
+        await expect(parse(body({ greenMean: 1.5 }))).rejects.toThrow(BadRequestException);
+        await expect(parse(body({ greenWords: 10.5 }))).rejects.toThrow(BadRequestException);
+        await expect(parse(body({ greenMean: "0.2" }))).rejects.toThrow(BadRequestException);
+        await expect(parse(body({ nope: 1 }))).rejects.toThrow(BadRequestException);
+    });
+
+    it("rejects inverted green and red, also against the defaults", async () => {
+        await expect(put("k", { greenMean: 0.6, redMean: 0.4 })).rejects.toThrow(/green overlap/);
+        await expect(put("k", { redMean: 0.2 })).rejects.toThrow(/green overlap/); // default green is 0.30
+        await expect(put("k", { redWords: 200 })).rejects.toThrow(/unique-words/); // default green is 150
+    });
+
+    it("rejects a bad key", async () => {
+        for (const k of ["", "Bad Key", "a/b", "x".repeat(65)]) await expect(put(k)).rejects.toThrow(BadRequestException);
+        await expect(put("city-pages-2")).resolves.toBeTruthy();
+    });
+
+    it("accepts partial bands and the scan fills the rest from the defaults", async () => {
+        await expect(put("k", { greenMean: 0.25 })).resolves.toMatchObject({ bands: { greenMean: 0.25 } });
+        let seen: any;
+        const rule = { key: "k", contentTypeApiId: "t", groupByField: "", maskFields: [], excludeFields: [], includeDrafts: true, bands: { greenMean: 0.25 } };
+        const prisma: any = {
+            similarityRule: { findMany: async () => [rule] },
+            contentType: { findMany: async () => [{ id: "t1", apiId: "t", pluralApiId: "ts", name: "T", schema: {} }] },
+            contentEntry: { findMany: async () => [1, 2].map((i) => ({ id: `e${i}`, slug: `s${i}`, locale: "en", title: "t", draftData: null, data: { introText: `<p>${"same words in every page of this cluster ".repeat(30)}</p>` } })) },
+            similarityReport: { create: async ({ data }: any) => void (seen = data.result), findMany: async () => [], deleteMany: async () => undefined },
+        };
+        await new SimilarityService(prisma).scan("w");
+        const c = seen.clusters[0];
+        expect(c.meanPairwise).toBe(1);
+        expect(c.band).toBe("red"); // 100% overlap is over the default red limit (0.5), not undefined-amber
     });
 });

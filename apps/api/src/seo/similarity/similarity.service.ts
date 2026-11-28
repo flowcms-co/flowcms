@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma } from "@flowcms/db";
-import { DEFAULT_BANDS, scoreCluster, type Bands } from "@flowcms/shared";
+import { mergeBands, scoreCluster, type Bands } from "@flowcms/shared";
 import { PrismaService } from "../../prisma/prisma.service";
 import { fieldsOf } from "../../content/entry-validation";
 import { entryPath } from "../../content/route-path";
@@ -113,7 +113,7 @@ export class SimilarityService {
             const { entries, refs } = await this.load(workspaceId, rule);
             const scored = [];
             for (const c of buildClusters(entries, refs, rule)) {
-                const { perPage, ...s } = await scoreCluster(c.pages, { bands: (rule.bands as Bands | null | undefined) ?? DEFAULT_BANDS, yield: yieldLoop });
+                const { perPage, ...s } = await scoreCluster(c.pages, { bands: mergeBands(rule.bands as Partial<Bands> | null), yield: yieldLoop });
                 void perPage;
                 scored.push({ key: c.key, label: c.label, hubId: c.hubId, ...s });
             }

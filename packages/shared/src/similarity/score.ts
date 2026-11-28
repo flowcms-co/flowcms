@@ -3,6 +3,8 @@ import { shingles, templateShare, uniqueShare, words } from "./shingle";
 /** Band thresholds, as shares (0.30 = 30%) and unique words per page. */
 export type Bands = { greenMean: number; greenWords: number; redMean: number; redWords: number };
 export const DEFAULT_BANDS: Bands = { greenMean: 0.3, greenWords: 150, redMean: 0.5, redWords: 50 };
+/** Stored bands over the defaults; a missing or undefined value never wins. */
+export const mergeBands = (b?: Partial<Bands> | null): Bands => ({ ...DEFAULT_BANDS, ...Object.fromEntries(Object.entries(b ?? {}).filter(([, v]) => typeof v === "number")) });
 export const DEFAULT_SEED = 1;
 export const SAMPLE_PAGES = 8;
 export const SAMPLE_DRAWS = 30;

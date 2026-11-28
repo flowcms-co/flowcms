@@ -1,13 +1,21 @@
-import { Body, Controller, Delete, Get, Param, Post, Put, UseGuards } from "@nestjs/common";
-import { IsArray, IsBoolean, IsObject, IsOptional, IsString } from "class-validator";
-import { PERMISSIONS } from "@flowcms/shared";
+import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Put, UseGuards } from "@nestjs/common";
+import { Type } from "class-transformer";
+import { IsArray, IsBoolean, IsInt, IsNumber, IsOptional, IsString, Max, Min, ValidateNested } from "class-validator";
+import { mergeBands, PERMISSIONS } from "@flowcms/shared";
 import { CurrentUser, RequirePermissions } from "../../auth/decorators";
 import type { AuthUser } from "../../auth/types";
 import { FeatureGuard, RequireFeature } from "../../license/feature.guard";
 import { JobsService } from "../../jobs/jobs.service";
 import { SimilarityService } from "./similarity.service";
 
-class RuleDto {
+export class BandsDto {
+    @IsOptional() @IsNumber() @Min(0) @Max(1) greenMean?: number;
+    @IsOptional() @IsNumber() @Min(0) @Max(1) redMean?: number;
+    @IsOptional() @IsInt() @Min(0) greenWords?: number;
+    @IsOptional() @IsInt() @Min(0) redWords?: number;
+}
+
+export class RuleDto {
     @IsString() contentTypeApiId!: string;
     @IsOptional() @IsString() groupByField?: string;
     @IsOptional() @IsString() hubField?: string;
@@ -15,7 +23,16 @@ class RuleDto {
     @IsArray() @IsString({ each: true }) maskFields!: string[];
     @IsArray() @IsString({ each: true }) excludeFields!: string[];
     @IsOptional() @IsBoolean() includeDrafts?: boolean;
-    @IsOptional() @IsObject() bands?: Record<string, number>;
+    @IsOptional() @ValidateNested() @Type(() => BandsDto) bands?: BandsDto;
+}
+
+const KEY = /^[a-z0-9-]{1,64}$/;
+
+/** Bands merged over the defaults must still make sense: green is stricter than red. */
+export function checkBands(b: BandsDto | undefined) {
+    const m = mergeBands(b);
+    if (m.greenMean > m.redMean) throw new BadRequestException("The green overlap limit can't be above the red one.");
+    if (m.redWords > m.greenWords) throw new BadRequestException("The red unique-words limit can't be above the green one.");
 }
 
 /** Repeated-text scores per cluster of pages. Scan and read are Community; editing rules is `similarity_meter`. */
@@ -45,6 +62,8 @@ export class SimilarityController {
     @RequireFeature("similarity_meter")
     @RequirePermissions(PERMISSIONS.SEO_MANAGE)
     put(@CurrentUser() user: AuthUser, @Param("key") key: string, @Body() dto: RuleDto) {
+        if (!KEY.test(key)) throw new BadRequestException("The rule key must be 1 to 64 characters: lowercase letters, digits and dashes.");
+        checkBands(dto.bands);
         return this.similarity.upsertRule(user.workspaceId, key, { ...dto, groupByField: dto.groupByField ?? "", includeDrafts: dto.includeDrafts ?? true });
     }
 
