@@ -21,12 +21,12 @@ const ProfileMenu = () => {
     const Card = (
         <div className="flex h-10 min-w-10 shrink-0 items-center justify-center gap-2.5 px-0.5 rounded-2xl md:h-12 md:px-1.5 transition-colors hover:bg-lavender-mist/60 dark:hover:bg-dark-3/50">
             <Avatar userId={user?.id} character={user?.avatarStyle} src={user?.avatarUrl} name={name} size={36} />
-            <span className="hidden flex-col leading-tight text-left md:flex">
-                <span className="text-body-sm font-semibold text-black dark:text-white">{name}</span>
-                <span className="text-caption-2 text-grey">{meta.label}</span>
+            <span className="hidden min-w-0 max-w-44 flex-col leading-tight text-left xl:flex">
+                <span className="truncate text-body-sm font-semibold text-black dark:text-white">{name}</span>
+                <span className="truncate text-caption-2 text-grey">{meta.label}</span>
             </span>
             {canSwitchView && (
-                <span className="hidden md:flex flex-col -space-y-1 text-grey">
+                <span className="hidden xl:flex flex-col -space-y-1 text-grey">
                     <Icon className="w-4 h-4 fill-grey rotate-180" name="arrow-down" />
                     <Icon className="w-4 h-4 fill-grey" name="arrow-down" />
                 </span>
