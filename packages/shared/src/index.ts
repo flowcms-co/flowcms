@@ -7,3 +7,4 @@ export * from "./html";
 export * from "./tidy";
 export * from "./content-rules";
 export * from "./elements";
+export * from "./similarity";
