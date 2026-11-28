@@ -23,6 +23,8 @@ const BORDER = "#ece9f6";
 const PURPLE = "#6c5ce7";
 
 const FONT = "'Poppins',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+/** A long workspace name or title wraps instead of widening the mail past a phone screen. */
+const WRAP = "word-break:break-word;overflow-wrap:anywhere;";
 
 /** The Flow CMS lockup, email-safe: purple icon mark + "flowcms" wordmark. */
 const brandLockup = (): string =>
@@ -93,7 +95,7 @@ const layout = (opts: { preheader: string; illustration: string; headline: strin
         <img src="{{studioUrl}}/email/${opts.illustration}" width="560" alt="" style="display:block;width:100%;max-width:100%;height:auto;border-radius:16px;">
       </td></tr>
       <tr><td class="px" style="padding:28px 40px 6px;">
-        <h1 class="h1 txt" style="margin:0 0 14px;font-family:${FONT};font-size:28px;line-height:1.2;font-weight:800;letter-spacing:-.03em;color:${INK};">${opts.headline}</h1>
+        <h1 class="h1 txt" style="margin:0 0 14px;font-family:${FONT};font-size:28px;line-height:1.2;font-weight:800;letter-spacing:-.03em;color:${INK};${WRAP}">${opts.headline}</h1>
         ${opts.content}
       </td></tr>
     </table>
@@ -101,7 +103,7 @@ const layout = (opts: { preheader: string; illustration: string; headline: strin
 
   <!-- Footer -->
   <tr><td style="padding:26px 30px 8px;">
-    <p class="foot" style="margin:0 0 6px;text-align:center;color:${GREY};font-size:12px;line-height:18px;">{{workspace}} runs on Flow CMS, the content platform for modern teams.</p>
+    <p class="foot" style="margin:0 0 6px;text-align:center;color:${GREY};font-size:12px;line-height:18px;${WRAP}">{{workspace}} runs on Flow CMS, the content platform for modern teams.</p>
     <p class="foot" style="margin:0;text-align:center;color:${GREY};font-size:12px;line-height:18px;">
       <a href="{{studioUrl}}/settings" style="color:${GREY};text-decoration:underline;">Manage preferences</a> &nbsp;&middot;&nbsp; <a href="{{studioUrl}}" style="color:${GREY};text-decoration:underline;">Open the studio</a></p>
   </td></tr>
