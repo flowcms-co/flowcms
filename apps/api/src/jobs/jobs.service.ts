@@ -118,6 +118,21 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
         return job;
     }
 
+    /** Whether the workspace has a queued or running job of one of these types (other than `except`). */
+    async hasActive(workspaceId: string, types: string[], except?: string): Promise<boolean> {
+        const n = await this.prisma.job.count({ where: { workspaceId, type: { in: types }, status: { in: ["QUEUED", "RUNNING"] }, ...(except ? { id: { not: except } } : {}) } });
+        return n > 0;
+    }
+
+    private readonly exclusive = new Map<string, Promise<unknown>>();
+    /** `enqueue`, unless the workspace already has an active job of one of `guard.types`: then null.
+     *  Calls for one workspace are checked one after another, so two starts at once give one job. */
+    enqueueExclusive(workspaceId: string, userId: string, type: string, label: string, payload: Prisma.InputJsonValue, total: number, opts: { low?: boolean }, guard: { types: string[]; except?: string }) {
+        const turn = (this.exclusive.get(workspaceId) ?? Promise.resolve()).then(async () => ((await this.hasActive(workspaceId, guard.types, guard.except)) ? null : this.enqueue(workspaceId, userId, type, label, payload, total, opts)));
+        this.exclusive.set(workspaceId, turn.catch(() => undefined));
+        return turn;
+    }
+
     private pump() {
         while (this.active < CONCURRENCY && this.pending.length) {
             const id = this.pending.shift()!;

@@ -35,8 +35,10 @@ describe("issue set snapshot", () => {
         await (audit as any).builds.get("w");
         expect(build).toHaveBeenCalledTimes(1);
         pages[0].data = { metaTitle: "A new title that is long enough to read as a title" };
+        await new Promise((r) => setTimeout(r, 3)); // a stale mark in the same millisecond as a build start counts as stale
         await audit.auditEntry("w", "p1"); // standalone: marks stale, builds nothing inline
         expect(build).toHaveBeenCalledTimes(1);
+        await new Promise((r) => setTimeout(r, 3));
         const served = await audit.issues("w");
         expect(served.stale).toBe(true); // the old snapshot is served while the new one builds
         await (audit as any).builds.get("w");
@@ -80,5 +82,49 @@ describe("own work", () => {
         const r = await audit.auditWorkspace("w");
         expect(r.fetched).toBe(0);
         expect(seo.livePage.mock.calls.length).toBe(first);
+    });
+});
+
+describe("snapshot age and runs", () => {
+    it("a snapshot older than 15 minutes is served flagged stale while it is rebuilt", async () => {
+        const { audit, store } = make({ pages: [page("p1", "/a")] });
+        await audit.auditWorkspace("w");
+        const key = [...store.keys()].find((k) => k.startsWith("seo:issues-snap:"))!;
+        store.get(key).builtAt = Date.now() - 16 * 60_000;
+        const build = vi.spyOn(audit as any, "buildIssueSet");
+        const served = await audit.issues("w");
+        expect(served.stale).toBe(true);
+        await (audit as any).builds.get("w");
+        expect(build).toHaveBeenCalledTimes(1);
+        expect((await audit.issues("w")).stale).toBeUndefined();
+    });
+
+    it("the run's end rebuilds even when a build from before its writes was in flight", async () => {
+        const { audit } = make({ pages: [page("p1", "/a")] });
+        let release!: () => void;
+        const gate = new Promise<void>((r) => (release = r));
+        const real = (audit as any).buildIssueSet.bind(audit);
+        let calls = 0;
+        vi.spyOn(audit as any, "buildIssueSet").mockImplementation(async (...a: unknown[]) => { if (++calls === 1) await gate; return real(...a); });
+        void audit.issues("w"); // starts the first build, which waits
+        const run = audit.auditWorkspace("w");
+        await new Promise((r) => setTimeout(r, 20));
+        release();
+        await run;
+        expect(calls).toBe(2);
+        expect((await audit.issues("w")).stale).toBeUndefined();
+    });
+
+    it("a second run at once is refused, and a row deleted mid-run does not fail the run", async () => {
+        const pages = Array.from({ length: 30 }, (_, i) => page(`p${i}`, `/p${i}`));
+        const { audit, ledger } = make({ pages });
+        await audit.auditWorkspace("w");
+        for (const p of pages) p.changedAt = new Date(Date.now() + 60_000); // every page is rewritten next run
+        const first = audit.auditWorkspace("w");
+        await expect(audit.auditWorkspace("w")).rejects.toThrow(/already running/);
+        ledger.splice(0, 5); // five rows vanish (the type was switched off, a delete) while the run is under way
+        const r = await first;
+        expect(r.failed).toBe(0);
+        expect(await audit.runState("w")).toBeNull();
     });
 });

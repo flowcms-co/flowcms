@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Param, Post, Query, Req, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, ConflictException, Controller, Get, Param, Post, Query, Req, UseGuards } from "@nestjs/common";
 import { Public } from "../../auth/decorators";
 import { ApiTokenGuard } from "../../content/api-token.guard";
 import { IsArray, IsOptional, IsString } from "class-validator";
@@ -8,6 +8,7 @@ import type { AuthUser } from "../../auth/types";
 import { SeoAuditService } from "./seo-audit.service";
 import { SeoAiExecutorService } from "./seo-ai-executor.service";
 import { JobsService } from "../../jobs/jobs.service";
+import { AUDIT_JOBS } from "./seo-job.handlers";
 
 class BatchFixDto {
     @IsString() fix!: string;
@@ -66,7 +67,14 @@ export class SeoAuditController {
     @Post("jobs/run")
     runJob(@CurrentUser() user: AuthUser, @Body() dto: { mode?: string }) {
         const mode = dto?.mode === "full" ? "full" : "changed";
-        return this.jobs.enqueue(user.workspaceId, user.id, "seo.auditPages", mode === "full" ? "Re-check every page" : "Audit pages", { mode });
+        return this.startRun(user.workspaceId, user.id, mode === "full" ? "Re-check every page" : "Audit pages", { mode });
+    }
+
+    /** Start the audit job, unless one (or the sweep) is already queued or running: then 409. */
+    private async startRun(workspaceId: string, userId: string, label: string, payload: { mode: string }) {
+        const job = await this.jobs.enqueueExclusive(workspaceId, userId, "seo.auditPages", label, payload, 0, {}, { types: AUDIT_JOBS });
+        if (!job) throw new ConflictException("An audit is already running. Pause or cancel it first, or wait for it to finish.");
+        return job;
     }
 
     /** Before starting: how many pages a run will fetch and the estimated time. */
@@ -164,11 +172,15 @@ export class SeoSignalController {
         const urls = Array.isArray(dto?.urls) ? dto.urls.filter((u): u is string => typeof u === "string").slice(0, 5000) : [];
         const marked = urls.length ? await this.audit.markChanged(ws, urls) : 0;
         const deployed = dto?.deployed === true;
-        // One run at a time: a signal during a run is picked up by the next one.
-        const busy = !!(await this.audit.runState(ws));
+        // One run at a time. A signal that cannot start a run now (one or the sweep is under way) is
+        // recorded, so the next run picks it up: the changed URLs above, and every page for a deploy.
         const userId = req.apiToken!.createdById;
-        const start = (deployed || marked > 0) && !busy && !!userId;
-        if (start) await this.jobs.enqueue(ws, userId!, "seo.auditPages", deployed ? "Re-check after site deploy" : "Audit changed pages", { mode: deployed ? "sample" : "changed" });
-        return { ok: true, marked, started: start };
+        let started = false;
+        if ((deployed || marked > 0) && userId) {
+            const job = await this.jobs.enqueueExclusive(ws, userId, "seo.auditPages", deployed ? "Re-check after site deploy" : "Audit changed pages", { mode: deployed ? "sample" : "changed" }, 0, {}, { types: AUDIT_JOBS });
+            started = !!job;
+        }
+        if (deployed && !started) await this.audit.markAllChanged(ws);
+        return { ok: true, marked, started };
     }
 }

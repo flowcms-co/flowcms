@@ -46,7 +46,7 @@ export function make(opts: Opts) {
         (!where.OR?.[0]?.contentHash || isCurrentRules(r.contentHash ?? "")) &&
         (!where.NOT || !isCurrentRules(r.contentHash ?? "")) &&
         (!where.url?.in || where.url.in.includes(r.url)) &&
-        (!where.id?.in || where.id.in.includes(r.id)) &&
+        (!where.id || (where.id.in ? where.id.in.includes(r.id) : r.id === where.id)) &&
         // Rolling re-check: never fetched, or fetched before the cutoff.
         (!where.OR?.[1]?.fetchedAt?.lt || !r.fetchedAt || r.fetchedAt < where.OR[1].fetchedAt.lt);
     const prisma = {
@@ -57,7 +57,7 @@ export function make(opts: Opts) {
                 if (hit) Object.assign(hit, update);
                 else ledger.push({ id: `row_${create.target}`, fetchedAt: null, lastCheckedAt: new Date(), ...create });
             },
-            update: async ({ where, data }: any) => void Object.assign(ledger.find((r) => r.id === where.id) ?? {}, data),
+            update: async ({ where, data }: any) => { const r = ledger.find((x) => x.id === where.id); if (!r) throw Object.assign(new Error("Record to update not found."), { code: "P2025" }); Object.assign(r, data); },
             createMany: async ({ data }: any) => {
                 for (const c of data) if (!ledger.some((r) => r.target === c.target)) ledger.push({ id: `row_${c.target}`, fetchedAt: null, lastCheckedAt: new Date(), ...c });
                 return { count: data.length };

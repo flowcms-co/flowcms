@@ -5,7 +5,7 @@ import { SeoJobHandlers } from "./seo-job.handlers";
 function handlers(result: Record<string, unknown>) {
     const enqueue = vi.fn(async () => ({ id: "j2" }));
     const registered = new Map<string, (j: any, h: any) => Promise<any>>();
-    const jobs = { enqueue, register: (t: string, fn: any) => registered.set(t, fn) };
+    const jobs = { enqueueExclusive: enqueue, register: (t: string, fn: any) => registered.set(t, fn) };
     const audit = { auditWorkspace: vi.fn(async () => ({ scanned: 10, checked: 10, unchanged: 0, notChecked: 0, failed: 0, live: true, cancelled: false, ...result })) };
     new SeoJobHandlers(jobs as any, null as any, null as any, null as any, { refreshVitals: vi.fn() } as any, audit as any, null as any, { scan: vi.fn() } as any, null as any).onModuleInit();
     const run = (type: string, payload: unknown) => registered.get(type)!({ workspaceId: "w", userId: "u", payload }, { setTotal: vi.fn(), progress: vi.fn() });
@@ -17,7 +17,7 @@ describe("Re-check every page", () => {
         const { enqueue, audit, run } = handlers({});
         await run("seo.auditPages", { mode: "full" });
         expect((audit.auditWorkspace.mock.calls[0] as unknown[])[2]).toBe("full");
-        expect(enqueue).toHaveBeenCalledWith("w", "u", "seo.auditSweep", expect.any(String), { mode: "sweep" }, 0, { low: true });
+        expect(enqueue).toHaveBeenCalledWith("w", "u", "seo.auditSweep", expect.any(String), { mode: "sweep" }, 0, { low: true }, { types: ["seo.auditPages", "seo.auditSweep"], except: undefined });
     });
     it("a plain run that left pages unverified (mixed type, request limit) queues the sweep too", async () => {
         for (const result of [{ unverified: 40 }, { budgetHit: true }]) {

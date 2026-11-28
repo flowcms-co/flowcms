@@ -846,7 +846,7 @@ export class SeoService {
     private fetchHtml(url: string, rate: Rate = DEFAULT_RATE, validators?: { etag?: string; lastModified?: string }): Promise<FetchedHtml> {
         let host = url;
         try { host = new URL(url).host; } catch { /* fetched and reported as unreachable below */ }
-        return politeRequest(this.gate, host, rate, () => this.fetchHtmlNow(url, validators, rate.prefix, rate.session));
+        return politeRequest(this.gate, host, rate, () => this.fetchHtmlNow(url, validators, rate.prefix, rate.session, rate));
     }
 
     /** When requests to a site resume, while it is held after the site refused. */
@@ -907,7 +907,7 @@ export class SeoService {
      *  understood as the real URL it stands for (and requested through the prefix
      *  again), while a redirect that leaves the prefix is followed as it is. The
      *  prefix never reaches the returned HTML, the result, or a log line. */
-    private async fetchHtmlNow(url: string, validators?: { etag?: string; lastModified?: string }, prefix?: string, session?: FetchSession): Promise<FetchedHtml> {
+    private async fetchHtmlNow(url: string, validators?: { etag?: string; lastModified?: string }, prefix?: string, session?: FetchSession, rate?: Rate): Promise<FetchedHtml> {
         try {
             // Conditional request: a 304 costs the site almost nothing and us no parsing.
             const conditional: Record<string, string> = {};
@@ -919,6 +919,8 @@ export class SeoService {
                 // SSRF-guarded: each hop is validated against private ranges. 8s timeout.
                 // The prefix only ever applies on the site's own origin.
                 const target = new URL(real).origin === origin ? fetchTarget(real, prefix) : real;
+                // A hop is a request like any other: it waits for the gate and counts against the run's budget.
+                if (hop > 0 && rate && !(await this.hop(target, rate))) return { url, ok: false, status: 0, html: "" };
                 const res = await safeFetch(target, { headers: { "User-Agent": CRAWLER_UA, ...conditional } }, { timeoutMs: 8000, maxRedirects: 0, session });
                 const location = res.status >= 300 && res.status < 400 && res.status !== 304 ? res.headers.get("location") : null;
                 if (location && hop < 3) {
@@ -944,28 +946,64 @@ export class SeoService {
         }
     }
 
-    /** Fetch a small text file (robots/llms) from a URL. */
-    private async fetchText(url: string): Promise<{ ok: boolean; status: number; text: string }> {
-        try {
-            const res = await safeFetch(
-                url,
-                { headers: { "User-Agent": CRAWLER_UA } },
-                { timeoutMs: 8000, maxRedirects: 3 },
-            );
-            const text = res.ok ? (await res.text()).slice(0, 200_000) : "";
-            return { ok: res.ok, status: res.status, text };
-        } catch {
-            return { ok: false, status: 0, text: "" };
+    /** Before a redirect hop or an extra file: wait for the host's gate and count the request.
+     *  False when the run's request budget is spent. */
+    private async hop(url: string, rate: Rate): Promise<boolean> {
+        if (rate.requests) {
+            if (rate.requests.n >= rate.requests.max) return false;
+            rate.requests.n++;
+        }
+        let host = url;
+        try { host = new URL(url).host; } catch { /* the fetch reports it */ }
+        await this.gate.take(host, rate);
+        return true;
+    }
+
+    /** GET with redirects followed by hand (up to 3), each hop through the gate and the budget. */
+    private async getFollowing(url: string, rate: Rate, o: { timeoutMs: number; maxBytes?: number }): Promise<Response> {
+        let target = url;
+        for (let hop = 0; ; hop++) {
+            const res = await safeFetch(target, { headers: { "User-Agent": CRAWLER_UA } }, { ...o, maxRedirects: 0, session: rate.session });
+            const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+            if (!location || hop >= 3) return res;
+            target = new URL(location, target).toString();
+            if (!(await this.hop(target, rate))) throw new Error("request budget spent");
         }
     }
 
-    /** One sitemap file, read whole (up to SITEMAP_MAX_BYTES) through the host gate. */
-    private fetchSitemap(url: string, rate: Rate): Promise<{ ok: boolean; status: number; text: string; retryAfter?: number; rateLimit?: RateLimit }> {
+    /** Fetch a small text file (robots/llms) through the host gate; counts against the run's budget. */
+    private async fetchText(url: string, rate: Rate): Promise<{ ok: boolean; status: number; text: string }> {
+        if (rate.requests) {
+            if (rate.requests.n >= rate.requests.max) return { ok: false, status: 0, text: "" };
+            rate.requests.n++;
+        }
+        let host = url;
+        try { host = new URL(url).host; } catch { /* reported as unreachable below */ }
+        return politeRequest(this.gate, host, rate, async () => {
+            try {
+                const res = await this.getFollowing(url, rate, { timeoutMs: 8000 });
+                return {
+                    ok: res.ok, status: res.status, text: res.ok ? (await res.text()).slice(0, 200_000) : "",
+                    retryAfter: retryAfterMs(res.headers.get("retry-after"), Date.now()),
+                    rateLimit: rateLimitOf((n) => res.headers.get(n), Date.now()),
+                };
+            } catch {
+                return { ok: false, status: 0, text: "" };
+            }
+        });
+    }
+
+    /** One sitemap file, read whole (up to `maxBytes`) through the host gate; counts against the budget. */
+    private fetchSitemap(url: string, rate: Rate, maxBytes = SITEMAP_MAX_BYTES): Promise<{ ok: boolean; status: number; text: string; retryAfter?: number; rateLimit?: RateLimit }> {
+        if (rate.requests) {
+            if (rate.requests.n >= rate.requests.max) return Promise.resolve({ ok: false, status: 0, text: "" });
+            rate.requests.n++;
+        }
         let host = url;
         try { host = new URL(url).host; } catch { /* fetched and reported as unreachable below */ }
         return politeRequest(this.gate, host, rate, async () => {
             try {
-                const res = await safeFetch(url, { headers: { "User-Agent": CRAWLER_UA } }, { timeoutMs: 20_000, maxRedirects: 3, maxBytes: SITEMAP_MAX_BYTES, session: rate.session });
+                const res = await this.getFollowing(url, rate, { timeoutMs: 20_000, maxBytes });
                 return {
                     ok: res.ok, status: res.status, text: res.ok ? await res.text() : "",
                     retryAfter: retryAfterMs(res.headers.get("retry-after"), Date.now()),
@@ -979,17 +1017,25 @@ export class SeoService {
 
     /** The sitemap's text, or for an index the text of each child file, fetched one at a time. */
     private async sitemapTexts(url: string, rate: Rate): Promise<string[]> {
-        const root = await this.fetchSitemap(url, rate);
+        // 50 MB in all across the index and its files, not per file.
+        let left = SITEMAP_MAX_BYTES;
+        const root = await this.fetchSitemap(url, rate, left);
+        left -= Buffer.byteLength(root.text);
         if (!/<sitemapindex/i.test(root.text)) return [root.text];
         const out: string[] = [];
-        for (const u of sitemapLocs(root.text).slice(0, SITEMAP_CHILDREN)) out.push((await this.fetchSitemap(u, rate)).text);
+        for (const u of sitemapLocs(root.text).slice(0, SITEMAP_CHILDREN)) {
+            if (left <= 0) break;
+            const t = (await this.fetchSitemap(u, rate, left)).text;
+            left -= Buffer.byteLength(t);
+            out.push(t);
+        }
         return out;
     }
 
     /** Check the site-root SEO/AEO files: robots.txt, sitemap.xml, llms.txt. */
     private async rootFiles(site: string, rate: Rate = DEFAULT_RATE) {
         const root = site.endsWith("/") ? site : `${site}/`;
-        const [robots, llms] = await Promise.all([this.fetchText(`${root}robots.txt`), this.fetchText(`${root}llms.txt`)]);
+        const [robots, llms] = await Promise.all([this.fetchText(`${root}robots.txt`, rate), this.fetchText(`${root}llms.txt`, rate)]);
         const sitemapFiles = await this.sitemapTexts(`${root}sitemap.xml`, rate);
         const sitemap = { ok: sitemapFiles.some((t) => t), text: sitemapFiles.join("\n") };
         const aiBots = ["gptbot", "perplexitybot", "claudebot", "google-extended", "ccbot", "oai-searchbot"];

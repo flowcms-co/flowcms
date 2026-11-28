@@ -1,5 +1,5 @@
 import { LicenseService } from "../../license/license.service";
-import { Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { ConflictException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@flowcms/db";
 import { PrismaService } from "../../prisma/prisma.service";
 import { MODEL_REGISTRY, type ModelId } from "../../ai/model-tiers";
@@ -47,12 +47,14 @@ const TX_ROWS = 200;
 const BULK_IDS = 10_000;
 /** The issue set is kept this long; a change marks it stale and the next read rebuilds it. */
 const SNAPSHOT_TTL = 24 * 3600;
+const SNAPSHOT_MAX_AGE_MS = 15 * 60_000;
 /** The ledger row as the run reads it up front (no findings: a run never needs them). */
 type Ledger = { id: string; contentHash: string; lastCheckedAt: Date | null; fetchedAt: Date | null; live: unknown; l1Findings?: unknown };
 type Snapshot = { builtAt: number; result: Awaited<ReturnType<SeoAuditService["buildIssueSet"]>> };
 /** Extra passes over pages the site refused (429/5xx) before leaving them for later. */
 const RETRY_ROUNDS = 3;
 
+type Progress = (p: { done: number; total: number; notChecked: number; failed: number; waitingSeconds?: number }) => Promise<void> | void;
 /** Why a row holds no verdict: the live page answered 429/5xx or not at all. */
 export type NotChecked = { notChecked: "rate limited" | "server error" | "no response"; status: number };
 type RunState = { done: number; total: number; startedAt: string; mode?: RunMode; paused?: boolean; /** Held until then: the site asked us to slow down. */ waitingUntil?: string | null };
@@ -184,7 +186,7 @@ export class SeoAuditService {
      *  instead of fetching: the stored ones when nothing the page is built from
      *  changed, or ones inferred from a sample of its type. An entry that is not a
      *  published page of a page type is not audited (and leaves the ledger). */
-    async auditEntry(workspaceId: string, entryId: string, pre?: { page?: SitePage; site?: string | null; altFor?: AltLookup; rate?: Rate; live?: LiveFacts | null; existing?: Ledger | null }) {
+    async auditEntry(workspaceId: string, entryId: string, pre?: { page?: SitePage; site?: string | null; altFor?: AltLookup; rate?: Rate; live?: LiveFacts | null; existing?: Ledger | null; at?: Date }) {
         const page = pre?.page ?? (await this.sitePages.pages(workspaceId, [entryId]))[0];
         if (!page) {
             const exists = await this.prisma.contentEntry.count({ where: { id: entryId, workspaceId } });
@@ -221,13 +223,13 @@ export class SeoAuditService {
             if (rate.prefix && got.status === 404 && stored?.status === 200 && !(await this.seo.prefixAccepted(site, rate))) throw new PrefixRejected();
             // 304: unchanged since the stored copy, so its facts stand.
             live = got.status === 304 && stored?.status === 200 ? stored : got;
-            fetchedAt = new Date();
+            fetchedAt = pre?.at ?? new Date();
         }
         // Entry fields only matter as a fallback, so only look up parents then.
-        const o = await this.evaluate(workspaceId, page, { site, altFor }, existing, live, fetchedAt);
+        const o = await this.evaluate(workspaceId, page, { site, altFor, at: pre?.at }, existing, live, fetchedAt);
         if (o.same) {
             // Nothing changed: keep the findings, record that it was checked (and fetched) now.
-            await this.prisma.pageAudit.update({ where: { id: existing!.id }, data: { lastCheckedAt: new Date(), live: o.liveJson, ...o.stamp } });
+            await this.prisma.pageAudit.update({ where: { id: existing!.id }, data: { lastCheckedAt: pre?.at ?? new Date(), live: o.liveJson, ...o.stamp } });
             return { skipped: true, fetched: !!fetchedAt, findings: (existing!.l1Findings ?? []) as unknown as Finding[] };
         }
         if (existing) await this.prisma.pageAudit.update({ where: { id: existing.id }, data: o.data });
@@ -239,7 +241,7 @@ export class SeoAuditService {
 
     /** What one page's checks say, and whether that matches its stored row. Pure but for
      *  the parent lookup; the caller does the writing (one row, or a batch). */
-    private async evaluate(workspaceId: string, page: SitePage, c: { site: string | null; altFor: AltLookup }, existing: Ledger | null, live: LiveFacts | null, fetchedAt?: Date) {
+    private async evaluate(workspaceId: string, page: SitePage, c: { site: string | null; altFor: AltLookup; at?: Date }, existing: Ledger | null, live: LiveFacts | null, fetchedAt?: Date) {
         // Entry fields only matter as a fallback, so only look up parents then.
         const parents = live?.status === 200 ? {} : await this.parentContext(workspaceId, page.data);
         const input = entryToPageInput({ id: page.id, slug: page.slug, title: page.title, data: page.data }, { path: page.path, altFor: c.altFor, hasSite: !!c.site, siteHost: c.site, live, ...parents });
@@ -256,7 +258,7 @@ export class SeoAuditService {
             l1Findings: findings as unknown as Prisma.InputJsonValue,
             severity: findings.reduce((m, f) => Math.max(m, f.severity), 0),
             escalated: escalationTasks(findings).length > 0,
-            lastCheckedAt: new Date(),
+            lastCheckedAt: c.at ?? new Date(),
             ...stamp,
         };
         return { same: false as const, data, findings };
@@ -269,7 +271,7 @@ export class SeoAuditService {
     private async auditMany(
         workspaceId: string,
         items: { page: SitePage; live: LiveFacts | null; row: Ledger | null; skip?: boolean }[],
-        c: { site: string | null; altFor: AltLookup },
+        c: { site: string | null; altFor: AltLookup; at?: Date },
         each: (r: { skipped: boolean; escalated?: boolean } | null) => void,
     ) {
         const touch: string[] = []; // unchanged, nothing else to record
@@ -284,7 +286,7 @@ export class SeoAuditService {
                 const o = await this.evaluate(workspaceId, it.page, c, it.row, it.live);
                 if (o.same) {
                     if (!Object.keys(o.stamp).length && JSON.stringify(o.liveJson) === JSON.stringify(it.row!.live ?? Prisma.DbNull)) touch.push(it.row!.id);
-                    else rewrite.push({ id: it.row!.id, data: { lastCheckedAt: new Date(), live: o.liveJson, ...o.stamp } });
+                    else rewrite.push({ id: it.row!.id, data: { lastCheckedAt: c.at ?? new Date(), live: o.liveJson, ...o.stamp } });
                     each({ skipped: true });
                 } else {
                     if (it.row) changed.push({ id: it.row.id, data: o.data });
@@ -295,12 +297,13 @@ export class SeoAuditService {
                 each(null);
             }
         }
-        const now = new Date();
+        const now = c.at ?? new Date();
         for (let i = 0; i < touch.length; i += BULK_IDS) await this.prisma.pageAudit.updateMany({ where: { workspaceId, task: PAGE, id: { in: touch.slice(i, i + BULK_IDS) } }, data: { lastCheckedAt: now } });
         for (let i = 0; i < fresh.length; i += TX_ROWS) await this.prisma.pageAudit.createMany({ data: fresh.slice(i, i + TX_ROWS), skipDuplicates: true });
         for (const list of [rewrite, changed]) {
             for (let i = 0; i < list.length; i += TX_ROWS) {
-                await this.prisma.$transaction(list.slice(i, i + TX_ROWS).map((r) => this.prisma.pageAudit.update({ where: { id: r.id }, data: r.data })));
+                // updateMany, not update: a row deleted mid-run is skipped, not a P2025 that rolls the chunk back.
+                await this.prisma.$transaction(list.slice(i, i + TX_ROWS).map((r) => this.prisma.pageAudit.updateMany({ where: { id: r.id }, data: r.data as Prisma.PageAuditUpdateManyMutationInput })));
                 await tick();
             }
         }
@@ -309,6 +312,8 @@ export class SeoAuditService {
     /** What a run would do, without doing it: which pages it fetches, which it
      *  re-checks from stored facts, and which it fills in from a sample. */
     private async planFor(workspaceId: string, mode: RunMode) {
+        // Rows are stamped with the moment the pages were read: an edit made during the run still reads as newer.
+        const at = new Date();
         const [published, site, rows, impressions] = await Promise.all([
             this.sitePages.pages(workspaceId),
             this.sitePages.siteUrl(workspaceId),
@@ -325,7 +330,7 @@ export class SeoAuditService {
         // The site's own change signal. One or a few requests, only when there is something to compare with.
         const lastmod = site && mode === "changed" && rows.some((r) => r.fetchedAt) ? await this.seo.sitemapLastmod(site, await this.sitePages.crawlRate(workspaceId)).catch(() => new Map<string, Date>()) : undefined;
         const actions = planRun(pages, rowById, { mode, lastmod, hasSite: !!site, impressions });
-        return { pages, site, rowById, actions, impressions };
+        return { pages, site, rowById, actions, impressions, at };
     }
 
     /** Before a run: how many pages it will fetch and roughly how long that takes
@@ -370,33 +375,49 @@ export class SeoAuditService {
      * findings, are retried once the site allows, and any still refused are left
      * for the next run. The run can be paused or cancelled between pages.
      */
-    async auditWorkspace(workspaceId: string, onProgress?: (p: { done: number; total: number; notChecked: number; failed: number; waitingSeconds?: number }) => Promise<void> | void, mode: RunMode = "changed") {
-        const { pages, site, rowById, actions, impressions } = await this.planFor(workspaceId, mode);
+    async auditWorkspace(workspaceId: string, onProgress?: Progress, mode: RunMode = "changed") {
+        // One run per workspace at a time: two would write each other's progress and stop flags.
+        if (this.running.has(workspaceId)) throw new ConflictException("An audit is already running for this workspace.");
+        this.running.add(workspaceId);
+        try {
+            return await this.auditLocked(workspaceId, onProgress, mode);
+        } finally {
+            this.running.delete(workspaceId);
+        }
+    }
+    private readonly running = new Set<string>();
+
+    private async auditLocked(workspaceId: string, onProgress: Progress | undefined, mode: RunMode) {
+        const { pages, site, rowById, actions, impressions, at } = await this.planFor(workspaceId, mode);
         const [media, baseRate] = await Promise.all([this.altRows(workspaceId), this.sitePages.crawlRate(workspaceId)]);
         const altFor = altLookupFrom(media);
         // A wait at the rate gate (the site asked us to slow down) gives up within a
         // second when the run is cancelled. One keep-alive connection per host for the run.
         const session = new FetchSession();
-        const rate: Rate = { ...baseRate, session, stop: async () => (await this.cache.get<string>(this.ctlKey(workspaceId))) === "cancel" };
+        // `requests` counts every live request of the run, redirect hops and extra files included.
+        const rate: Rate = { ...baseRate, session, requests: { n: 0, max: mode === "sweep" ? Infinity : RUN_BUDGET }, stop: async () => (await this.cache.get<string>(this.ctlKey(workspaceId))) === "cancel" };
         try {
-            return await this.runAudit(workspaceId, mode, onProgress, { pages, site, rowById, actions, impressions, media, altFor, rate });
+            return await this.runAudit(workspaceId, mode, onProgress, { pages, site, rowById, actions, impressions, at, media, altFor, rate });
         } finally {
             session.close();
+            // Whatever way the run ended, it leaves no "in progress" or pause/cancel flag behind.
+            await this.cache.del(this.runKey(workspaceId)).catch(() => undefined);
+            await this.cache.del(this.ctlKey(workspaceId)).catch(() => undefined);
         }
     }
 
     private async runAudit(
         workspaceId: string,
         mode: RunMode,
-        onProgress: ((p: { done: number; total: number; notChecked: number; failed: number; waitingSeconds?: number }) => Promise<void> | void) | undefined,
-        { pages, site, rowById, actions, impressions, media, altFor, rate }: Awaited<ReturnType<SeoAuditService["planFor"]>> & { media: { url: string; alt: string | null }[]; altFor: AltLookup; rate: Rate },
+        onProgress: Progress | undefined,
+        { pages, site, rowById, actions, impressions, at, media, altFor, rate }: Awaited<ReturnType<SeoAuditService["planFor"]>> & { media: { url: string; alt: string | null }[]; altFor: AltLookup; rate: Rate },
     ) {
         await this.prisma.pageAudit.deleteMany({ where: { workspaceId, task: PAGE, target: { notIn: pages.map((p) => p.id) } } });
         const of = (a: Action) => pages.filter((p) => actions.get(p.id) === a);
         let toFetch = fetchOrder(of("fetch"), rowById, impressions);
         const toInfer = of("infer");
 
-        const startedAt = new Date().toISOString();
+        const startedAt = at.toISOString();
         let total = toFetch.length;
         let done = 0;
         let lastSaved = -1;
@@ -436,14 +457,14 @@ export class SeoAuditService {
 
         // 1. Pages with nothing new to fetch: re-run the checks on stored facts. No
         //    requests, so these are current within seconds.
-        await this.auditMany(workspaceId, of("reuse").map((page) => ({ page, live: site ? rowById.get(page.id)?.live ?? null : null, row: rowById.get(page.id)?.row ?? null, skip: skippable(page) })), { site, altFor }, (r) => { tally(r); c.reused++; });
+        await this.auditMany(workspaceId, of("reuse").map((page) => ({ page, live: site ? rowById.get(page.id)?.live ?? null : null, row: rowById.get(page.id)?.row ?? null, skip: skippable(page) })), { site, altFor, at }, (r) => { tally(r); c.reused++; });
 
         // 2. Fetch, most important pages first, retrying what the site refused.
         let cancelled = false;
         let rejected = false;
         // The most live requests one run makes; only the sweep is unlimited.
-        const budget = mode === "sweep" ? Infinity : RUN_BUDGET;
-        let requested = 0;
+        const budget = rate.requests!.max;
+        const counter = rate.requests!;
         let budgetHit = false;
         const fetchAll = async (list: SitePage[]) => {
             let queue = list;
@@ -453,9 +474,9 @@ export class SeoAuditService {
                 await mapLimit(queue, 2, async (page) => {
                     if (cancelled || (cancelled = await this.stopRequested(workspaceId))) return;
                     // The run budget: past it the page waits for the next run or the sweep.
-                    if (requested >= budget) { budgetHit = true; return; }
-                    requested++;
-                    const r = await this.auditEntry(workspaceId, page.id, { page, site, altFor, rate, existing: rowById.get(page.id)?.row ?? null }).catch((e) => {
+                    if (counter.n >= budget) { budgetHit = true; return; }
+                    counter.n++;
+                    const r = await this.auditEntry(workspaceId, page.id, { page, site, altFor, rate, at, existing: rowById.get(page.id)?.row ?? null }).catch((e) => {
                         // Cancelled while waiting for the site, or the fetch prefix stopped
                         // working: stop the run. Neither says anything about this page.
                         if (e instanceof Stopped || e instanceof PrefixRejected) cancelled = true;
@@ -510,31 +531,33 @@ export class SeoAuditService {
             const verdict = await verifyType({
                 members, fetched, rows: rowById, impressions,
                 fetchMore: async (list) => {
-                    const before = requested;
+                    const before = counter.n;
                     total += list.length;
                     notChecked += await fetchAll(fetchOrder(list, rowById, impressions));
                     await collect(list);
-                    more += requested - before;
-                    return requested - before;
+                    more += counter.n - before;
+                    return counter.n - before;
                 },
             });
             if (more) escalatedTypes.push(typeId);
             for (const g of verdict.agreed) {
                 const left = g.members.filter((p) => !fetched.has(p.id) && actions.get(p.id) === "infer");
-                await this.auditMany(workspaceId, left.map((page) => ({ page, live: inferLive(g.template, { ...entryMeta(page), url: absoluteUrl(site!, page.path) }, { size: g.sample, total: g.members.length }), row: rowById.get(page.id)?.row ?? null })), { site, altFor }, (r) => { tally(r); c.inferred++; });
+                await this.auditMany(workspaceId, left.map((page) => ({ page, live: inferLive(g.template, { ...entryMeta(page), url: absoluteUrl(site!, page.path) }, { size: g.sample, total: g.members.length }), row: rowById.get(page.id)?.row ?? null })), { site, altFor, at }, (r) => { tally(r); c.inferred++; });
             }
             if (verdict.mixed.length) { mixedTypes.push(typeName.get(typeId) ?? "Pages"); unverified += verdict.mixed.length; }
         }
 
         await onProgress?.({ done, total, notChecked, failed: c.failed });
-        await this.cache.set(this.altKey(workspaceId), altDigest, 30 * 24 * 3600);
+        // Only a run that looked at everything vouches for the inputs it skipped on.
+        if (!cancelled && !budgetHit && notChecked === 0) await this.cache.set(this.altKey(workspaceId), altDigest, 30 * 24 * 3600);
         await this.cache.del(this.runKey(workspaceId));
         await this.cache.del(this.ctlKey(workspaceId));
-        // One build of the issue set for the whole run, in the job and off the request path.
-        await this.ensureBuild(workspaceId);
+        // One build of the issue set for the whole run, in the job and off the request path. A build
+        // already running started before this run's writes, so it is not served as fresh.
+        await this.rebuild(workspaceId);
         toFetch = [];
         if (rejected) throw new PrefixRejected();
-        return { scanned: pages.length, checked: c.changed + c.unchanged, ...c, notChecked, cancelled, escalatedTypes, mixedTypes, unverified, requests: requested, budgetHit, mode, live: !!site, rps: site ? this.seo.currentRate(site, rate) : null };
+        return { scanned: pages.length, checked: c.changed + c.unchanged, ...c, notChecked, cancelled, escalatedTypes, mixedTypes, unverified, requests: counter.n, budgetHit, mode, live: !!site, rps: site ? this.seo.currentRate(site, rate) : null };
     }
 
     /** The site says these URLs changed (or that it was deployed): mark the pages
@@ -544,6 +567,13 @@ export class SeoAuditService {
         if (!paths.length) return 0;
         // An inferred row has no fetch time to clear, so its check time goes back to the epoch too.
         const r = await this.prisma.pageAudit.updateMany({ where: { workspaceId, task: PAGE, url: { in: [...paths, ...paths.map((p) => `${p}/`)] } }, data: { fetchedAt: null, lastCheckedAt: new Date(0) } });
+        await this.markStale(workspaceId);
+        return r.count;
+    }
+
+    /** A deploy arrived while a run could not start: every page counts as changed for the next run. */
+    async markAllChanged(workspaceId: string): Promise<number> {
+        const r = await this.prisma.pageAudit.updateMany({ where: { workspaceId, task: PAGE }, data: { fetchedAt: null, lastCheckedAt: new Date(0) } });
         await this.markStale(workspaceId);
         return r.count;
     }
@@ -646,7 +676,8 @@ export class SeoAuditService {
             void this.ensureBuild(workspaceId);
             return { ...buildIssues([], [], null), building: true as const, stale: undefined, run };
         }
-        const stale = ((await this.cache.get<number>(this.staleKey(workspaceId))) ?? 0) > snap.builtAt;
+        // Older than SNAPSHOT_MAX_AGE counts as stale too: connecting GA4, PageSpeed results and the like show up within minutes.
+        const stale = ((await this.cache.get<number>(this.staleKey(workspaceId))) ?? 0) >= snap.builtAt || Date.now() - snap.builtAt > SNAPSHOT_MAX_AGE_MS;
         if (stale) void this.ensureBuild(workspaceId);
         return { ...snap.result, building: undefined, stale: stale || undefined, run };
     }
@@ -659,6 +690,13 @@ export class SeoAuditService {
             await (this.builds.get(workspaceId) ?? tick());
         }
         throw new Error("The issue set could not be built.");
+    }
+
+    /** Mark stale, let a build already in flight finish, then build once more. */
+    async rebuild(workspaceId: string) {
+        await this.markStale(workspaceId);
+        await this.builds.get(workspaceId);
+        await this.ensureBuild(workspaceId);
     }
 
     /** A change that invalidates the issue set (an ignore, an applied fix, a re-audited page). */
@@ -675,7 +713,9 @@ export class SeoAuditService {
         if (running) return running;
         const p = (async () => {
             await tick();
-            const builtAt = Date.now(); // a change while it builds leaves it stale
+            // A change while it builds leaves it stale. Never at or before a mark already made, so a mark in the
+            // same millisecond as this start cannot read as newer than the build that already covers it.
+            const builtAt = Math.max(Date.now(), ((await this.cache.get<number>(this.staleKey(workspaceId))) ?? 0) + 1);
             const result = await this.buildIssueSet(workspaceId);
             await this.cache.set(this.snapKey(workspaceId), { builtAt, result } satisfies Snapshot, SNAPSHOT_TTL);
         })()

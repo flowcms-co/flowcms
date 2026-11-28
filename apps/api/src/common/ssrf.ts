@@ -206,16 +206,18 @@ function pinnedAgent(pinned: Pinned, connections?: number): Agent {
  */
 export class FetchSession {
     private readonly agents = new Map<string, { agent: Agent; ip: string }>();
-    agentFor(host: string, pinned: Pinned): Agent {
+    /** `valid`: every address the host resolved to, all already checked. The connection is kept while the
+     *  IP it is pinned to is still one of them (round-robin DNS may list it second). */
+    agentFor(host: string, pinned: Pinned, valid: string[] = [pinned.address]): Agent {
         const hit = this.agents.get(host);
-        if (hit && hit.ip === pinned.address) return hit.agent;
-        if (hit) void hit.agent.destroy();
-        const agent = pinnedAgent(pinned, 1);
+        if (hit && valid.includes(hit.ip)) return hit.agent;
+        if (hit) void hit.agent.close(); // lets requests in flight on it finish, unlike destroy()
+        const agent = pinnedAgent(pinned, 2);
         this.agents.set(host, { agent, ip: pinned.address });
         return agent;
     }
     close() {
-        for (const { agent } of this.agents.values()) void agent.destroy();
+        for (const { agent } of this.agents.values()) void agent.close();
         this.agents.clear();
     }
 }
@@ -237,7 +239,7 @@ export async function safeFetch(
     for (let hop = 0; ; hop++) {
         const { url, addresses } = await resolveValidated(target);
         const pinned = addresses[0]; // every address was validated; connect to this one only
-        const agent = opts.session ? opts.session.agentFor(url.host, pinned) : pinnedAgent(pinned);
+        const agent = opts.session ? opts.session.agentFor(url.host, pinned, addresses.map((a) => a.address)) : pinnedAgent(pinned);
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         let res;
@@ -253,7 +255,8 @@ export async function safeFetch(
         const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
         if (location && hop < maxRedirects) {
             clearTimeout(timer);
-            if (!opts.session) void agent.destroy(); // headers already read; body of a redirect is unused
+            await res.body?.cancel().catch(() => undefined); // the body of a redirect is unused; free the connection
+            if (!opts.session) void agent.destroy();
             target = new URL(location, url).toString();
             continue;
         }

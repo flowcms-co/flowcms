@@ -32,6 +32,18 @@ describe("a keep-alive session", () => {
         session.close();
     });
 
+    it("keeps the connection when the host lists its pinned IP among several valid ones", async () => {
+        const session = new FetchSession();
+        await safeFetch("https://site.test/a", {}, { session });
+        dns.answer = [{ address: "93.184.216.40", family: 4 }, { address: "93.184.216.34", family: 4 }];
+        await safeFetch("https://site.test/b", {}, { session });
+        expect(net.calls[0]).toBe(net.calls[1]);
+        dns.answer = [{ address: "93.184.216.40", family: 4 }, { address: "10.0.0.1", family: 4 }]; // one of them private: refused whole
+        await expect(safeFetch("https://site.test/c", {}, { session })).rejects.toBeDefined();
+        expect(net.calls).toHaveLength(2);
+        session.close();
+    });
+
     it("pins a new connection when a public host moves to another public IP", async () => {
         const session = new FetchSession();
         await safeFetch("https://site.test/a", {}, { session });

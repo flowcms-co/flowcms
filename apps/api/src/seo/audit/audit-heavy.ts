@@ -45,7 +45,10 @@ const canSpawn = !isTs || process.execArgv.some((a) => a.includes("tsx"));
 
 export type Heavy = { call<K extends keyof Jobs>(kind: K, input: Jobs[K][0]): Promise<Jobs[K][1]>; close(): void };
 
-export function openHeavy(): Heavy {
+/** A call that has not answered by now ends the worker and fails (a wedged thread must not hold the build forever). */
+const CALL_TIMEOUT_MS = 10 * 60_000;
+
+export function openHeavy(timeoutMs = CALL_TIMEOUT_MS): Heavy {
     if (!canSpawn) {
         return {
             call: (kind, input) => new Promise((resolve, reject) => setImmediate(() => Promise.resolve((compute[kind] as (i: unknown) => unknown)(input)).then(resolve as (v: unknown) => void, reject))),
@@ -70,7 +73,8 @@ export function openHeavy(): Heavy {
         call: (kind, input) => new Promise((resolve, reject) => {
             if (dead) return reject(dead);
             const id = ++next;
-            waiting.set(id, { resolve: resolve as (v: never) => void, reject });
+            const timer = setTimeout(() => { failAll(new Error(`audit worker did not answer within ${Math.round(timeoutMs / 1000)}s`)); void worker.terminate(); }, timeoutMs);
+            waiting.set(id, { resolve: ((v: never) => { clearTimeout(timer); (resolve as (v: never) => void)(v); }), reject: (e) => { clearTimeout(timer); reject(e); } });
             worker.postMessage({ id, kind, input });
         }),
         close: () => void worker.terminate(),

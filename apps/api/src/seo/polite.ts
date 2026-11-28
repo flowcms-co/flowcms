@@ -33,6 +33,8 @@ export type Rate = {
     prefix?: string;
     /** One keep-alive connection per host for the run that holds this (see FetchSession). */
     session?: FetchSession;
+    /** Live requests made so far in this run, redirect hops included, and the most it may make. */
+    requests?: { n: number; max: number };
 };
 /** Every site starts here and may speed up to the ceiling, whatever the workspace row stores. */
 export const RATE_START = 2;

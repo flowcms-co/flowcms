@@ -12,6 +12,8 @@ import type { RunMode } from "./audit-plan";
 import { fixInternalLinks } from "@flowcms/shared";
 import { SimilarityService } from "../similarity/similarity.service";
 
+/** The job types that run the audit: at most one of them is active per workspace. */
+export const AUDIT_JOBS = ["seo.auditPages", "seo.auditSweep"];
 type BatchPayload = { fix: string; key: string; pages: { id: string; url: string | null }[] };
 
 /** Shown on the job while the audit is holding off at the site's request. */
@@ -94,7 +96,8 @@ export class SeoJobHandlers implements OnModuleInit {
         // and is cancelled like any run.
         // The same when a run left pages unverified (a mixed type, or the request limit): the sweep reaches them.
         if (mode !== "sweep" && r.live && !r.cancelled && (mode === "full" || r.unverified > 0 || r.budgetHit)) {
-            await this.jobs.enqueue(job.workspaceId, job.userId, "seo.auditSweep", "Check every URL in the background", { mode: "sweep" }, 0, { low: true });
+            // Not while another run or sweep is queued or running (this job itself is finishing).
+            await this.jobs.enqueueExclusive(job.workspaceId, job.userId, "seo.auditSweep", "Check every URL in the background", { mode: "sweep" }, 0, { low: true }, { types: AUDIT_JOBS, except: job.id });
         }
         return { summary: auditSummary(r), result: r };
     }
