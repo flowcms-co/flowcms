@@ -102,8 +102,30 @@ const SLICE_MS = 500;
 
 type HostState = { nextAt: number; rps?: number; healthy: number; ceiling?: number; refusedAt?: number; pausedUntil?: number; epoch?: string };
 
+/** Most requests in flight to one host at once, across every caller that shares the gate. */
+export const MAX_IN_FLIGHT = 2;
+
 export class HostGate {
     private readonly hosts = new Map<string, HostState>();
+    private readonly inFlight = new Map<string, { n: number; waiting: (() => void)[] }>();
+
+    /** A place among the host's MAX_IN_FLIGHT requests in flight. Wait for one, then hold it until the
+     *  returned function is called (once; a second call does nothing). Held for the whole request, body
+     *  read included, and released in a `finally` by the caller. */
+    async acquire(host: string): Promise<() => void> {
+        let s = this.inFlight.get(host);
+        if (!s) this.inFlight.set(host, (s = { n: 0, waiting: [] }));
+        while (s.n >= MAX_IN_FLIGHT) await new Promise<void>((r) => s!.waiting.push(r));
+        s.n++;
+        let done = false;
+        const slot = s;
+        return () => {
+            if (done) return;
+            done = true;
+            slot.n--;
+            slot.waiting.shift()?.();
+        };
+    }
     constructor(private readonly clock: Clock = realClock) {}
 
     private state(host: string, rate: Rate): HostState {
@@ -197,12 +219,17 @@ export class HostGate {
 /** One request through the gate: wait for the slot, fetch, and tell the gate how it
  *  went so the next request to that host is spaced or held accordingly. */
 export async function politeRequest<T extends { status: number; retryAfter?: number; rateLimit?: RateLimit }>(gate: HostGate, host: string, rate: Rate, doFetch: () => Promise<T>): Promise<T> {
-    await gate.take(host, rate);
-    const res = await doFetch();
-    if (res.status === 429 || res.status === 503) gate.backoff(host, res.retryAfter, rate);
-    else if (res.status !== 0) gate.ok(host, rate);
-    if (res.rateLimit) gate.limit(host, res.rateLimit, rate);
-    return res;
+    const release = await gate.acquire(host);
+    try {
+        await gate.take(host, rate);
+        const res = await doFetch();
+        if (res.status === 429 || res.status === 503) gate.backoff(host, res.retryAfter, rate);
+        else if (res.status !== 0) gate.ok(host, rate);
+        if (res.rateLimit) gate.limit(host, res.rateLimit, rate);
+        return res;
+    } finally {
+        release(); // also when the request threw, timed out or the run was cancelled
+    }
 }
 
 // ─── Audit fetch prefix ─────────────────────────────────────────────────────
