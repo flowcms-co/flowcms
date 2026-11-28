@@ -12,6 +12,7 @@ import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { usePlan } from "@/components/providers/LicenseProvider";
 import { confirm, notice } from "@/components/providers/ConfirmProvider";
+import { ACCENT_CHIP_TEXT, accentChipStyle } from "@/lib/accentChip";
 
 // Community has no seat cap; once a team grows past this many members we show a
 // dismissible, non-blocking suggestion to consider Pro (for governance, not seats).
@@ -323,8 +324,8 @@ const Team = () => {
                         </div>
                     </div>
                     <span
-                        className="hidden md:inline-flex w-fit items-center px-2.5 py-1 rounded-md text-caption-2 font-semibold"
-                        style={{ backgroundColor: `${roleColor(m.role.key)}1a`, color: roleColor(m.role.key) }}
+                        className={`hidden md:inline-flex w-fit items-center px-2.5 py-1 rounded-md text-caption-2 font-semibold ${ACCENT_CHIP_TEXT}`}
+                        style={accentChipStyle(roleColor(m.role.key))}
                     >
                         {m.role.name}
                     </span>

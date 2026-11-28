@@ -495,19 +495,19 @@ const AssetsPage = () => {
                                         <span
                                             className={cn(
                                                 "absolute top-2.5 right-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[0.625rem] font-bold backdrop-blur-sm",
-                                                a.altSource === "none" ? "bg-warning text-white" : "bg-white/85 text-primary",
+                                                a.altSource === "none" ? "bg-warning text-black" : "bg-white/85 text-primary",
                                             )}
                                         >
                                             <Icon
-                                                className={cn("w-3 h-3", a.altSource === "none" ? "fill-white" : "fill-primary")}
+                                                className={cn("w-3 h-3", a.altSource === "none" ? "fill-black" : "fill-primary")}
                                                 name={a.altSource === "none" ? "clock" : a.altSource === "ai" ? "sparkles" : "check"}
                                             />
                                             {a.altSource === "none" ? "No alt" : "Alt"}
                                         </span>
                                     )}
                                     {a.duplicate && (
-                                        <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-warning text-[0.625rem] font-bold text-white">
-                                            <Icon className="w-3 h-3 fill-white" name="copy" />
+                                        <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-warning text-[0.625rem] font-bold text-black">
+                                            <Icon className="w-3 h-3 fill-black" name="copy" />
                                             Duplicate
                                         </span>
                                     )}
