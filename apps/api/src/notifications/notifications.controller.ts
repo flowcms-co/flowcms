@@ -34,7 +34,7 @@ export class NotificationsController {
     list(@CurrentUser() user: AuthUser, @Query("unreadOnly") unreadOnly?: string, @Query("limit") limit?: string) {
         return this.notifications.list(user.workspaceId, user.id, {
             unreadOnly: unreadOnly === "true",
-            limit: limit ? Number(limit) : undefined,
+            limit: Number.isFinite(Number(limit)) && limit ? Number(limit) : undefined,
         });
     }
 
