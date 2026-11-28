@@ -238,7 +238,7 @@ const Integrations = () => {
                                                     href={p.docs}
                                                     target="_blank"
                                                     rel="noopener noreferrer"
-                                                    className="ml-1 inline-flex items-center gap-1 text-caption-2 text-grey hover:text-primary"
+                                                    className="ml-1 inline-flex min-h-10 items-center gap-1 text-caption-2 text-grey hover:text-primary"
                                                 >
                                                     Get key
                                                     <Icon className="w-3.5 h-3.5 fill-current" name="external" />

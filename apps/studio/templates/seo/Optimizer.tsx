@@ -539,7 +539,7 @@ const Optimizer = () => {
                 <div>
                     <div className="mb-3 flex items-center justify-between">
                         <h2 className="font-poppins text-h5 font-semibold text-black dark:text-white">Quick wins</h2>
-                        <button type="button" onClick={() => listRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} className="inline-flex items-center gap-1 text-caption-1 font-semibold text-primary hover:text-primary/80">
+                        <button type="button" onClick={() => listRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} className="inline-flex min-h-10 items-center gap-1 text-caption-1 font-semibold text-primary hover:text-primary/80">
                             View all quick wins <Icon name="arrow-right" className="h-3.5 w-3.5 fill-current" />
                         </button>
                     </div>
@@ -929,7 +929,7 @@ const OptionRow = ({ icon, title, desc, active, onClick, right }: {
 
 const CatChip = ({ active, onClick, label, count }: { active: boolean; onClick: () => void; label: string; count: number }) => (
     <button type="button" onClick={onClick}
-        className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-caption-1 transition-colors ${active ? "bg-primary text-white shadow-glow" : "bg-lavender-mist text-grey hover:text-primary dark:bg-dark-3"}`}>
+        className={`flex min-h-10 items-center gap-1.5 rounded-lg px-3 py-1.5 text-caption-1 transition-colors ${active ? "bg-primary text-white shadow-glow" : "bg-lavender-mist text-grey hover:text-primary dark:bg-dark-3"}`}>
         {label}
         <span className={active ? "text-white/80" : "text-grey"}>{count}</span>
     </button>

@@ -179,7 +179,7 @@ export default function BillingPortal() {
                 </div>
                 <div className="mt-4 flex items-start gap-2.5 rounded-2xl bg-lavender-mist p-4 dark:bg-white/[0.04]">
                     <Icon name="key" className="mt-0.5 h-4 w-4 shrink-0 fill-primary dark:fill-lilac" />
-                    <p className="text-caption-1 text-grey">This plan is billed directly by your FlowCMS account team, so there&rsquo;s no card to manage here. To update billing, change your plan, or get an invoice, contact <a href="mailto:billing@flowcms.co" className="font-semibold text-primary dark:text-lilac">billing@flowcms.co</a>.</p>
+                    <p className="text-caption-1 text-grey">This plan is billed directly by your FlowCMS account team, so there&rsquo;s no card to manage here. To update billing, change your plan, or get an invoice, contact <a href="mailto:billing@flowcms.co" className="relative font-semibold after:absolute after:-inset-y-3 after:inset-x-0 after:content-[''] text-primary dark:text-lilac">billing@flowcms.co</a>.</p>
                 </div>
             </Card>
         );

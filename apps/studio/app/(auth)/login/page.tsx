@@ -82,7 +82,7 @@ export default function LoginPage() {
                 <label className="flex flex-col gap-1.5">
                     <span className="flex items-center justify-between">
                         <span className="text-caption-1 font-semibold text-black dark:text-white">Password</span>
-                        <Link href="/forgot-password" className="text-caption-2 font-semibold text-primary hover:opacity-70">Forgot?</Link>
+                        <Link href="/forgot-password" className="inline-flex min-h-10 items-center text-caption-2 font-semibold text-primary hover:opacity-70">Forgot?</Link>
                     </span>
                     <input
                         type="password"
