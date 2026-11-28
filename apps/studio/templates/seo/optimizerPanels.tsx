@@ -7,6 +7,7 @@
  * (onManual / onAi open the same fix modals; onLinks opens the internal-links modal;
  * enqueue runs the existing background batch-fix jobs). No new behaviour.
  */
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { checkedLabel, coverageNote } from "@/lib/seoDash";
 import Icon from "@/components/ui/Icon";
@@ -301,10 +302,29 @@ export function MetadataPanel({ groups, onManual, onAi, onIgnore }: PanelProps) 
 }
 
 // ─── 3. Content quality (duplicate) ──────────────────────────────────────────
+/** One row per similar-page cluster with a way into the Similarity page. No AI fix: a cluster needs its own words. */
+const SimilarityRow = ({ g }: { g: IssueGroup }) => (
+    <div className="rounded-2xl ring-1 ring-grey-light/70 dark:ring-grey-light/10">
+        <div className="flex items-center gap-3 p-4">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/12"><Icon name="copy" className="h-5 w-5 fill-primary" /></span>
+            <div className="min-w-0 flex-1"><p className="text-body-sm font-semibold text-black dark:text-white">{g.title}</p><p className="text-caption-2 text-grey">{g.explanation}</p></div>
+        </div>
+        {g.pages.map((p, i) => (
+            <div key={p.group ?? p.id ?? i} className="flex flex-wrap items-center gap-3 border-t border-grey-light/40 px-4 py-3 dark:border-grey-light/10">
+                <div className="min-w-0 flex-1">
+                    <p className="truncate text-body-sm font-semibold text-black dark:text-white">{p.title ?? "Cluster"}</p>
+                    {p.detail && <p className="text-caption-2 text-grey">{p.detail}</p>}
+                </div>
+                <Link href={`/seo/similarity?cluster=${encodeURIComponent(p.group ?? "")}`} className="btn-secondary btn-sm shrink-0">Open Similarity</Link>
+            </div>
+        ))}
+    </div>
+);
+
 export function ContentQualityPanel({ groups, onManual, onAi, onIgnore }: PanelProps) {
     return (
         <div className="flex flex-col gap-2">
-            {groups.map((g) => <ContentRow key={g.key} g={g} onAi={onAi} onManual={onManual} onIgnore={onIgnore} />)}
+            {groups.map((g) => g.key === "SIMILARITY_CLUSTER" ? <SimilarityRow key={g.key} g={g} /> : <ContentRow key={g.key} g={g} onAi={onAi} onManual={onManual} onIgnore={onIgnore} />)}
         </div>
     );
 }

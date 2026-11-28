@@ -177,12 +177,12 @@ export class SimilarityService {
             const byId = new Map(entries.map((e) => [e.id, e]));
             for (const c of buildClusters(entries, refs, rule)) {
                 const { perPage, ...s } = await scoreCluster(c.pages, { bands: mergeBands(rule.bands as Partial<Bands> | null), yield: yieldLoop });
-                void perPage;
+                const uniqueWordsFull = perPage.length ? perPage.reduce((a, p) => a + p.uniqueFull * p.words, 0) / perPage.length : 0;
                 const value = valueSource === "impressions" ? c.pages.reduce((a, p) => a + impressionsOf(impressions, p.path ?? ""), 0) : c.pages.length;
                 const allNoindex = c.pages.every((p) => { const e = byId.get(p.id); return !!e && isNoindex(workingData(e, rule.includeDrafts)); });
                 const pathOf = new Map(c.pages.map((p) => [p.id, p.path]));
                 const worst = s.worst.map((w) => ({ ...w, closestPath: w.closestId ? pathOf.get(w.closestId) ?? null : null }));
-                scored.push({ key: c.key, label: c.label, hubId: c.hubId, ...s, worst, value, valueSource, priority: s.meanPairwise * value, allNoindex });
+                scored.push({ key: c.key, label: c.label, hubId: c.hubId, ...s, uniqueWordsFull, worst, value, valueSource, priority: s.meanPairwise * value, allNoindex });
             }
             rankClusters(scored);
             clusters += scored.length;

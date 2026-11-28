@@ -179,7 +179,7 @@ describe("similarity clusters in the audit", () => {
         expect(g.count).toBe(1);
         expect(g.ai).toBe("none");
         expect(g.fix).toBe("instructions");
-        expect(g.pages[0]).toMatchObject({ title: "Water damage city pages", url: "/water/a", priority: "high" });
+        expect(g.pages[0]).toMatchObject({ title: "Water damage city pages", url: "/water/a", priority: "high", group: "r:svc" });
         expect(g.pages[0].detail).toBe("37% shared on average, about 114 unique words per page (red). Open SEO > Similarity.");
     });
 

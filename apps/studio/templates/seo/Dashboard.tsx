@@ -411,6 +411,9 @@ const SeoDashboard = () => {
                                 Open AI Optimizer
                                 <Icon className="h-4 w-4 fill-primary dark:fill-lilac" name="sparkles" />
                             </Link>
+                            <Link href="/seo/similarity" className="mt-3 flex items-center justify-center text-caption-1 text-primary hover:opacity-70 dark:text-lilac">
+                                See how much text your page groups repeat: Content Similarity →
+                            </Link>
                         </>
                     )}
                 </Card>
