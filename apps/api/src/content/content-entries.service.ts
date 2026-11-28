@@ -17,6 +17,7 @@ import { RelationSyncService, refIds, reverseDelta, applyForwardValue } from "./
 import { entryPath } from "./route-path";
 import { authorWhere, autoAuthorId, effectiveAuthorId } from "./author";
 import { keepStoredShape } from "./component-shape";
+import { assertLocale, assertValidSlug, parseScheduledAt } from "./slug-rules";
 import { mintPreviewToken, previewSecretFor } from "./preview-token";
 import { placeholdersIn, resolvePlaceholders, slugFromPattern } from "./slug-pattern";
 import { draftDiff, getPath, pickPaths, setPaths, type FieldChange } from "./draft-diff";
@@ -919,6 +920,15 @@ export class ContentEntriesService {
         return !!hit;
     }
 
+    /** Serialise writers of one (workspace, type, locale, slug); released at commit.
+     *  ponytail: advisory lock, not a unique index, because live data may already hold duplicates. */
+    private async lockSlug(tx: Prisma.TransactionClient, workspaceId: string, contentTypeId: string, locale: string, slug: string | null | undefined) {
+        const s = (slug ?? "").trim();
+        if (!s) return;
+        const key = `slug:${workspaceId}:${contentTypeId}:${locale}:${s}`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+    }
+
     /** Reject a write whose slug is already used by a sibling entry. */
     private async assertSlugFree(
         workspaceId: string,
@@ -994,6 +1004,11 @@ export class ContentEntriesService {
         });
         if (!type) throw new BadRequestException("Unknown content type.");
         const locale = dto.locale || "en";
+        if (dto.locale) {
+            const ws = await this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { locales: true } });
+            assertLocale(locale, ws?.locales);
+        }
+        if (dto.slug !== undefined) assertValidSlug(dto.slug);
         // Reverse-relation fields are derived, not stored: keep the submitted values
         // to propagate onto the owning entries after save, but strip them from the blob.
         const submittedReverse = { ...(dto.data ?? {}) };
@@ -1046,11 +1061,21 @@ export class ContentEntriesService {
                 await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
                 const hit = await this.exactMatch(workspaceId, type.id, dto.title!, locale, tx);
                 if (hit) return { hit };
-                if (!patterned) await this.assertSlugFree(workspaceId, type.id, dto.slug, locale);
+                if (!patterned) {
+                    await this.lockSlug(tx, workspaceId, type.id, locale, slug);
+                    await this.assertSlugFree(workspaceId, type.id, dto.slug, locale);
+                }
                 return { created: await insert(tx) };
             });
             if (r.hit) return { ...this.shape(r.hit), existing: true };
             e = r.created!;
+        } else if (slug && !patterned) {
+            // Check and insert under one per-slug lock so two parallel creates can't both pass.
+            e = await this.prisma.$transaction(async (tx) => {
+                await this.lockSlug(tx, workspaceId, type.id, locale, slug);
+                await this.assertSlugFree(workspaceId, type.id, slug, locale);
+                return insert(tx);
+            });
         } else {
             e = await insert(this.prisma);
         }
@@ -1063,7 +1088,20 @@ export class ContentEntriesService {
         return { ...shaped, ...(await this.ruleExtras(workspaceId, type.schema, data, tidy.note)) };
     }
 
+    /** Read-merge-write of one entry runs under a per-entry advisory lock, so two
+     *  parallel PATCHes of different keys both survive.
+     *  ponytail: the waiting PATCHes each hold a pool connection; a burst bigger than the pool on one entry waits out the timeout. */
     async update(workspaceId: string, id: string, dto: UpdateEntryDto, actorId?: string, role?: RoleRules, actorPermissions?: string[]) {
+        return this.prisma.$transaction(
+            async (tx) => {
+                await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"entry:" + id}))`;
+                return this.updateLocked(tx, workspaceId, id, dto, actorId, role, actorPermissions);
+            },
+            { timeout: 60_000, maxWait: 60_000 },
+        );
+    }
+
+    private async updateLocked(tx: Prisma.TransactionClient, workspaceId: string, id: string, dto: UpdateEntryDto, actorId?: string, role?: RoleRules, actorPermissions?: string[]) {
         const existing = await this.prisma.contentEntry.findFirst({
             where: { id, workspaceId },
             include: { contentType: { select: { schema: true } } },
@@ -1073,8 +1111,16 @@ export class ContentEntriesService {
         // One slug per page: a changed slug must be free within this type + locale.
         // A patterned type ignores a typed slug: its slug is derived from the content.
         const patterned = !!this.slugPatternOf(existing.contentType.schema);
-        if (patterned) delete dto.slug;
+        if (patterned) {
+            delete dto.slug;
+            if (dto.data && "slug" in dto.data) dto.data = Object.fromEntries(Object.entries(dto.data).filter(([k]) => k !== "slug"));
+        } else if (dto.slug === undefined && typeof dto.data?.slug === "string") {
+            // PATCH {data:{slug}} is a slug change: same checks, and the column follows.
+            dto.slug = dto.data.slug;
+        }
         if (dto.slug !== undefined) {
+            if (dto.slug !== existing.slug) assertValidSlug(dto.slug);
+            await this.lockSlug(tx, workspaceId, existing.contentTypeId, existing.locale, dto.slug);
             await this.assertSlugFree(workspaceId, existing.contentTypeId, dto.slug, existing.locale, id);
         }
 
@@ -1090,6 +1136,8 @@ export class ContentEntriesService {
         // advanced_rbac (Pro): block editing disallowed types + ignore writes to
         // fields the role can't edit (existing values are preserved).
         let incoming = (dto.data ?? {}) as Record<string, unknown>;
+        // Keep a stored data.slug in step with the slug column.
+        if (dto.slug !== undefined && ("slug" in incoming || "slug" in ((existing.data ?? {}) as object))) incoming = { ...incoming, slug: dto.slug };
         // Reverse-relation fields are derived, not stored: keep the submitted values to
         // propagate onto the owning entries after save, but strip them from the blob.
         const submittedReverse = { ...(dto.data ?? {}) };
@@ -1103,6 +1151,12 @@ export class ContentEntriesService {
             if (allowed && !allowed.includes(existing.contentTypeId)) throw new ForbiddenException("Your role can't edit content of this type.");
             incoming = await this.rbac.stripLockedFields(role, incoming);
         }
+
+        // Scheduling: a real, future date, and SCHEDULED always has one.
+        const scheduledAt = dto.scheduledAt ? parseScheduledAt(dto.scheduledAt) : undefined;
+        if (dto.status === "SCHEDULED" && dto.scheduledAt === undefined && !existing.scheduledAt) throw new BadRequestException("Scheduling needs a scheduledAt date.");
+        if (dto.status === "SCHEDULED" && dto.scheduledAt === "") throw new BadRequestException("Scheduling needs a scheduledAt date.");
+        if (dto.status === "SCHEDULED" && dto.scheduledAt === undefined && existing.scheduledAt && existing.scheduledAt.getTime() <= Date.now()) throw new BadRequestException("scheduledAt must be in the future.");
 
         const isContentEdit = dto.data !== undefined || dto.title !== undefined;
         const isStatusChange = dto.status !== undefined && dto.status !== existing.status;
@@ -1158,7 +1212,7 @@ export class ContentEntriesService {
         const data: Prisma.ContentEntryUpdateInput = {};
         if (dto.slug !== undefined) data.slug = dto.slug;
         if (dto.status !== undefined) data.status = dto.status;
-        if (dto.scheduledAt !== undefined) data.scheduledAt = dto.scheduledAt ? new Date(dto.scheduledAt) : null;
+        if (dto.scheduledAt !== undefined) data.scheduledAt = dto.scheduledAt ? scheduledAt! : null;
 
         // Merged view of the data after this update (for validation).
         let merged = { ...((existing.data ?? {}) as Record<string, unknown>), ...incoming };
