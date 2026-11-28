@@ -6,6 +6,7 @@ import { fieldsOf } from "../../content/entry-validation";
 import { entryPath } from "../../content/route-path";
 import { placeholdersIn, resolvePlaceholders } from "../../content/slug-pattern";
 import { SeoService } from "../seo.service";
+import { isNoindex } from "../link-targets";
 import { buildClusters, suggestRules, toScorePage, workingData, type ClusterInput, type EntryRow, type RefRow, type RuleLike, type TypeRow } from "./similarity-input";
 import { checkPage, gatePage } from "./similarity-page";
 import type { JobHelpers } from "../../jobs/jobs.service";
@@ -20,7 +21,7 @@ export const impressionsOf = (imp: Map<string, number>, path: string) => {
 };
 // ponytail: the CMS has no noindex column, so a page counts as noindex when its data says so
 // (allowIndexing false, noindex true or a robots value with noindex). Read the live robots tag if this misses.
-export const isNoindex = (d: Record<string, unknown> | null | undefined) => !!d && (d.allowIndexing === false || d.noindex === true || /noindex/i.test(String(d.robots ?? "")));
+export { isNoindex };
 /** What a cluster is worth working on: overlap x value, noindex-only clusters last. */
 export const rankClusters = <T extends { priority: number; allNoindex: boolean }>(cs: T[]) => cs.sort((a, b) => Number(a.allNoindex) - Number(b.allNoindex) || b.priority - a.priority);
 const idsOf = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === "string" && !!x);

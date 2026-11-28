@@ -1,6 +1,6 @@
-import { isNoindex } from "./similarity/similarity.service";
 
-export { isNoindex };
+// Lives here, not in similarity.service: that file imports SeoService, which imports this one (a cycle Nest cannot resolve).
+export const isNoindex = (d: Record<string, unknown> | null | undefined) => !!d && (d.allowIndexing === false || d.noindex === true || /noindex/i.test(String(d.robots ?? "")));
 
 /** Where a phrase came from, best first: the focus keyword, the title, the editor's own "Link phrases". */
 export type PhraseKind = "keyword" | "title" | "phrase";
