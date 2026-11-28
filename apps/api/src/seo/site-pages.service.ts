@@ -146,14 +146,15 @@ export class SitePagesService {
 
     /** Every published page with its real path, in a stable order. `ids` narrows it.
      *  ponytail: loads each page's data in one query; page through it if a workspace
-     *  outgrows memory (tens of thousands of pages). */
-    async pages(workspaceId: string, ids?: string[]): Promise<SitePage[]> {
+     *  outgrows memory (tens of thousands of pages).
+     *  `working`: `data` is the editor's working copy (draft over live) instead of the live data. */
+    async pages(workspaceId: string, ids?: string[], working = false): Promise<SitePage[]> {
         const types = await this.pageTypes(workspaceId);
         if (!types.length) return [];
         const typeById = new Map(types.map((t) => [t.id, t]));
         const entries = await this.prisma.contentEntry.findMany({
             where: { workspaceId, status: "PUBLISHED", contentTypeId: { in: [...typeById.keys()] }, ...(ids ? { id: { in: ids } } : {}) },
-            select: { id: true, slug: true, locale: true, title: true, contentTypeId: true, publishedAt: true, updatedAt: true, data: true },
+            select: { id: true, slug: true, locale: true, title: true, contentTypeId: true, publishedAt: true, updatedAt: true, data: true, ...(working ? { draftData: true } : {}) },
             orderBy: { id: "asc" },
         });
 
@@ -185,6 +186,7 @@ export class SitePagesService {
         for (const e of entries) {
             const t = typeById.get(e.contentTypeId)!;
             const data = (e.data ?? {}) as Record<string, unknown>;
+            const shown = working && (e as { draftData?: unknown }).draftData ? ((e as { draftData?: unknown }).draftData as Record<string, unknown>) : data;
             const ts = (t.schema ?? {}) as { pageType?: unknown; jsonLd?: unknown; noindexIntended?: unknown };
             const keys = keysByType.get(e.contentTypeId) ?? [];
             const values = keys.length ? await resolvePlaceholders(fieldsOf(t.schema), data, keys, async (id) => refById.get(id) ?? null) : undefined;
@@ -207,7 +209,7 @@ export class SitePagesService {
                         ...componentsOf(t.schema, data).map((c) => componentAt.get(c)?.getTime() ?? 0),
                     ),
                 ),
-                data,
+                data: shown,
             });
         }
         return out;

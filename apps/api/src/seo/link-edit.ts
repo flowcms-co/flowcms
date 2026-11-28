@@ -1,20 +1,27 @@
+import { escapeHtml } from "@flowcms/shared";
 import { isHtml, META_KEYS } from "../content/canonical-content";
 
 /** Escape a string for safe literal use inside a RegExp. */
 export const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Wrap the first unlinked, in-text occurrence of `anchor` in an <a> to `url`. Never nests, never links inside a tag. */
+/** Regions a link is never added into and the finder never reads: existing links, headings, scripts, styles, buttons. */
+const PROTECTED_SRC = "<a\\b[^>]*>[\\s\\S]*?</a>|<h[1-6]\\b[^>]*>[\\s\\S]*?</h[1-6]>|<script\\b[\\s\\S]*?</script>|<style\\b[\\s\\S]*?</style>|<button\\b[\\s\\S]*?</button>";
+/** The same HTML with every protected region blanked out, so only linkable running text is left. */
+export const maskProtected = (html: string) => html.replace(new RegExp(PROTECTED_SRC, "gi"), " ");
+
+/** Wrap the first unlinked, in-text occurrence of `anchor` in an <a> to `url`. Never nests, never links inside a tag or a protected region. */
 export function insertLink(html: string, anchor: string, url: string): { html: string; ok: boolean } {
-    // Split out existing <a>…</a> so we never nest or re-link already-linked text.
-    const parts = html.split(/(<a\b[^>]*>[\s\S]*?<\/a>)/i);
+    // Split out the protected regions so we never nest, re-link, or link inside a heading or script.
+    const parts = html.split(new RegExp(`(${PROTECTED_SRC})`, "i"));
     // Allow newlines / multiple spaces / &nbsp; between the words of the phrase.
     const flexible = escapeRe(anchor).replace(/\s+/g, "(?:\\s|&nbsp;)+");
-    // `(?![^<]*>)` => the phrase is in text content, not inside a tag's attributes.
-    const re = new RegExp(`(\\b${flexible}\\b)(?![^<]*>)`, "i");
+    // Unicode-aware word edges. `(?![^<]*>)` => the phrase is in text content, not inside a tag's attributes.
+    const re = new RegExp(`(?<![\\p{L}\\p{N}])(${flexible})(?![\\p{L}\\p{N}])(?![^<]*>)`, "iu");
+    const href = escapeHtml(url);
     for (let i = 0; i < parts.length; i++) {
-        if (i % 2 === 1) continue; // odd indexes are existing anchors
+        if (i % 2 === 1) continue; // odd indexes are protected regions
         if (re.test(parts[i])) {
-            parts[i] = parts[i].replace(re, `<a href="${url}">$1</a>`);
+            parts[i] = parts[i].replace(re, (_m, g: string) => `<a href="${href}">${g}</a>`);
             return { html: parts.join(""), ok: true };
         }
     }

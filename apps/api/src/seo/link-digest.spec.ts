@@ -74,11 +74,11 @@ describe("weekly link digest", () => {
 });
 
 describe("dismissed pairs", () => {
-    it("drop out of the finder (and are kept in hidden), the next candidate taking over", () => {
-        const base = findLinkOpportunities(SITE);
+    it("drop out of the finder (and are kept in hidden), the next candidate taking over", async () => {
+        const base = await findLinkOpportunities(SITE);
         const first = base.opportunities.find((o) => o.anchor)!;
         const dismissed = new Set([dismissKey(first.sourceId, first.targetId)]);
-        const r = findLinkOpportunities(SITE, { dismissed });
+        const r = await findLinkOpportunities(SITE, { dismissed });
         expect(r.opportunities.some((o) => o.sourceId === first.sourceId && o.targetId === first.targetId)).toBe(false);
         expect(r.opportunities.some((o) => o.candidates.some((c) => dismissed.has(`${o.sourceId}>${c.targetId}`)))).toBe(false);
         expect(r.hidden.some((h) => h.sourceId === first.sourceId && h.targetId === first.targetId)).toBe(true);
