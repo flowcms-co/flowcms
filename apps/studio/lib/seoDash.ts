@@ -128,7 +128,7 @@ export function runBanner(r: RunState | null | undefined, now = Date.now()): str
     if (!r) return null;
     const wait = waitingSeconds(r, now);
     const status = wait && !r.paused ? `Waiting, the site asked us to slow down (resumes in ${wait}s). ${n(r.done)} of ${n(r.total)} pages fetched.` : `${runProgress(r)} pages fetched.`;
-    return `${status} Results appear as pages are checked; pages not reached yet are left out.`;
+    return `${status} Results appear when the run finishes and the check completes. A check of every URL may keep going in the background after that; you can cancel it at any time.`;
 }
 
 /** "today", "3 days ago". */

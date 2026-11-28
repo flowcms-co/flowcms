@@ -190,6 +190,7 @@ const Optimizer = () => {
         try {
             const d = await api<IssuesResult>("/seo/scan/issues");
             setData(d);
+            setError("");
             // A snapshot that is still being built has no counts to compare with or remember.
             const snap = d.building ? null : readSnap();
             if (d.building) {
@@ -241,13 +242,19 @@ const Optimizer = () => {
     // No snapshot yet (a fresh workspace, or it expired), or one that an ignore or a fix
     // made stale: the API is building the next. Ask again shortly; this is not a poll
     // during a run.
+    // It backs off (3 s, 4.5 s, ... up to 30 s) and gives up after 20 asks; a load that fails stops it
+    // at once and says so, instead of "Building..." for ever.
     const building = !!data?.building;
     const stale = !!data?.stale;
+    const asks = useRef(0);
+    const [gaveUp, setGaveUp] = useState(false);
     useEffect(() => {
-        if (!building && !stale) return;
-        const t = setTimeout(() => void load(), building ? 3000 : 5000);
+        if (!building && !stale) { asks.current = 0; return; }
+        if (error) return;
+        if (asks.current >= 20) { setGaveUp(true); return; } // eslint-disable-line react-hooks/set-state-in-effect
+        const t = setTimeout(() => { asks.current++; void load(); }, Math.min(30_000, 3000 * 1.5 ** asks.current));
         return () => clearTimeout(t);
-    }, [building, stale, data]);
+    }, [building, stale, data, error]);
 
     // A run this browser did not start (a teammate, a deploy signal) sends no job updates
     // here: watch its one cache entry, not the issue set, and reload when it ends.
@@ -322,6 +329,9 @@ const Optimizer = () => {
     const aiFixableCount = data?.counts.aiFixable ?? 0;
     const cleanPages = data?.counts.clean ?? 0;
     const auditNotes = buildAuditNotes(data);
+    // A run counts as active from its job (this browser started it) or from the run state (anyone did), so the
+    // sweep too can be paused and cancelled, and a second one cannot be started, without a reload.
+    const runActive = !!runJob || !!data?.run;
     const banner = runBanner(runJob ? { done: runJob.completed, total: runJob.total, startedAt: data?.run?.startedAt ?? "", mode: data?.run?.mode, paused: data?.run?.paused, waitingUntil: data?.run?.waitingUntil } : data?.run);
     const lastRunLabel = relTime(lastRunAt ?? auto?.lastFullScanAt ?? auto?.lastIncrementalScanAt ?? null);
 
@@ -454,9 +464,9 @@ const Optimizer = () => {
                     <h2 className="font-poppins text-h5 font-semibold text-black dark:text-white">Audit overview</h2>
                     <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                         {lastRunLabel && <span className="hidden text-caption-2 text-grey sm:block">Last run: {lastRunLabel}</span>}
-                        {data?.run ? (
+                        {runActive ? (
                             <>
-                                <button type="button" onClick={() => void controlRun(data.run?.paused ? "resume" : "pause")} className="btn-secondary btn-md">{data.run.paused ? "Resume" : "Pause"}</button>
+                                <button type="button" onClick={() => void controlRun(data?.run?.paused ? "resume" : "pause")} className="btn-secondary btn-md">{data?.run?.paused ? "Resume" : "Pause"}</button>
                                 <button type="button" onClick={() => void controlRun("cancel")} className="btn-secondary btn-md">Cancel</button>
                             </>
                         ) : (
@@ -464,9 +474,9 @@ const Optimizer = () => {
                                 Re-check every page
                             </button>
                         )}
-                        <button type="button" onClick={() => void runAudit()} disabled={running || !!data?.run} data-tour="opt-run" className="btn-primary btn-md gap-2 disabled:opacity-60" title="Fetches only pages whose content changed since their last check.">
+                        <button type="button" onClick={() => void runAudit()} disabled={running || runActive} data-tour="opt-run" className="btn-primary btn-md gap-2 disabled:opacity-60" title="Fetches only pages whose content changed since their last check.">
                             <Icon name="search" className="h-4 w-4 fill-white" />
-                            {running || data?.run ? "Auditing…" : "Run audit"}
+                            {running || runActive ? "Auditing…" : "Run audit"}
                         </button>
                     </div>
                 </div>
@@ -628,7 +638,9 @@ const Optimizer = () => {
             </div>
 
             {/* ---------- grouped issues ---------- */}
-            {!loaded || building ? (
+            {building && (error || gaveUp) ? (
+                <Card className="text-body-sm text-grey">{error || "The audit summary is taking longer than expected to build. Reload the page in a few minutes."}</Card>
+            ) : !loaded || building ? (
                 <Card className="text-body-sm text-grey">{building ? "Building the audit summary. This takes a moment on a large site." : "Loading audit…"}</Card>
             ) : !data || data.groups.length === 0 ? (
                 <Card className="flex flex-col items-center gap-2 py-10 text-center">
