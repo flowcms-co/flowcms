@@ -7,6 +7,7 @@ import { coverageNote } from "@/lib/seoDash";
 import Card from "@/components/ui/Card";
 import Icon from "@/components/ui/Icon";
 import { api } from "@/lib/api";
+import { confirm } from "@/components/providers/ConfirmProvider";
 import { usePlanIfAny } from "@/components/providers/LicenseProvider";
 import { aiErrorMessage, extractJson, runAi, useAiProviders } from "@/lib/useAi";
 
@@ -43,6 +44,11 @@ const Highlight = ({ text, phrase }: { text: string; phrase: string }) => {
         </>
     );
 };
+
+/** Over this many links in one go, Apply all and Apply selected ask first. */
+const CONFIRM_OVER = 10;
+/** Anchored rows sent to the AI at once; the rest keep their place. */
+const AI_ROWS = 60;
 
 const AI_SYSTEM =
     "You review internal-linking opportunities for a website. Each item links a phrase found on one page to another page about that topic. " +
@@ -139,6 +145,20 @@ const InternalLinks = () => {
         setBulkBusy(false);
     };
 
+    /** Apply all / Apply selected: a long list saves drafts on many pages, so it asks first with the counts. */
+    const applyChecked = async (list: Opp[]) => {
+        if (list.length > CONFIRM_OVER) {
+            const pages = new Set(list.map((o) => o.sourceId)).size;
+            const ok = await confirm({
+                title: `Add ${list.length} links?`,
+                message: `This adds ${list.length} links across ${pages} page${pages === 1 ? "" : "s"} and saves a draft of each. Nothing goes live until you publish the pages.`,
+                confirmLabel: `Add ${list.length} links`,
+            });
+            if (!ok) return;
+        }
+        await applyMany(list);
+    };
+
     const dismiss = async (o: Opp) => {
         const t = target(o);
         setBusyKey(keyOf(o));
@@ -172,17 +192,21 @@ const InternalLinks = () => {
     };
 
     const refineWithAi = async () => {
-        if (!opps.length) return;
+        // Only rows with a phrase are judged, and only the first AI_ROWS of them (the list fits one prompt).
+        // Structural rows (added by hand) and the rows past the cap are kept, after the ones the AI chose.
+        const anchored = opps.filter((o) => o.anchor);
+        if (!anchored.length) return;
+        const sample = anchored.slice(0, AI_ROWS);
         setAiBusy(true);
         setError("");
         try {
-            const list = opps.map((o, i) => `${i}. On "${o.sourceTitle}", link "${o.anchor}" to "${o.targetTitle}"`).join("\n");
+            const list = sample.map((o, i) => `${i}. On "${o.sourceTitle}", link "${o.anchor}" to "${o.targetTitle}"`).join("\n");
             const res = await runAi({ feature: "ai.links", system: AI_SYSTEM, prompt: list, maxTokens: 500 });
             const parsed = extractJson<{ keep: number[] }>(res.text);
-            const order = parsed && Array.isArray(parsed.keep) ? parsed.keep.filter((i) => i >= 0 && i < opps.length) : [];
-            const kept = order.map((i) => opps[i]);
+            const order = parsed && Array.isArray(parsed.keep) ? [...new Set(parsed.keep.filter((i) => Number.isInteger(i) && i >= 0 && i < sample.length))] : [];
+            const kept = order.map((i) => sample[i]);
             if (kept.length) {
-                setData((d) => (d ? { ...d, opportunities: kept } : d));
+                setData((d) => (d ? { ...d, opportunities: [...kept, ...anchored.slice(AI_ROWS), ...opps.filter((o) => !o.anchor)] } : d));
                 setRefined(true);
             }
         } catch (e) {
@@ -237,7 +261,7 @@ const InternalLinks = () => {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                     {data?.scannedAt && <span className="mr-auto text-caption-2 text-grey">Last scan {new Date(data.scannedAt).toLocaleString()}</span>}
-                    {hasProvider && opps.length > 0 && (
+                    {hasProvider && opps.some((o) => o.anchor) && (
                         <button type="button" onClick={() => void refineWithAi()} disabled={aiBusy} className="btn-secondary h-10 px-4 disabled:opacity-60">
                             <Icon className="h-4 w-4 fill-primary dark:fill-lilac" name="sparkles" />
                             {aiBusy ? "Refining…" : "Refine with AI"}
@@ -248,10 +272,10 @@ const InternalLinks = () => {
                     </button>
                     {bulk && (
                         <>
-                            <button type="button" onClick={() => void applyMany(selectedOpps)} disabled={bulkBusy || selectedOpps.length === 0} className="btn-secondary h-10 px-4 disabled:opacity-60">
+                            <button type="button" onClick={() => void applyChecked(selectedOpps)} disabled={bulkBusy || selectedOpps.length === 0} className="btn-secondary h-10 px-4 disabled:opacity-60">
                                 Apply selected ({selectedOpps.length})
                             </button>
-                            <button type="button" onClick={() => void applyMany(openAnchored)} disabled={bulkBusy || openAnchored.length === 0} className="btn-primary h-10 px-4 disabled:opacity-60">
+                            <button type="button" onClick={() => void applyChecked(openAnchored)} disabled={bulkBusy || openAnchored.length === 0} className="btn-primary h-10 px-4 disabled:opacity-60">
                                 {bulkBusy ? "Applying…" : "Apply all"}
                             </button>
                         </>

@@ -30,8 +30,8 @@ const Stroke = ({ d, className, color }: { d: string; className?: string; color?
 );
 
 type Entry = { id: string; title: string; data: Record<string, unknown> | null };
-type Opp = { sourceId: string };
-type LinkScan = { opportunities?: Opp[] };
+// The Overview only needs the count, so it asks the count endpoint (the server keeps the full result cached).
+type LinkScan = { opportunities?: number };
 
 type Page = { id: string; title: string };
 type Suggestion = { key: string; title: string; desc: string; icon: string; color: string; href: string; pages: Page[] };
@@ -94,7 +94,7 @@ const QuickSuggestionsCard = () => {
         (async () => {
             const [entries, links, figures] = await Promise.all([
                 api<Entry[]>(`/entries?status=PUBLISHED&limit=${SCAN_LIMIT}`).catch(() => null),
-                api<LinkScan>("/seo/internal-links").catch(() => ({}) as LinkScan),
+                api<LinkScan>("/seo/internal-links/count").catch(() => ({}) as LinkScan),
                 api<{ pages: PageFigures }>("/seo/similarity/pages").then((r) => r?.pages ?? ({} as PageFigures)).catch(() => ({}) as PageFigures),
             ]);
             if (off) return;
@@ -127,7 +127,7 @@ const QuickSuggestionsCard = () => {
                 const others = corpus.filter((_, j) => j !== i);
                 if (checkOriginality(e.text, others).notes.some((n) => n.severity !== "low")) dupes.push({ id: e.id, title: e.title });
             });
-            const opps = links.opportunities?.length ?? 0;
+            const opps = links.opportunities ?? 0;
 
             const list: Suggestion[] = [];
             if (lowRead.length) list.push({ key: "read", title: "Improve readability", desc: `${lowRead.length} page${s(lowRead.length)} read below ${READABILITY_FLOOR}/100`, icon: PATHS.book, color: "#F59E0B", href: "/content/quality?issue=readability", pages: lowRead });

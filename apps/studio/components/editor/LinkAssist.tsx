@@ -20,7 +20,7 @@ const loadTargets = () => {
     return cache.p;
 };
 
-type Open = { hit: Hit; x: number; y: number };
+type Open = { hit: Hit; x: number; y: number; viaKeyboard?: boolean };
 
 /** Link Assist for one rich text editor: add `extension` to its extensions, render `<LinkAssistPopover>` beside it. Inert without the `link_assist` licence. */
 export function useLinkAssist() {
@@ -38,10 +38,10 @@ export function useLinkAssist() {
             getSelfId: () => self.current,
             // ponytail: the density cap counts per rich text field, not per whole page; sum across fields if that is too loose.
             getMax: () => max.current,
-            onOpen: (hit, view) => {
+            onOpen: (hit, view, viaKeyboard) => {
                 if (!hit) return setOpen(null);
                 const c = view.coordsAtPos(hit.from);
-                setOpen({ hit, x: c.left, y: c.bottom + 4 });
+                setOpen({ hit, x: c.left, y: c.bottom + 4, viaKeyboard });
             },
         }),
     );
@@ -62,12 +62,27 @@ export function useLinkAssist() {
 
 /** Up to 5 ranked targets for the clicked phrase: Insert writes the link with the routed path; "Ignore here" hides the phrase in this field. */
 export function LinkAssistPopover({ editor, open, close }: { editor: Editor; open: Open | null; close: () => void }) {
+    const box = useRef<HTMLDivElement>(null);
     useEffect(() => {
         if (!open) return;
-        const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== "Escape") return;
+            close();
+            editor.commands.focus();
+        };
+        // A click anywhere but the popover closes it (a click on an underline then opens that one).
+        const onDown = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) close(); };
         window.addEventListener("keydown", onKey);
-        return () => window.removeEventListener("keydown", onKey);
-    }, [open, close]);
+        document.addEventListener("mousedown", onDown);
+        return () => {
+            window.removeEventListener("keydown", onKey);
+            document.removeEventListener("mousedown", onDown);
+        };
+    }, [open, close, editor]);
+    // Opened from the keyboard: put focus on the first Insert so Tab and Enter work.
+    useEffect(() => {
+        if (open?.viaKeyboard) box.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    }, [open]);
     if (!open) return null;
     const { hit } = open;
     const insert = (t: LinkTarget) => {
@@ -79,7 +94,7 @@ export function LinkAssistPopover({ editor, open, close }: { editor: Editor; ope
         close();
     };
     return (
-        <div role="dialog" aria-label={`Link “${hit.text}”`} style={{ left: open.x, top: open.y }} className="fixed z-50 w-72 rounded-2xl border border-grey-light bg-white p-2 shadow-[0_0.75rem_2rem_rgba(26,26,46,0.16)] dark:border-grey-light/10 dark:bg-dark-2">
+        <div ref={box} role="dialog" aria-label={`Link “${hit.text}”`} style={{ left: open.x, top: open.y }} className="fixed z-50 w-72 rounded-2xl border border-grey-light bg-white p-2 shadow-[0_0.75rem_2rem_rgba(26,26,46,0.16)] dark:border-grey-light/10 dark:bg-dark-2">
             <p className="px-2 pb-1 text-caption-2 text-grey">Link “{hit.text}” to</p>
             <ul className="flex flex-col">
                 {hit.candidates.map((t) => (

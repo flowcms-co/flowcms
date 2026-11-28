@@ -61,7 +61,7 @@ export class SimilarityService {
     /** Stored rules, else the ones suggested from the content types' route patterns. Kept 60 s per workspace
      *  (the editor badge asks on every pause in typing); a rule edit drops it at once. */
     private rulesMemo = new Map<string, { at: number; value: Promise<{ rules: RuleLike[]; suggested: boolean }> }>();
-    rules(workspaceId: string): Promise<{ rules: RuleLike[]; suggested: boolean }> {
+    rules(workspaceId: string): Promise<{ rules: RuleLike[]; suggested: boolean; off?: boolean }> {
         const hit = this.rulesMemo.get(workspaceId);
         if (hit && Date.now() - hit.at < 60_000) return hit.value;
         const value = this.readRules(workspaceId);
@@ -71,11 +71,11 @@ export class SimilarityService {
         return value;
     }
 
-    private async readRules(workspaceId: string): Promise<{ rules: RuleLike[]; suggested: boolean }> {
+    private async readRules(workspaceId: string): Promise<{ rules: RuleLike[]; suggested: boolean; off?: boolean }> {
         const all = await this.prisma.similarityRule.findMany({ where: { workspaceId }, orderBy: { key: "asc" } });
         const stored = all.filter((r) => r.key !== OFF_KEY);
         // Switched off on purpose: no rules, and nothing suggested, until a rule is saved or the marker is removed.
-        if (!stored.length && all.length) return { rules: [], suggested: false };
+        if (!stored.length && all.length) return { rules: [], suggested: false, off: true };
         if (stored.length) return { rules: stored.map((r) => ({ ...r, hubField: r.hubField ?? undefined, pathPrefix: r.pathPrefix ?? undefined })), suggested: false };
         const types = await this.types(workspaceId);
         const sample = new Map<string, EntryRow[]>();

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { BAND_STYLE, badgeLine, pct, type PageView } from "@/lib/similarity";
 
@@ -10,22 +10,29 @@ import { BAND_STYLE, badgeLine, pct, type PageView } from "@/lib/similarity";
  * rewriting a flagged section lowers it without a rescan. The closest page and the
  * shared passages arrive only with similarity_meter.
  */
-const SimilarityBadge = ({ entryId, getDraft, tick }: { entryId: string; getDraft: () => Record<string, unknown>; tick: unknown }) => {
+const SimilarityBadge = ({ entryId, getDraft, tick, scope = "" }: { entryId: string; getDraft: () => Record<string, unknown>; tick: unknown; scope?: string }) => {
     const [view, setView] = useState<PageView | null>(null);
+    // A page outside every cluster answers null; stay quiet until its type or slug (`scope`) changes, instead of posting on every pause in typing.
+    const outside = useRef<string | null>(null);
 
     useEffect(() => {
+        if (outside.current === `${entryId}:${scope}`) return;
         let off = false;
         // ponytail: one check per pause in typing; the server keeps the cluster's pages for 30 s.
         const t = setTimeout(() => {
             api<PageView | null>(`/seo/similarity/page/${entryId}/check`, { method: "POST", body: JSON.stringify({ data: getDraft() }) })
-                .then((v) => !off && setView(v))
+                .then((v) => {
+                    if (off) return;
+                    outside.current = v === null ? `${entryId}:${scope}` : null;
+                    setView(v);
+                })
                 .catch(() => !off && setView(null));
         }, 700);
         return () => {
             off = true;
             clearTimeout(t);
         };
-    }, [entryId, getDraft, tick]);
+    }, [entryId, getDraft, tick, scope]);
 
     if (!view) return null;
     const band = view.band ? BAND_STYLE[view.band] : null;

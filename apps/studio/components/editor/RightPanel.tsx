@@ -172,7 +172,7 @@ const SeoTab = ({ editor, title, data, patchData, entryId, getDraft, tick }: { e
                 </div>
             </div>
 
-            {getDraft && <SimilarityBadge entryId={entryId} getDraft={getDraft} tick={tick} />}
+            {getDraft && <SimilarityBadge entryId={entryId} getDraft={getDraft} tick={tick} scope={str(data.slug)} />}
 
             {locked && (
                 <div className="flex items-center gap-2 rounded-2xl bg-warning/10 px-3 py-2.5 text-caption-1 text-warning">

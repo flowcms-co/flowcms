@@ -131,6 +131,7 @@ describe("connect", () => {
     });
 });
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
 describe("GA4 AI landing report", () => {
     afterEach(() => vi.unstubAllGlobals());
 

@@ -53,7 +53,7 @@ describe("rules(): memoised, and off means off", () => {
         const { svc, stored } = make([{ key: "a", contentTypeApiId: "t", groupByField: "", maskFields: [], excludeFields: [], includeDrafts: true }]);
         await svc.deleteRule("w", "a");
         expect(stored.map((r) => r.key)).toEqual([OFF_KEY]);
-        expect(await svc.rules("w")).toEqual({ rules: [], suggested: false });
+        expect(await svc.rules("w")).toEqual({ rules: [], suggested: false, off: true });
         // Removing the marker brings the suggestions back; saving a rule clears it too.
         await svc.deleteRule("w", OFF_KEY);
         expect(stored).toEqual([]);

@@ -70,15 +70,18 @@ const Chips = ({ label, options, value, onChange }: { label: string; options: st
 const SimilarityRules = ({ onChanged }: { onChanged?: () => void }) => {
     const [rules, setRules] = useState<Rule[]>([]);
     const [suggested, setSuggested] = useState(false);
+    // The last rule was deleted on purpose: nothing is suggested until the person asks for it.
+    const [off, setOff] = useState(false);
     const [types, setTypes] = useState<CType[]>([]);
     const [draft, setDraft] = useState<Draft | null>(null);
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
 
     const load = useCallback(async () => {
-        const r = await api<{ rules: Rule[]; suggested: boolean }>("/seo/similarity/rules").catch(() => ({ rules: [] as Rule[], suggested: false }));
+        const r = await api<{ rules: Rule[]; suggested: boolean; off?: boolean }>("/seo/similarity/rules").catch(() => ({ rules: [] as Rule[], suggested: false, off: false }));
         setRules(r.rules);
         setSuggested(r.suggested);
+        setOff(!!r.off);
     }, []);
     useEffect(() => {
         void load();
@@ -133,7 +136,13 @@ const SimilarityRules = ({ onChanged }: { onChanged?: () => void }) => {
                 <button type="button" className="btn-secondary btn-sm gap-1.5" onClick={() => { setError(""); setDraft(fresh()); }}><Icon name="plus" className="h-4 w-4 fill-current" /> Add rule</button>
             </div>
 
-            {!rules.length && <p className="text-caption-1 text-grey">No rules yet. Pages routed by two references (like /service/city) get one suggested for you.</p>}
+            {!rules.length && off && (
+                <div className="flex flex-wrap items-center gap-3">
+                    <p className="text-caption-1 text-grey">No rules: pages are not grouped into clusters. Add a rule, or bring back the suggested ones.</p>
+                    <button type="button" className="btn-secondary btn-sm" onClick={() => void api("/seo/similarity/rules/_off", { method: "DELETE" }).then(load).then(() => onChanged?.()).catch((e) => setError(e instanceof Error ? e.message : "Could not bring the suggestions back."))}>Use suggested rules</button>
+                </div>
+            )}
+            {!rules.length && !off && <p className="text-caption-1 text-grey">No rules yet. Pages routed by two references (like /service/city) get one suggested for you.</p>}
             <ul className="flex flex-col gap-2">
                 {rules.map((r) => (
                     <li key={r.key} className="flex min-w-0 flex-wrap items-center gap-3 rounded-2xl border border-grey-light/70 p-3 dark:border-grey-light/10">

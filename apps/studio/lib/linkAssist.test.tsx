@@ -82,6 +82,41 @@ describe("Link Assist", () => {
         expect(close).toHaveBeenCalled();
     });
 
+    it("an edit closes an open suggestion, and Alt+Enter opens the one under the caret from the keyboard", () => {
+        vi.useFakeTimers();
+        const calls: [Hit | null, boolean | undefined][] = [];
+        const la = createLinkAssist({ getMatcher: () => buildMatcher(TARGETS), getSelfId: () => "self", onOpen: (h, _v, kb) => calls.push([h, kb]) });
+        const e = new Editor({ extensions: [...richTextExtensions(""), la.extension], content: HTML });
+        mounted.push(e);
+        vi.advanceTimersByTime(SCAN_DELAY_MS + 10);
+        const d = linkAssistKey.getState(e.state)!.deco.find()[0];
+        e.commands.setTextSelection(d.from + 3);
+        // Plain Enter never opens it (it stays a new line); Alt+Enter does.
+        const plugin = e.state.plugins.find((p) => (p as unknown as { key: string }).key.startsWith("linkAssist"))!;
+        expect(plugin.props.handleKeyDown?.call(plugin, e.view, new KeyboardEvent("keydown", { key: "Enter" }))).toBe(false);
+        expect(plugin.props.handleKeyDown?.call(plugin, e.view, new KeyboardEvent("keydown", { key: "Enter", altKey: true }))).toBe(true);
+        expect(calls.at(-1)?.[0]?.text).toBe("water damage restoration");
+        expect(calls.at(-1)?.[1]).toBe(true);
+        calls.length = 0;
+        e.commands.insertContentAt(1, "x");
+        expect(calls[0][0]).toBeNull();
+    });
+
+    it("the popover closes on Escape and on a click outside, not on a click inside", () => {
+        const many = Array.from({ length: 2 }, (_, i) => T(`m${i}`, `/svc/city-${i}`, [["roof repair", "title"]], i));
+        const [hit] = scanDoc(open(false).state.doc, buildMatcher(many));
+        const e = open(false);
+        const close = vi.fn();
+        render(<LinkAssistPopover editor={e} open={{ hit, x: 0, y: 0, viaKeyboard: true }} close={close} />);
+        expect(document.activeElement?.textContent).toBe("Insert");
+        fireEvent.mouseDown(screen.getByRole("dialog"));
+        expect(close).not.toHaveBeenCalled();
+        fireEvent.mouseDown(document.body);
+        expect(close).toHaveBeenCalledTimes(1);
+        fireEvent.keyDown(window, { key: "Escape" });
+        expect(close).toHaveBeenCalledTimes(2);
+    });
+
     it("a target missing from the index (noindex, never-link: the server leaves them out) is never marked", () => {
         expect(buildMatcher([])("water damage restoration here")).toEqual([]);
     });
