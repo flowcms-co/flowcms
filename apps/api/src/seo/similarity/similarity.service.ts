@@ -179,7 +179,9 @@ export class SimilarityService {
 
     /** Every clustered page's own figure from the latest reports (the scan's numbers, Community). */
     async pages(workspaceId: string) {
-        const rows = await this.prisma.similarityReport.findMany({ where: { workspaceId }, orderBy: { createdAt: "desc" }, distinct: ["ruleKey"] });
+        // Only rules that still exist: a deleted rule's old reports must not feed the lists.
+        const keys = (await this.rules(workspaceId)).rules.map((r) => r.key);
+        const rows = await this.prisma.similarityReport.findMany({ where: { workspaceId, ruleKey: { in: keys } }, orderBy: { createdAt: "desc" }, distinct: ["ruleKey"] });
         const out: Record<string, { percent: number; band: Band; ruleKey: string; clusterKey: string; label: string }> = {};
         for (const r of rows) {
             for (const c of (r.result as { clusters?: { key: string; label: string; band: Band; means?: Record<string, number> }[] } | null)?.clusters ?? []) {
