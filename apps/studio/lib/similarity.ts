@@ -49,3 +49,35 @@ export const BAND_STYLE: Record<Band, { chip: string; label: string }> = {
     amber: { chip: "bg-warning/15 text-warning", label: "Watch" },
     red: { chip: "bg-error/10 text-error", label: "Too similar" },
 };
+
+/** Audit findings with no AI fix: a cluster needs its own words, and the batch-fix job refuses it. */
+export const NO_AI_FIX = new Set(["SIMILARITY_CLUSTER"]);
+export const aiFixable = (key: string) => !NO_AI_FIX.has(key);
+
+/** The editor badge: `closest*` and `passages` only come with `similarity_meter`. */
+export type PageView = {
+    ruleKey: string;
+    clusterKey: string;
+    label: string;
+    pages: number;
+    band: Band | null;
+    clusterPercent: number | null;
+    /** This page's figure in the last scan, if it had one. */
+    stored: number | null;
+    scannedAt: string | null;
+    /** Live: the open text against the cluster's other pages. */
+    percent: number;
+    siblings: number;
+    sampled: boolean;
+    closest?: number;
+    closestId?: string | null;
+    closestPath?: string | null;
+    closestTitle?: string | null;
+    passages?: { text: string; count: number }[];
+};
+/** Every clustered page's figure from the last scan (Community). */
+export type PageFigures = Record<string, { percent: number; band: Band; ruleKey: string; clusterKey: string; label: string }>;
+
+/** The badge line: "37% shared with its cluster · closest: Lodi, CA 64%". */
+export const badgeLine = (v: Pick<PageView, "percent" | "closest" | "closestTitle" | "closestPath">) =>
+    `${pct(v.percent)} shared with its cluster${v.closest != null && (v.closestTitle || v.closestPath) ? ` · closest: ${v.closestTitle || v.closestPath} ${pct(v.closest)}` : ""}`;

@@ -12,7 +12,7 @@
  * AI" pass for deeper, context-aware analysis.
  */
 
-import { SHINGLE, shingles as shingleSet, words as sharedWords } from "@flowcms/shared";
+import { overlap, pageWords, scoreAgainst, shingles as shingleSet } from "@flowcms/shared";
 
 export type GrammarIssueType = "Spelling" | "Grammar" | "Style" | "Clarity";
 export type TextIssue = { id: string; type: GrammarIssueType; text: string; suggestion: string };
@@ -154,36 +154,39 @@ export function checkGrammar(text: string): { score: number; issues: TextIssue[]
 }
 
 /* ── Originality (self-plagiarism + boilerplate) ── */
-export type CorpusPage = { title: string; body: string };
+/** `maskTerms` are the page's own place names (the cluster rule's mask), so pages that differ only by city compare as one template. */
+export type CorpusPage = { title: string; body: string; maskTerms?: string[] };
 export type OriginalityNote = { severity: "high" | "medium" | "low"; snippet: string; why: string };
-export type OriginalityResult = { score: number; notes: OriginalityNote[] };
+/** `shared` and `closest` are the engine's figures (the scan's and the editor badge's): the mean and the highest share of this text's phrases found on the corpus pages. */
+export type OriginalityResult = { score: number; notes: OriginalityNote[]; shared: number; closest: number };
 
-// The same engine the site audit uses, so a page scores the same here and there.
-const normalizeWords = (s: string) => sharedWords(s.replace(/<[^>]+>/g, " "));
+// Words, masking and overlap all come from the shared engine the audit and the editor badge use, so one page scores the same everywhere.
+const wordsOf = (p: { body: string; maskTerms?: string[] }) => pageWords(p.body, p.maskTerms);
 
 /**
  * Compare text against the workspace's own pages to flag duplicated passages
  * (self-plagiarism) plus generic boilerplate. Honest scope: this is NOT a
  * web-wide scan — that needs a dedicated plagiarism API.
  */
-export function checkOriginality(text: string, corpus: CorpusPage[]): OriginalityResult {
-    const textWords = normalizeWords(text);
+export function checkOriginality(text: string, corpus: CorpusPage[], maskTerms: string[] = []): OriginalityResult {
+    const mine = pageWords(text, maskTerms);
+    const sets = corpus.map((p) => shingleSet(wordsOf(p)));
+    const against = scoreAgainst(mine, sets.map((set, i) => ({ id: String(i), set })));
     const notes: OriginalityNote[] = [];
 
-    if (textWords.length >= SHINGLE) {
-        const inputShingles = [...shingleSet(textWords)];
-        for (const page of corpus) {
-            const pageSet = shingleSet(normalizeWords(page.body));
-            const overlap = inputShingles.filter((sh) => pageSet.has(sh));
-            if (overlap.length > 0) {
-                const ratio = overlap.length / inputShingles.length;
+    const inputShingles = [...shingleSet(mine)];
+    if (inputShingles.length) {
+        const inputSet = new Set(inputShingles);
+        corpus.forEach((page, i) => {
+            const ratio = overlap(inputSet, sets[i]);
+            if (ratio > 0) {
                 notes.push({
                     severity: ratio > 0.3 ? "high" : ratio > 0.1 ? "medium" : "low",
-                    snippet: overlap[0],
+                    snippet: inputShingles.find((sh) => sets[i].has(sh)) ?? "",
                     why: `Overlaps with your existing page “${page.title}” (${Math.round(ratio * 100)}% of phrases match).`,
                 });
             }
-        }
+        });
     }
 
     // Boilerplate / clichés
@@ -195,7 +198,7 @@ export function checkOriginality(text: string, corpus: CorpusPage[]): Originalit
 
     const dupRatio = notes.filter((n) => n.severity !== "low").reduce((max, n) => Math.max(max, n.severity === "high" ? 0.4 : 0.15), 0);
     const score = Math.max(0, Math.min(100, Math.round(100 - dupRatio * 100 - notes.filter((n) => n.severity === "low").length * 2)));
-    return { score, notes: notes.slice(0, 12) };
+    return { score, notes: notes.slice(0, 12), shared: against.mean, closest: against.closest };
 }
 
 /**
@@ -207,7 +210,7 @@ export function checkOriginality(text: string, corpus: CorpusPage[]): Originalit
 const BOILERPLATE_PAGES = 50;
 
 export function findDuplicatePassages(pages: CorpusPage[]): OriginalityNote[][] {
-    const sets = pages.map((p) => shingleSet(normalizeWords(p.body)));
+    const sets = pages.map((p) => shingleSet(wordsOf(p)));
     const index = new Map<string, number[]>();
     sets.forEach((set, i) => {
         for (const sh of set) {

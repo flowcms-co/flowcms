@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@flowcms/db";
 import { mergeBands, scoreCluster, type Band, type Bands } from "@flowcms/shared";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -6,7 +6,8 @@ import { fieldsOf } from "../../content/entry-validation";
 import { entryPath } from "../../content/route-path";
 import { placeholdersIn, resolvePlaceholders } from "../../content/slug-pattern";
 import { SeoService } from "../seo.service";
-import { buildClusters, suggestRules, workingData, type EntryRow, type RefRow, type RuleLike, type TypeRow } from "./similarity-input";
+import { buildClusters, suggestRules, toScorePage, workingData, type ClusterInput, type EntryRow, type RefRow, type RuleLike, type TypeRow } from "./similarity-input";
+import { checkPage, gatePage } from "./similarity-page";
 import type { JobHelpers } from "../../jobs/jobs.service";
 
 export const KEEP_REPORTS = 12;
@@ -95,8 +96,9 @@ export class SimilarityService {
         const rows = await this.prisma.similarityReport.findMany({ where: { workspaceId }, orderBy: { createdAt: "desc" }, distinct: ["ruleKey"] });
         const strip = (result: unknown) => {
             const r = result as { clusters?: Record<string, unknown>[] } | null;
-            if (full || !r?.clusters) return result;
-            return { ...r, clusters: r.clusters.map(({ worst, topPassages, ...rest }) => (void worst, void topPassages, rest)) };
+            if (!r?.clusters) return result;
+            // `means` (every page's own figure) is read through pages(), not here.
+            return { ...r, clusters: r.clusters.map(({ means, worst, topPassages, ...rest }) => (void means, full ? { ...rest, worst, topPassages } : rest)) };
         };
         return { reports: rows.map((r) => ({ ruleKey: r.ruleKey, createdAt: r.createdAt, result: strip(r.result) })) };
     }
@@ -163,6 +165,53 @@ export class SimilarityService {
         return { entries, refs };
     }
 
+    /** Pages of the rule's type, clustered, kept 30 s so typing in the editor does not reload the type each time. */
+    private cache = new Map<string, { at: number; clusters: ClusterInput[]; entries: Map<string, EntryRow>; refs: Map<string, RefRow> }>();
+    private async clustered(workspaceId: string, rule: RuleLike) {
+        const k = `${workspaceId}:${rule.key}`;
+        const hit = this.cache.get(k);
+        if (hit && Date.now() - hit.at < 30_000) return hit;
+        const { entries, refs } = await this.load(workspaceId, rule);
+        const fresh = { at: Date.now(), clusters: buildClusters(entries, refs, rule), entries: new Map(entries.map((e) => [e.id, e])), refs };
+        this.cache.set(k, fresh);
+        return fresh;
+    }
+
+    /** Every clustered page's own figure from the latest reports (the scan's numbers, Community). */
+    async pages(workspaceId: string) {
+        const rows = await this.prisma.similarityReport.findMany({ where: { workspaceId }, orderBy: { createdAt: "desc" }, distinct: ["ruleKey"] });
+        const out: Record<string, { percent: number; band: Band; ruleKey: string; clusterKey: string; label: string }> = {};
+        for (const r of rows) {
+            for (const c of (r.result as { clusters?: { key: string; label: string; band: Band; means?: Record<string, number> }[] } | null)?.clusters ?? []) {
+                for (const [id, percent] of Object.entries(c.means ?? {})) out[id] = { percent, band: c.band, ruleKey: r.ruleKey, clusterKey: c.key, label: c.label };
+            }
+        }
+        return { pages: out };
+    }
+
+    /** The editor badge: the page's cluster, the stored figure from the last report and a live check of the
+     *  open text (`draft` laid over the working copy) against the cluster's other pages. null when the page is in no cluster. */
+    async pageView(workspaceId: string, entryId: string, full: boolean, draft?: Record<string, unknown>) {
+        const entry = await this.prisma.contentEntry.findFirst({ where: { id: entryId, workspaceId }, select: { contentTypeId: true } });
+        if (!entry) throw new NotFoundException("Page not found");
+        const type = (await this.types(workspaceId)).find((t) => t.id === entry.contentTypeId);
+        if (!type) return null;
+        const { rules } = await this.rules(workspaceId);
+        for (const rule of rules.filter((r) => r.contentTypeApiId === type.apiId)) {
+            const L = await this.clustered(workspaceId, rule);
+            const cluster = L.clusters.find((c) => c.pages.some((p) => p.id === entryId));
+            if (!cluster) continue;
+            const row = L.entries.get(entryId)!;
+            const titles = new Map([...L.entries.values()].map((e) => [e.id, e.title ?? e.path]));
+            const open = draft ? toScorePage(entryId, row.path, { ...workingData(row, rule.includeDrafts), ...draft }, rule, L.refs) : undefined;
+            const live = checkPage(cluster, entryId, titles, open)!;
+            const report = await this.prisma.similarityReport.findFirst({ where: { workspaceId, ruleKey: rule.key }, orderBy: { createdAt: "desc" } });
+            const rc = (report?.result as { clusters?: { key: string; band: Band; meanPairwise: number; means?: Record<string, number> }[] } | null)?.clusters?.find((c) => c.key === cluster.key);
+            return { ruleKey: rule.key, clusterKey: cluster.key, label: cluster.label, pages: cluster.pages.length, band: rc?.band ?? null, clusterPercent: rc?.meanPairwise ?? null, stored: rc?.means?.[entryId] ?? null, scannedAt: report?.createdAt ?? null, ...gatePage(live, full) };
+        }
+        return null;
+    }
+
     /** Score every rule and store one report per rule (the last KEEP_REPORTS are kept). */
     async scan(workspaceId: string, helpers?: JobHelpers) {
         const { rules } = await this.rules(workspaceId);
@@ -182,7 +231,8 @@ export class SimilarityService {
                 const allNoindex = c.pages.every((p) => { const e = byId.get(p.id); return !!e && isNoindex(workingData(e, rule.includeDrafts)); });
                 const pathOf = new Map(c.pages.map((p) => [p.id, p.path]));
                 const worst = s.worst.map((w) => ({ ...w, closestPath: w.closestId ? pathOf.get(w.closestId) ?? null : null }));
-                scored.push({ key: c.key, label: c.label, hubId: c.hubId, ...s, uniqueWordsFull, worst, value, valueSource, priority: s.meanPairwise * value, allNoindex });
+                const means = Object.fromEntries(perPage.map((p) => [p.id, Math.round(p.mean * 1e4) / 1e4]));
+                scored.push({ key: c.key, label: c.label, hubId: c.hubId, ...s, uniqueWordsFull, worst, means, value, valueSource, priority: s.meanPairwise * value, allNoindex });
             }
             rankClusters(scored);
             clusters += scored.length;

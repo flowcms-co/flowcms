@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Put, Query, UseGuards } from "@nestjs/common";
 import { Type } from "class-transformer";
-import { IsArray, IsBoolean, IsInt, IsNumber, IsOptional, IsString, Max, Min, ValidateNested } from "class-validator";
+import { IsArray, IsBoolean, IsInt, IsNumber, IsObject, IsOptional, IsString, Max, Min, ValidateNested } from "class-validator";
 import { mergeBands, PERMISSIONS } from "@flowcms/shared";
 import { CurrentUser, RequirePermissions } from "../../auth/decorators";
 import type { AuthUser } from "../../auth/types";
@@ -25,6 +25,10 @@ export class RuleDto {
     @IsArray() @IsString({ each: true }) excludeFields!: string[];
     @IsOptional() @IsBoolean() includeDrafts?: boolean;
     @IsOptional() @ValidateNested() @Type(() => BandsDto) bands?: BandsDto;
+}
+
+export class CheckDto {
+    @IsObject() data!: Record<string, unknown>;
 }
 
 const KEY = /^[a-z0-9-]{1,64}$/;
@@ -53,6 +57,24 @@ export class SimilarityController {
     history(@CurrentUser() user: AuthUser, @Query("rule") rule?: string) {
         if (!rule) throw new BadRequestException("Say which rule: ?rule=<key>.");
         return this.similarity.history(user.workspaceId, rule);
+    }
+
+    /** Each clustered page's stored figure, for lists (Content Quality, Quick Suggestions). Community. */
+    @Get("pages")
+    pages(@CurrentUser() user: AuthUser) {
+        return this.similarity.pages(user.workspaceId);
+    }
+
+    /** The editor badge. The closest page and shared passages need `similarity_meter`; the number and band do not. */
+    @Get("page/:entryId")
+    async page(@CurrentUser() user: AuthUser, @Param("entryId") entryId: string) {
+        return this.similarity.pageView(user.workspaceId, entryId, await this.license.has("similarity_meter"));
+    }
+
+    /** The same, for the open draft (`data` over the saved copy), so editing shows its effect without a rescan. */
+    @Post("page/:entryId/check")
+    async check(@CurrentUser() user: AuthUser, @Param("entryId") entryId: string, @Body() dto: CheckDto) {
+        return this.similarity.pageView(user.workspaceId, entryId, await this.license.has("similarity_meter"), dto.data);
     }
 
     @Post("scan")

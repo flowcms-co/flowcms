@@ -10,6 +10,7 @@ import Pagination from "@/components/ui/Pagination";
 import { checkGrammar, readabilityScore, findDuplicatePassages, type CorpusPage, type TextIssue, type OriginalityNote } from "@/lib/textTools";
 import { fetchEntryBodies } from "@/lib/entries";
 import { api, ApiError } from "@/lib/api";
+import { pct, type PageFigures } from "@/lib/similarity";
 import { confirm, notice } from "@/components/providers/ConfirmProvider";
 import { blocking, checkContentRules, type ContentRules, type RuleComponents, type RuleField } from "@flowcms/shared/content-rules";
 import { usePlan } from "@/components/providers/LicenseProvider";
@@ -26,6 +27,8 @@ type PageResult = {
     updatedAt: number;
     grammar: TextIssue[];
     duplicates: OriginalityNote[];
+    /** Set for a page in a similarity cluster: the engine's figure for it, which replaces the per-pair notes. */
+    cluster?: { percent: number; band: string; label: string };
     readability: number | null; // the Flesch score when it's below the floor, else null
     readSentence: string; // the longest/hardest sentence (the readability fix target)
 };
@@ -190,6 +193,7 @@ const ContentQuality = () => {
     useEffect(() => {
         let off = false;
         (async () => {
+            const figures = await api<{ pages: PageFigures }>("/seo/similarity/pages").then((r) => r?.pages ?? ({} as PageFigures)).catch(() => ({}) as PageFigures);
             const { items: entries, total } = await fetchEntryBodies<Entry>({ status: "PUBLISHED" }, SCAN_LIMIT, (loaded, t) => !off && setProgress({ loaded, total: t })).catch(() => ({ items: [] as Entry[], total: 0 }));
             if (off) return;
             const docs = entries
@@ -200,14 +204,17 @@ const ContentQuality = () => {
             const out: PageResult[] = docs
                 .map((d, i) => {
                     const grammar = checkGrammar(d.text).issues;
-                    const duplicates = dupes[i]
-                        .filter((n) => n.severity !== "low")
-                        .map((n) => ({ ...n, snippet: originalPhrase(d.text, n.snippet) }));
+                    const fig = figures[d.id];
+                    // A clustered page is scored by the shared engine with its rule's masking (what the editor badge shows); only other pages keep the per-pair check.
+                    const duplicates = fig
+                        ? []
+                        : dupes[i].filter((n) => n.severity !== "low").map((n) => ({ ...n, snippet: originalPhrase(d.text, n.snippet) }));
+                    const cluster = fig && fig.band !== "green" ? { percent: fig.percent, band: fig.band, label: fig.label } : undefined;
                     const r = readabilityScore(d.text);
                     const low = r < READABILITY_FLOOR;
-                    return { id: d.id, title: d.title, slug: d.slug, type: d.type, updatedAt: d.updatedAt, grammar, duplicates, readability: low ? r : null, readSentence: low ? longSentence(d.text) : "" };
+                    return { id: d.id, title: d.title, slug: d.slug, type: d.type, updatedAt: d.updatedAt, grammar, duplicates, cluster, readability: low ? r : null, readSentence: low ? longSentence(d.text) : "" };
                 })
-                .filter((p) => p.grammar.length || p.duplicates.length || p.readability !== null);
+                .filter((p) => p.grammar.length || p.duplicates.length || p.cluster || p.readability !== null);
             setResults(out);
             setCovered({ scanned: entries.length, total });
             setScanning(false);
@@ -290,6 +297,9 @@ const ContentQuality = () => {
                 const { pages, similarity } = dupSummary(r.duplicates);
                 const detail = pages > 0 ? `Matches ${pages} page${pages > 1 ? "s" : ""}${similarity ? ` (${similarity}% similar)` : ""}` : `${r.duplicates.length} duplicate passage${r.duplicates.length > 1 ? "s" : ""}`;
                 items.push({ key: `${r.id}-d`, id: r.id, title: r.title, slug: r.slug, updatedAt: r.updatedAt, kind: "duplicates", issues: r.duplicates.length, detail, href: fix(r.duplicates[0]?.snippet) });
+            }
+            if (r.cluster) {
+                items.push({ key: `${r.id}-d`, id: r.id, title: r.title, slug: r.slug, updatedAt: r.updatedAt, kind: "duplicates", issues: 1, detail: `${pct(r.cluster.percent)} shared with its cluster (${r.cluster.label})`, href: `/content/editor?id=${r.id}` });
             }
             if (r.readability !== null) {
                 items.push({ key: `${r.id}-r`, id: r.id, title: r.title, slug: r.slug, updatedAt: r.updatedAt, kind: "readability", issues: 1, detail: `Grade: ${gradeOf(r.readability)}`, href: fix(r.readSentence || undefined) });

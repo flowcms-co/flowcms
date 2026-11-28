@@ -11,6 +11,7 @@ import Switch from "@/components/ui/Switch";
 import Select from "@/components/ui/Select";
 import UpgradeLock from "@/components/ui/UpgradeLock";
 import { api } from "@/lib/api";
+import { aiFixable } from "@/lib/similarity";
 import { useSeoFixMode } from "@/lib/seoPrefs";
 import { usePlan } from "@/components/providers/LicenseProvider";
 import { useJobs } from "@/components/providers/JobsProvider";
@@ -344,7 +345,7 @@ const Optimizer = () => {
     useRevealBatch(scope, ".reveal-up", [loaded, cat, sort, data?.groups.length]);
 
     /** Issues that open the in-place IssueFixModal (a managed page + an editable field). */
-    const inPlace = (g: IssueGroup) => g.fix === "meta" || g.fix === "schema" || g.fix === "faq" || g.fix === "alt" || g.fix === "editor";
+    const inPlace = (g: IssueGroup) => aiFixable(g.key) && (g.fix === "meta" || g.fix === "schema" || g.fix === "faq" || g.fix === "alt" || g.fix === "editor");
     /** Issues with an optional AI assist (a direct generator/rewrite exists). */
     const aiSecondary = (g: IssueGroup) =>
         g.fix === "meta" || g.fix === "schema" || g.fix === "faq" || g.fix === "alt" || g.fix === "cannibalization" ||

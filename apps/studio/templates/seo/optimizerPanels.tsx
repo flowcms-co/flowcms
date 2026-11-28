@@ -10,6 +10,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { checkedLabel, coverageNote } from "@/lib/seoDash";
+import { aiFixable } from "@/lib/similarity";
 import Icon from "@/components/ui/Icon";
 import Select from "@/components/ui/Select";
 
@@ -383,7 +384,7 @@ const ContentRow = ({ g, onAi, onManual, onIgnore }: { g: IssueGroup; onAi: Pane
                 <div className="flex shrink-0 items-center gap-2">
                     {expandable && <button type="button" onClick={() => setOpen((o) => !o)} className="btn-secondary btn-sm">Review</button>}
                     <IgnoreBtn onClick={() => onIgnore(g)} />
-                    <button type="button" onClick={() => onAi(g)} className="btn-primary btn-sm gap-1.5"><Icon name="sparkles" className="h-4 w-4 fill-white" /> Fix all with AI</button>
+                    {aiFixable(g.key) && <button type="button" onClick={() => onAi(g)} className="btn-primary btn-sm gap-1.5"><Icon name="sparkles" className="h-4 w-4 fill-white" /> Fix all with AI</button>}
                 </div>
             </div>
             {open && expandable && (

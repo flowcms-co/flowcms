@@ -14,6 +14,7 @@ import { escapeHtml } from "@flowcms/shared/strings";
 import VersionHistory from "@/components/activity/VersionHistory";
 import ActivityFeed from "@/components/activity/ActivityFeed";
 import { actionLabel } from "@/lib/activity";
+import SimilarityBadge from "./SimilarityBadge";
 
 type PanelTab = "seo" | "ai" | "review" | "schema" | "versions" | "activity";
 type EntryData = Record<string, unknown>;
@@ -44,9 +45,12 @@ type Props = {
     onStatus: (status: string) => void;
     /** Fields this panel saved, so the editor's copy of the entry stays current. */
     onData: (partial: EntryData) => void;
+    /** The open text, edits included, for the similarity badge's live check; `tick` changes when it may have changed. */
+    getDraft?: () => EntryData;
+    tick?: unknown;
 };
 
-const RightPanel = ({ entryId, editor, title, data, status, onReload, onStatus, onData }: Props) => {
+const RightPanel = ({ entryId, editor, title, data, status, onReload, onStatus, onData, getDraft, tick }: Props) => {
     const [tab, setTab] = useState<PanelTab>("seo");
 
     /** Merge a partial into the entry's data (backend merges server-side too).
@@ -97,7 +101,7 @@ const RightPanel = ({ entryId, editor, title, data, status, onReload, onStatus, 
                     <p className="text-caption-2 text-grey">Save the document once to enable SEO, versions, and review tools.</p>
                 ) : (
                     <>
-                        {tab === "seo" && <SeoTab editor={editor} title={title} data={data} patchData={patchData} />}
+                        {tab === "seo" && <SeoTab editor={editor} title={title} data={data} patchData={patchData} entryId={entryId} getDraft={getDraft} tick={tick} />}
                         {tab === "ai" && <AiTab editor={editor} title={title} />}
                         {tab === "review" && <ReviewTab entryId={entryId} status={status} onStatus={onStatus} />}
                         {tab === "schema" && <SchemaTab title={title} data={data} patchData={patchData} />}
@@ -111,7 +115,7 @@ const RightPanel = ({ entryId, editor, title, data, status, onReload, onStatus, 
 };
 
 /* ---------------- SEO ---------------- */
-const SeoTab = ({ editor, title, data, patchData }: { editor: Editor | null; title: string; data: EntryData; patchData: (p: EntryData) => Promise<boolean> }) => {
+const SeoTab = ({ editor, title, data, patchData, entryId, getDraft, tick }: { editor: Editor | null; title: string; data: EntryData; patchData: (p: EntryData) => Promise<boolean>; entryId: string; getDraft?: () => EntryData; tick?: unknown }) => {
     const { user } = useAuth();
     const { has } = usePlan();
     // advanced_rbac (Pro): this role can't edit SEO / metadata.
@@ -163,6 +167,8 @@ const SeoTab = ({ editor, title, data, patchData }: { editor: Editor | null; tit
                     <p className="mt-1 text-caption-2 text-grey">Live score updates as you edit.</p>
                 </div>
             </div>
+
+            {getDraft && <SimilarityBadge entryId={entryId} getDraft={getDraft} tick={tick} />}
 
             {locked && (
                 <div className="flex items-center gap-2 rounded-2xl bg-warning/10 px-3 py-2.5 text-caption-1 text-warning">

@@ -8,6 +8,7 @@ import CountUp from "@/components/motion/CountUp";
 import ConnectNotice from "@/components/ai/ConnectNotice";
 import { EngineBadge } from "@/templates/ai/Grammar";
 import { fetchEntryBodies } from "@/lib/entries";
+import { pct } from "@/lib/similarity";
 import { checkOriginality, type CorpusPage, type OriginalityNote } from "@/lib/textTools";
 import { aiErrorMessage, extractJson, runAi, useAiProviders } from "@/lib/useAi";
 
@@ -33,6 +34,7 @@ const Plagiarism = () => {
     const [text, setText] = useState("");
     const [corpus, setCorpus] = useState<CorpusPage[]>([]);
     const [score, setScore] = useState(0);
+    const [shared, setShared] = useState<{ mean: number; closest: number } | null>(null);
     const [notes, setNotes] = useState<OriginalityNote[]>([]);
     const [engine, setEngine] = useState<"none" | "standard" | "ai">("none");
     const [busy, setBusy] = useState<null | "ai">(null);
@@ -55,6 +57,7 @@ const Plagiarism = () => {
         const r = checkOriginality(text, corpus);
         setScore(r.score);
         setNotes(r.notes);
+        setShared({ mean: r.shared, closest: r.closest });
         setEngine("standard");
         setError(null);
     };
@@ -69,6 +72,7 @@ const Plagiarism = () => {
             if (!parsed || typeof parsed.originality !== "number") throw new Error("The model didn't return a usable review. Try again.");
             setScore(Math.round(parsed.originality));
             setNotes(Array.isArray(parsed.notes) ? parsed.notes : []);
+            setShared(null);
             setEngine("ai");
         } catch (e) {
             setError(aiErrorMessage(e));
@@ -109,6 +113,9 @@ const Plagiarism = () => {
                         </div>
                         <ScoreRing value={score} label="Original" size={150} />
                         <p className="mt-3 text-center text-caption-2 text-grey"><CountUp value={score} suffix="%" /> original · <CountUp value={notes.length} /> passage{notes.length === 1 ? "" : "s"} flagged</p>
+                        {engine === "standard" && shared && shared.closest > 0 && (
+                            <p className="mt-1 text-center text-caption-2 text-grey">{pct(shared.mean)} of its phrases are on your other pages on average · closest {pct(shared.closest)}</p>
+                        )}
                     </Card>
 
                     <Card>

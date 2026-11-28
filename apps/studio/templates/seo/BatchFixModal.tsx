@@ -4,6 +4,7 @@ import { Fragment, useMemo, useState } from "react";
 import { Dialog, Transition } from "@headlessui/react";
 import Icon from "@/components/ui/Icon";
 import { useJobs } from "@/components/providers/JobsProvider";
+import { aiFixable } from "@/lib/similarity";
 
 export type BatchPage = { id: string | null; url: string | null; title: string | null };
 export type BatchGroup = { key: string; title: string; fix: string; pages: BatchPage[] };
@@ -21,7 +22,7 @@ const BatchFixModal = ({ group, onClose, onApplied }: { group: BatchGroup | null
     const { enqueue } = useJobs();
     const [starting, setStarting] = useState(false);
 
-    const managed = useMemo(() => (group?.pages ?? []).filter((p) => p.id), [group]);
+    const managed = useMemo(() => (group && aiFixable(group.key) ? group.pages.filter((p) => p.id) : []), [group]);
     const det = group ? isDeterministic(group.key) : false;
 
     const start = async () => {

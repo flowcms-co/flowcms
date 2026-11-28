@@ -5,6 +5,7 @@ import Link from "next/link";
 import Card from "@/components/ui/Card";
 import ConnectNotice from "@/components/ai/ConnectNotice";
 import { api } from "@/lib/api";
+import type { PageFigures } from "@/lib/similarity";
 import { checkGrammar, readabilityScore, checkOriginality, type CorpusPage } from "@/lib/textTools";
 import { useAiProviders, runAi, aiErrorMessage } from "@/lib/useAi";
 import { entryText } from "@/lib/entryText";
@@ -91,9 +92,10 @@ const QuickSuggestionsCard = () => {
     useEffect(() => {
         let off = false;
         (async () => {
-            const [entries, links] = await Promise.all([
+            const [entries, links, figures] = await Promise.all([
                 api<Entry[]>(`/entries?status=PUBLISHED&limit=${SCAN_LIMIT}`).catch(() => null),
                 api<LinkScan>("/seo/internal-links").catch(() => ({}) as LinkScan),
+                api<{ pages: PageFigures }>("/seo/similarity/pages").then((r) => r?.pages ?? ({} as PageFigures)).catch(() => ({}) as PageFigures),
             ]);
             if (off) return;
             // A failed fetch is a failure, not a clean bill of health.
@@ -116,6 +118,12 @@ const QuickSuggestionsCard = () => {
             scanned.forEach((e, i) => {
                 if (readabilityScore(e.text) < READABILITY_FLOOR) lowRead.push({ id: e.id, title: e.title });
                 if (checkGrammar(e.text).issues.length > 0) grammar.push({ id: e.id, title: e.title });
+                // A page in a cluster is judged by the similarity engine's figure (the same one the editor badge shows), not by a second overlap check.
+                const inCluster = figures[e.id];
+                if (inCluster) {
+                    if (inCluster.band !== "green") dupes.push({ id: e.id, title: e.title });
+                    return;
+                }
                 const others = corpus.filter((_, j) => j !== i);
                 if (checkOriginality(e.text, others).notes.some((n) => n.severity !== "low")) dupes.push({ id: e.id, title: e.title });
             });

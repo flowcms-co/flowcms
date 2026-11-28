@@ -869,6 +869,9 @@ const EditorPage = () => {
         };
     }, [entryId]);
 
+    /** The open text with the body editor's latest HTML, for the similarity badge's live check. */
+    const liveData = useCallback(() => (hasBody ? { ...entryData, body: bodyHtml(editor) } : entryData), [hasBody, entryData, editor, bodyHtml]);
+
     // Keep the outgoing snapshot fresh for the preview channel (runs after each
     // render, so the next broadcast / hello reply carries the latest title + data).
     useEffect(() => {
@@ -1254,6 +1257,8 @@ const EditorPage = () => {
                                 onReload={reload}
                                 onStatus={setStatus}
                                 onData={mergeEntryData}
+                                getDraft={liveData}
+                                tick={rev}
                             />
                         </div>
                     </div>

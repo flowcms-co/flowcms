@@ -47,6 +47,14 @@ export function maskTermsOf(data: Record<string, unknown>, maskFields: string[],
     return out.map((t) => t.trim()).filter(Boolean);
 }
 
+/** One page as the scorer reads it: excluded fields dropped, text in canonical order, mask terms from the rule.
+ *  The scan and the editor's live recheck both go through here, so a page scores the same in both. */
+export function toScorePage(id: string, path: string, data: Record<string, unknown>, rule: Pick<RuleLike, "excludeFields" | "maskFields">, refs: Map<string, RefRow>): ScorePage {
+    const exclude = new Set(rule.excludeFields);
+    const kept = Object.fromEntries(Object.entries(data).filter(([k]) => !exclude.has(k)));
+    return { id, path, text: entryToCanonicalContent({ data: kept }).ordered.join("\n"), maskTerms: maskTermsOf(data, rule.maskFields, refs) };
+}
+
 export function buildClusters(entries: EntryRow[], refs: Map<string, RefRow>, rule: RuleLike): ClusterInput[] {
     const groups = new Map<string, EntryRow[]>();
     for (const e of entries) {
@@ -56,7 +64,6 @@ export function buildClusters(entries: EntryRow[], refs: Map<string, RefRow>, ru
         if (!key) continue;
         (groups.get(key) ?? groups.set(key, []).get(key)!).push(e);
     }
-    const exclude = new Set(rule.excludeFields);
     const out: ClusterInput[] = [];
     for (const [key, es] of groups) {
         if (es.length < 2) continue;
@@ -65,11 +72,7 @@ export function buildClusters(entries: EntryRow[], refs: Map<string, RefRow>, ru
             key,
             label: tidy(hub?.title ?? String(hub?.data.title ?? "")) || key,
             hubId: hub ? hub.id : null,
-            pages: es.map((e) => {
-                const data = workingData(e, rule.includeDrafts);
-                const kept = Object.fromEntries(Object.entries(data).filter(([k]) => !exclude.has(k)));
-                return { id: e.id, path: e.path, text: entryToCanonicalContent({ data: kept }).ordered.join("\n"), maskTerms: maskTermsOf(data, rule.maskFields, refs) };
-            }),
+            pages: es.map((e) => toScorePage(e.id, e.path, workingData(e, rule.includeDrafts), rule, refs)),
         });
     }
     return out;

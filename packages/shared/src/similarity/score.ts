@@ -1,4 +1,4 @@
-import { shingles, templateShare, uniqueShare, words } from "./shingle";
+import { MASK_TOKEN, overlap, SHINGLE, shingles, templateShare, uniqueShare, words } from "./shingle";
 
 /** Band thresholds, as shares (0.30 = 30%) and unique words per page. */
 export type Bands = { greenMean: number; greenWords: number; redMean: number; redWords: number };
@@ -82,10 +82,13 @@ export function bandOf(meanPairwise: number, uniqueWords: number, b: Bands = DEF
     return "amber";
 }
 
+/** The words of a page's HTML or text, tags as spaces, mask terms folded to one token. */
+export const pageWords = (text: string, maskTerms: string[] = []) => words(text.replace(/<[^>]*>/g, " "), maskTerms);
+
 /** Score one cluster of pages against each other (masked 6-word shingles). */
 export async function scoreCluster(pages: ScorePage[], opts: ScoreOpts = {}): Promise<ClusterScore> {
     const n = pages.length;
-    const ws = pages.map((p) => p.words ?? words(p.text.replace(/<[^>]*>/g, " "), p.maskTerms));
+    const ws = pages.map((p) => p.words ?? pageWords(p.text, p.maskTerms));
     const sets = ws.map((w) => shingles(w));
     // Shingle ids and postings: which pages carry each shingle.
     const ids = new Map<string, number>();
@@ -155,4 +158,44 @@ export async function scoreCluster(pages: ScorePage[], opts: ScoreOpts = {}): Pr
         worst: [...perPage].sort((a, b) => b.mean - a.mean).slice(0, 20),
         perPage,
     };
+}
+
+export type OtherPage = { id: string; path?: string; set: Set<string> };
+export type SharedPassage = { text: string; count: number };
+export type AgainstScore = { words: number; mean: number; closest: number; closestId: string | null; closestPath?: string; passages: SharedPassage[] };
+
+/** One page's figures against the other pages of its cluster: the same numbers
+ *  `scoreCluster` gives that page (mean overlap, closest sibling), for a text that
+ *  may not be the one the scan saw. `passages` are runs of words (6 or more) that
+ *  sit on at least one other page, longest first; a masked word shows as "[place]".
+ *  Used by the editor badge, Plagiarism and Content Quality. */
+export function scoreAgainst(w: string[], others: OtherPage[], maxPassages = 10): AgainstScore {
+    const mine = shingles(w);
+    let sum = 0;
+    let closest = 0;
+    let best: OtherPage | undefined;
+    for (const o of others) {
+        const v = overlap(mine, o.set);
+        sum += v;
+        if (v > closest) { closest = v; best = o; }
+    }
+    const df = new Map<string, number>();
+    for (const o of others) for (const s of o.set) if (mine.has(s)) df.set(s, (df.get(s) ?? 0) + 1);
+    const runs: SharedPassage[] = [];
+    let start = -1;
+    let end = 0;
+    let count = 0;
+    const flush = () => {
+        if (start >= 0) runs.push({ text: w.slice(start, end).map((x) => (x === MASK_TOKEN ? "[place]" : x)).join(" "), count });
+        start = -1;
+    };
+    for (let i = 0; i + SHINGLE <= w.length; i++) {
+        const c = df.get(w.slice(i, i + SHINGLE).join(" ")) ?? 0;
+        if (!c) { flush(); continue; }
+        if (start < 0) { start = i; count = c; } else count = Math.max(count, c);
+        end = i + SHINGLE;
+    }
+    flush();
+    runs.sort((a, b) => b.text.length - a.text.length);
+    return { words: w.length, mean: others.length ? sum / others.length : 0, closest, closestId: best?.id ?? null, closestPath: best?.path, passages: runs.slice(0, maxPassages) };
 }

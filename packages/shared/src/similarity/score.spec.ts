@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_BANDS, bandOf, meanPairwise, scoreCluster, shingles, words, type ScorePage } from "./index";
+import { DEFAULT_BANDS, bandOf, meanPairwise, pageWords, scoreAgainst, scoreCluster, shingles, words, type ScorePage } from "./index";
 
 // The 12-page rotated-variant fixture of similarity.spec.ts, as page text (sections joined
 // into one paragraph, so shingles may span a section boundary).
@@ -82,5 +82,22 @@ describe("scoreCluster", () => {
         expect(bandOf(0.37, 105)).toBe("amber");
         expect(bandOf(0.51, 400)).toBe("red");
         expect(bandOf(0.1, 49)).toBe("red");
+    });
+});
+
+describe("scoreAgainst", () => {
+    it("gives a page the same mean and closest as the cluster scorer, and lists shared runs", async () => {
+        const base = "we repair every kind of roof damage quickly and keep your family dry";
+        const pages = [0, 1, 2, 3].map((i) => ({ id: `p${i}`, text: `<p>${base}</p><p>crew ${i} covers the ${["north", "south", "east", "west"][i]} side of the county with its own long local stories</p>`, maskTerms: [] as string[] }));
+        const { perPage } = await scoreCluster(pages);
+        const others = pages.slice(1).map((p) => ({ id: p.id, set: shingles(pageWords(p.text)) }));
+        const a = scoreAgainst(pageWords(pages[0].text), others);
+        expect(a.mean).toBeCloseTo(perPage[0].mean, 12);
+        expect(a.closest).toBeCloseTo(perPage[0].closest, 12);
+        expect(a.passages[0].text).toContain("we repair every kind of roof damage");
+        expect(a.passages[0].count).toBe(3);
+        // rewriting the shared sentence drops it
+        const edited = scoreAgainst(pageWords("<p>an estimator walks the ridge line first then photographs each slope for the owner</p><p>crew 0 covers the north side of the county with its own long local stories</p>"), others);
+        expect(edited.mean).toBeLessThan(a.mean);
     });
 });
