@@ -139,21 +139,21 @@ export function buildJsonLd(specs: StructuredDataSpec[]): Record<string, unknown
 }
 
 /** Entry-level keys that are metadata/SEO config, never page body content. */
-const META_KEYS = new Set([
+export const META_KEYS = new Set([
     "title", "slug", "summary", "excerpt", "metatitle", "metadescription",
     "focuskeyword", "canonical", "robots", "jsonld", "jsonldtype", "wordcount",
     "readingtime", "status", "scheduledat", "ogimage", "og_image", "ogtitle",
     "ogdescription", "locale", "author", "publishedat",
 ]);
 
-const isHtml = (s: string) => /<[a-z][\s\S]*>/i.test(s);
+export const isHtml = (s: string) => /<[a-z][\s\S]*>/i.test(s);
 /** A real image URL or path: one token that starts like a URL/path and either ends
  *  in an image extension or sits under a media folder. Plain text that merely starts
  *  with "Image" or "Media" ("Media coverage of…") is not an image. */
 export const isImageUrl = (s: string) =>
     /^(https?:\/\/|\/|data:image\/)\S+$/i.test(s) &&
     (/^data:image\//i.test(s) || /\.(jpe?g|png|gif|webp|avif|svg)([?#]|$)/i.test(s) || /\/(images?|media|uploads)\//i.test(s) || /\/\/picsum\.photos\//i.test(s));
-const isUrlOrPath = (s: string) => /^(https?:\/\/|\/|data:|mailto:|tel:|#)/i.test(s) || s.split(/\s+/).length === 1;
+export const isUrlOrPath = (s: string) => /^(https?:\/\/|\/|data:|mailto:|tel:|#)/i.test(s) || s.split(/\s+/).length === 1;
 
 type Acc = {
     html: string[];

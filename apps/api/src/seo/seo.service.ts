@@ -7,7 +7,7 @@ import { KnowledgeService, SEO_LEARN_START, SEO_LEARN_END } from "../knowledge/k
 import { safeFetch } from "../common/ssrf";
 import { CacheService } from "../cache/cache.service";
 import { ContentEntriesService } from "../content/content-entries.service";
-import { entryToCanonicalContent } from "../content/canonical-content";
+import { entryToCanonicalContent, isHtml, isImageUrl, isUrlOrPath, META_KEYS } from "../content/canonical-content";
 import { SitePagesService, absoluteUrl } from "./site-pages.service";
 import { sitemapLastmods, crawlSeeds, mapLimit, parsePsi, pctChange, periods, psiReason, psiUrl, singleFlight, sitemapLocs, speedScore, weightedCtr, weightedPosition, type PsiResult } from "./seo-math";
 import type { LiveFacts } from "./audit/audit-engine";
@@ -97,7 +97,7 @@ export class SeoService {
         return {
             title: typeof d.title === "string" ? d.title : "",
             // Assembled HTML across body + components + sections, so link scanning
-            // sees section content too (apply still edits `data.body` — see below).
+            // sees section content too (apply edits the same fields — see linkInData).
             body: entryToCanonicalContent({ data: d }).html,
             // The SEO panel stores the focus keyword as `focusKeyword`; `keywords` is the
             // legacy comma-list. Use either so the link finder sees the real keyword.
@@ -214,23 +214,65 @@ export class SeoService {
         return { html, ok: false };
     }
 
+    /** Link the first unlinked `anchor` in the same fields, in the same order, that
+     *  entryToCanonicalContent reads. Returns the one top-level field to save, or null. */
+    private linkInData(d: Record<string, unknown>, anchor: string, url: string): { key: string; value: unknown } | null {
+        const fieldOk = (s: string) => !!s.trim() && (isHtml(s.trim()) || (!isImageUrl(s.trim()) && !isUrlOrPath(s.trim())));
+        const walk = (v: unknown, depth: number): unknown => {
+            if (depth > 6 || !v || typeof v !== "object") return undefined;
+            if (Array.isArray(v)) {
+                for (let i = 0; i < v.length; i++) {
+                    const r = walk(v[i], depth + 1);
+                    if (r !== undefined) return v.map((x, j) => (j === i ? r : x));
+                }
+                return undefined;
+            }
+            const o = v as Record<string, unknown>;
+            for (const [k, x] of Object.entries(o)) {
+                if (k.startsWith("__")) continue;
+                if (typeof x === "string") {
+                    if (!fieldOk(x)) continue;
+                    const r = this.insertLink(x, anchor, url);
+                    if (r.ok) return { ...o, [k]: r.html };
+                } else {
+                    const r = walk(x, depth + 1);
+                    if (r !== undefined) return { ...o, [k]: r };
+                }
+            }
+            return undefined;
+        };
+        const keys = ["body", ...Object.keys(d).filter((k) => k !== "body" && !k.startsWith("__") && !META_KEYS.has(k.toLowerCase()))];
+        for (const key of keys) {
+            const v = d[key];
+            if (typeof v === "string") {
+                if (key !== "body" && !isHtml(v.trim())) continue;
+                const r = this.insertLink(v, anchor, url);
+                if (r.ok) return { key, value: r.html };
+            } else {
+                const r = walk(v, 0);
+                if (r !== undefined) return { key, value: r };
+            }
+        }
+        return null;
+    }
+
     async applyInternalLink(
         workspaceId: string,
         userId: string,
         dto: { sourceId: string; targetId: string; anchor: string },
     ) {
-        const [src, tgt] = await Promise.all([
-            this.prisma.contentEntry.findFirst({ where: { id: dto.sourceId, workspaceId }, select: { data: true } }),
-            this.prisma.contentEntry.findFirst({ where: { id: dto.targetId, workspaceId }, select: { slug: true } }),
+        const [src, [tgt]] = await Promise.all([
+            this.prisma.contentEntry.findFirst({ where: { id: dto.sourceId, workspaceId }, select: { data: true, draftData: true } }),
+            this.sitePages.pages(workspaceId, [dto.targetId]),
         ]);
         if (!src) throw new BadRequestException("Source page not found.");
-        if (!tgt?.slug) throw new BadRequestException("Target page not found.");
-        const data = (src.data ?? {}) as Record<string, unknown>;
-        const body = typeof data.body === "string" ? data.body : "";
-        const { html, ok } = this.insertLink(body, dto.anchor, `/${tgt.slug}`);
-        if (!ok) throw new BadRequestException("Couldn't find that phrase to link (the content may have changed).");
-        await this.entries.update(workspaceId, dto.sourceId, { data: { body: html } }, userId);
-        return { ok: true, url: `/${tgt.slug}` };
+        if (!tgt?.path) throw new BadRequestException("Target page not found.");
+        // The editor's working copy: a live page with a pending draft keeps its draft edits.
+        const hit = this.linkInData(((src.draftData ?? src.data) ?? {}) as Record<string, unknown>, dto.anchor, tgt.path);
+        if (!hit) throw new BadRequestException("Couldn't find that phrase to link (the content may have changed).");
+        // update() shallow-merges top-level keys, so the whole changed field goes in.
+        await this.entries.update(workspaceId, dto.sourceId, { data: { [hit.key]: hit.value } }, userId);
+        return { ok: true, url: tgt.path };
     }
 
     // ─── SEO learning memory ────────────────────────────────────────────────
