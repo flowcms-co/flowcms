@@ -23,7 +23,7 @@ import { draftDiff, getPath, pickPaths, setPaths, type FieldChange } from "./dra
 import { eventForStatusChange, type ContentEvent } from "./content-events";
 import { AuditService } from "../audit/audit.service";
 import { currentActor } from "../common/request-context";
-import { apiActorAt } from "../common/token-at";
+import { apiActorAt } from "../common/actor";
 
 /** The content-type columns every entry read needs: identity + the schema JSON,
  *  which carries the page type that `entryPath` uses to build the public path

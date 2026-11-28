@@ -6,7 +6,7 @@ import { RedisService } from "../redis/redis.service";
 import { WebhooksService } from "../webhooks/webhooks.service";
 import { MailService } from "../mail/mail.service";
 import { currentActor } from "../common/request-context";
-import { apiActorAt, type WriteToken } from "../common/token-at";
+import { apiActorAt, type WriteToken } from "../common/actor";
 
 export type AuditEntry = {
     workspaceId: string;
