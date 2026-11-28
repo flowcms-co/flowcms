@@ -76,4 +76,24 @@ describe("applyInternalLink", () => {
         await expect(apply(seo, "t1", "nowhere to be seen")).rejects.toThrow(new BadRequestException("Couldn't find that phrase to link (the content may have changed)."));
         await expect(apply(seo, "nope", "gutter cleaning")).rejects.toThrow("Target page not found.");
     });
+
+    it("never edits plain-text fields, even when they come first", async () => {
+        const { seo, row } = make();
+        row.draftData = {
+            title: "T",
+            sections: [{ __component: "b", heading: "Water damage restoration tips", content: "<p>Call for water damage restoration today.</p>" }],
+            faqs: [{ question: "What does water damage restoration cost?", answer: "<p>water damage restoration costs vary</p>" }],
+        };
+        await apply(seo, "t1", "water damage restoration");
+        expect(row.draftData.sections[0].heading).toBe("Water damage restoration tips");
+        expect(row.draftData.sections[0].content).toContain('<a href="/gutters/exampleton">water damage restoration</a>');
+        expect(row.draftData.faqs[0].question).toBe("What does water damage restoration cost?");
+        expect(row.draftData.faqs[0].answer).toBe("<p>water damage restoration costs vary</p>");
+    });
+
+    it("rejects a phrase that exists only in a plain heading", async () => {
+        const { seo, row } = make();
+        row.draftData = { title: "T", sections: [{ heading: "Water damage restoration tips", content: "<p>Nothing here.</p>" }] };
+        await expect(apply(seo, "t1", "water damage restoration")).rejects.toThrow("Couldn't find that phrase to link");
+    });
 });

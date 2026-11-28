@@ -7,7 +7,7 @@ import { KnowledgeService, SEO_LEARN_START, SEO_LEARN_END } from "../knowledge/k
 import { safeFetch } from "../common/ssrf";
 import { CacheService } from "../cache/cache.service";
 import { ContentEntriesService } from "../content/content-entries.service";
-import { entryToCanonicalContent, isHtml, isImageUrl, isUrlOrPath, META_KEYS } from "../content/canonical-content";
+import { entryToCanonicalContent, isHtml, META_KEYS } from "../content/canonical-content";
 import { SitePagesService, absoluteUrl } from "./site-pages.service";
 import { sitemapLastmods, crawlSeeds, mapLimit, parsePsi, pctChange, periods, psiReason, psiUrl, singleFlight, sitemapLocs, speedScore, weightedCtr, weightedPosition, type PsiResult } from "./seo-math";
 import type { LiveFacts } from "./audit/audit-engine";
@@ -217,7 +217,8 @@ export class SeoService {
     /** Link the first unlinked `anchor` in the same fields, in the same order, that
      *  entryToCanonicalContent reads. Returns the one top-level field to save, or null. */
     private linkInData(d: Record<string, unknown>, anchor: string, url: string): { key: string; value: unknown } | null {
-        const fieldOk = (s: string) => !!s.trim() && (isHtml(s.trim()) || (!isImageUrl(s.trim()) && !isUrlOrPath(s.trim())));
+        // Only strings that are already HTML are edited; plain prose fields are never touched.
+        const fieldOk = (s: string) => isHtml(s.trim());
         const walk = (v: unknown, depth: number): unknown => {
             if (depth > 6 || !v || typeof v !== "object") return undefined;
             if (Array.isArray(v)) {
