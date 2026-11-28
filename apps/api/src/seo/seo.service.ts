@@ -899,7 +899,8 @@ export class SeoService {
         if (!prefix) return { ok: false, message: "Enter an audit fetch prefix to test." };
         const home = `${site.replace(/\/+$/, "")}/`;
         const title = (f: FetchedHtml) => (f.html ? this.parsePage(home, f.html).title : "");
-        const [direct, through] = [await this.fetchHtmlNow(home), await this.fetchHtmlNow(home, undefined, prefix)];
+        // Both through the host gate like any other request to the site (the in-flight cap and the pace apply).
+        const [direct, through] = [await this.fetchHtml(home, { ...stored, prefix: undefined }), await this.fetchHtml(home, { ...stored, prefix })];
         const titlesMatch = direct.status === 200 && through.status === 200 && title(direct) === title(through);
         const message =
             through.status === 404 ? "The site answered 404 through the prefix: the key is wrong, or the prefix is not set up on the site."

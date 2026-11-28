@@ -1,4 +1,5 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, Param, Post, Query, Req, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, ConflictException, Header, StreamableFile, Controller, Get, Param, Post, Query, Req, UseGuards } from "@nestjs/common";
+import { Readable } from "node:stream";
 import { Public } from "../../auth/decorators";
 import { ApiTokenGuard } from "../../content/api-token.guard";
 import { IsArray, IsOptional, IsString } from "class-validator";
@@ -21,6 +22,11 @@ class IgnoreDto {
     @IsString() code!: string;
     @IsOptional() @IsString() entryId?: string;
     @IsOptional() ignore?: boolean;
+}
+
+/** A big string as 64 KB slices, for a stream. */
+function* slices(text: string, size = 65_536) {
+    for (let i = 0; i < text.length; i += size) yield text.slice(i, i + size);
 }
 
 /**
@@ -46,8 +52,11 @@ export class SeoAuditController {
      *  findings plus site-scope (AI readiness, schema, cannibalization, internal
      *  links, Core Web Vitals, Search Console), grouped by type with quick wins. */
     @Get("issues")
-    issues(@CurrentUser() user: AuthUser) {
-        return this.audit.issues(user.workspaceId);
+    @Header("Content-Type", "application/json; charset=utf-8")
+    async issues(@CurrentUser() user: AuthUser) {
+        // At 20,000 pages this is 13 MB of JSON. It is kept as text and streamed in slices: nothing parses or
+        // stringifies it on the request path, and the event loop turns between slices.
+        return new StreamableFile(Readable.from(slices(await this.audit.issuesText(user.workspaceId)), { objectMode: false }));
     }
 
     /** The audit run in progress, if any: one cache read, for a page that is watching a run it did not start. */

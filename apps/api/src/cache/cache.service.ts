@@ -27,6 +27,15 @@ export class CacheService {
         return JSON.parse(e.value) as T;
     }
 
+    /** The stored text as it is, without parsing it (a big value read by a caller that forwards it as text). */
+    async getRaw(key: string): Promise<string | null> {
+        if (this.redis.enabled && this.redis.client) return (await this.redis.client.get(key).catch(() => null)) ?? null;
+        const e = this.mem.get(key);
+        if (!e) return null;
+        if (e.expires < Date.now()) { this.mem.delete(key); return null; }
+        return e.value;
+    }
+
     async set(key: string, value: unknown, ttlSec: number): Promise<void> {
         return this.setRaw(key, JSON.stringify(value), ttlSec);
     }

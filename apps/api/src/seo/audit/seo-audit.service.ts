@@ -53,7 +53,8 @@ const SNAPSHOT_TTL = 24 * 3600;
 const SNAPSHOT_MAX_AGE_MS = 15 * 60_000;
 /** The ledger row as the run reads it up front (no findings: a run never needs them). */
 type Ledger = { id: string; contentHash: string; lastCheckedAt: Date | null; fetchedAt: Date | null; live: unknown; l1Findings?: unknown };
-type Snapshot = { builtAt: number; result: Awaited<ReturnType<SeoAuditService["buildIssueSet"]>> };
+/** The issue set as JSON text (never parsed on the request path) and when its build started. */
+type Snapshot = { builtAt: number; json: string };
 /** Extra passes over pages the site refused (429/5xx) before leaving them for later. */
 const RETRY_ROUNDS = 3;
 
@@ -96,7 +97,10 @@ export class SeoAuditService {
         private readonly license: LicenseService,
     ) {}
 
+    /** The issue set as text; `snapAtKey` holds when it was built, small enough to read on every request. */
     private snapKey(workspaceId: string) { return `seo:issues-snap:${workspaceId}`; }
+    private snapAtKey(workspaceId: string) { return `seo:issues-at:${workspaceId}`; }
+    private readonly memo = new Map<string, Snapshot>(); // the text kept per workspace, set straight from the build
     private staleKey(workspaceId: string) { return `seo:issues-stale:${workspaceId}`; }
     private altKey(workspaceId: string) { return `seo:audit-alt:${workspaceId}`; }
     private runKey(workspaceId: string) { return `seo:audit-run:${workspaceId}`; }
@@ -677,16 +681,44 @@ export class SeoAuditService {
      *  snapshot is served as it is, flagged `stale`, while its replacement builds. The
      *  live run state is laid over it on every read. */
     async issues(workspaceId: string) {
-        const snap = await this.cache.get<Snapshot>(this.snapKey(workspaceId));
+        // For code that reads the groups (jobs, tests): the text is parsed here. The request path uses issuesText and never parses.
+        const text = await this.issuesText(workspaceId);
+        return JSON.parse(text) as Awaited<ReturnType<SeoAuditService["buildIssueSet"]>> & { building?: boolean; stale?: boolean; run?: RunState | null };
+    }
+
+    /** What `GET /seo/scan/issues` answers, as JSON text: the snapshot's text as it is, with the live run state,
+     *  `stale` and `building` laid in front. The snapshot is held in memory per workspace (set by the build) and
+     *  only read as text from the cache after a restart, so a request parses and stringifies nothing big. */
+    async issuesText(workspaceId: string): Promise<string> {
         const run = await this.runState(workspaceId);
+        const snap = await this.snapshot(workspaceId);
         if (!snap) {
             void this.ensureBuild(workspaceId);
-            return { ...buildIssues([], [], null), building: true as const, stale: undefined, run };
+            return JSON.stringify({ run, building: true, ...buildIssues([], [], null) });
         }
         // Older than SNAPSHOT_MAX_AGE counts as stale too: connecting GA4, PageSpeed results and the like show up within minutes.
         const stale = ((await this.cache.get<number>(this.staleKey(workspaceId))) ?? 0) >= snap.builtAt || Date.now() - snap.builtAt > SNAPSHOT_MAX_AGE_MS;
         if (stale) void this.ensureBuild(workspaceId);
-        return { ...snap.result, building: undefined, stale: stale || undefined, run };
+        // The stored text is one object; the overlay goes in front of its keys.
+        return `{"run":${JSON.stringify(run)}${stale ? ',"stale":true' : ""},${snap.json.slice(1)}`;
+    }
+
+    /** The snapshot: from memory when it is the one the cache says is current, else its text from the cache. */
+    private async snapshot(workspaceId: string): Promise<Snapshot | null> {
+        const at = await this.cache.get<number>(this.snapAtKey(workspaceId));
+        if (at == null) return null;
+        const held = this.memo.get(workspaceId);
+        if (held?.builtAt === at) return held;
+        const json = await this.cache.getRaw(this.snapKey(workspaceId));
+        if (json == null) return null;
+        return this.hold(workspaceId, { builtAt: at, json });
+    }
+    private hold(workspaceId: string, snap: Snapshot): Snapshot {
+        this.memo.delete(workspaceId);
+        this.memo.set(workspaceId, snap);
+        // The 13 MB of a big site is kept for a few workspaces only.
+        if (this.memo.size > 4) this.memo.delete(this.memo.keys().next().value!);
+        return snap;
     }
 
     /** Like issues(), but waits for a snapshot to exist (jobs that act on the issue set). */
@@ -725,7 +757,10 @@ export class SeoAuditService {
             const builtAt = Math.max(Date.now(), ((await this.cache.get<number>(this.staleKey(workspaceId))) ?? 0) + 1);
             const result = await this.buildIssueSet(workspaceId);
             // Stringified in slices: at 20,000 pages the snapshot is 13 MB, a 100 ms block for JSON.stringify.
-            await this.cache.setRaw(this.snapKey(workspaceId), await stringifyChunked({ builtAt, result } satisfies Snapshot), SNAPSHOT_TTL);
+            const json = await stringifyChunked(result);
+            await this.cache.setRaw(this.snapKey(workspaceId), json, SNAPSHOT_TTL);
+            await this.cache.set(this.snapAtKey(workspaceId), builtAt, SNAPSHOT_TTL);
+            this.hold(workspaceId, { builtAt, json });
         })()
             .catch((e: unknown) => this.logger.warn(`Issue set build failed for ${workspaceId}: ${e instanceof Error ? e.message : String(e)}`))
             .finally(() => this.builds.delete(workspaceId));

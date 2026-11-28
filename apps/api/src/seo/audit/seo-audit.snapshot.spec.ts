@@ -89,8 +89,8 @@ describe("snapshot age and runs", () => {
     it("a snapshot older than 15 minutes is served flagged stale while it is rebuilt", async () => {
         const { audit, store } = make({ pages: [page("p1", "/a")] });
         await audit.auditWorkspace("w");
-        const key = [...store.keys()].find((k) => k.startsWith("seo:issues-snap:"))!;
-        store.get(key).builtAt = Date.now() - 16 * 60_000;
+        const key = [...store.keys()].find((k) => k.startsWith("seo:issues-at:"))!;
+        store.set(key, Date.now() - 16 * 60_000);
         const build = vi.spyOn(audit as any, "buildIssueSet");
         const served = await audit.issues("w");
         expect(served.stale).toBe(true);
@@ -126,5 +126,39 @@ describe("snapshot age and runs", () => {
         const r = await first;
         expect(r.failed).toBe(0);
         expect(await audit.runState("w")).toBeNull();
+    });
+});
+
+describe("the request path reads text, not objects", () => {
+    it("serves the snapshot text from memory when warm, and from the cache's text when cold, with the overlay in front", async () => {
+        const { audit, store } = make({ pages: [page("p1", "/a"), page("p2", "/b")] });
+        await audit.auditWorkspace("w");
+        const reads = vi.spyOn((audit as any).cache, "getRaw");
+        const warm = JSON.parse(await audit.issuesText("w"));
+        expect(reads).not.toHaveBeenCalled(); // memory, nothing read or parsed
+        expect(warm).toMatchObject({ run: null, counts: { pages: 2 } });
+        expect(warm.stale).toBeUndefined();
+        (audit as any).memo.clear(); // a restart
+        const cold = JSON.parse(await audit.issuesText("w"));
+        expect(reads).toHaveBeenCalledTimes(1);
+        expect(cold).toEqual(warm);
+        // The overlay: a run in progress and a stale mark.
+        store.set("seo:audit-run:w", { done: 1, total: 2, startedAt: "t" });
+        store.set("seo:issues-stale:w", Date.now() + 5);
+        const live = JSON.parse(await audit.issuesText("w"));
+        expect(live).toMatchObject({ run: { done: 1, total: 2 }, stale: true, counts: { pages: 2 } });
+    });
+
+    it("the endpoint streams exactly the text, in slices", async () => {
+        const { SeoAuditController } = await import("./seo-audit.controller");
+        const { audit } = make({ pages: [page("p1", "/a")] });
+        await audit.auditWorkspace("w");
+        const big = JSON.stringify({ run: null, x: "y".repeat(300_000) });
+        vi.spyOn(audit, "issuesText").mockResolvedValue(big);
+        const file = await new SeoAuditController(audit as any, null as any, null as any).issues({ workspaceId: "w" } as any);
+        const parts: Buffer[] = [];
+        for await (const c of file.getStream()) parts.push(Buffer.from(c));
+        expect(parts.length).toBeGreaterThan(3);
+        expect(Buffer.concat(parts).toString()).toBe(big);
     });
 });

@@ -53,4 +53,16 @@ describe("at most 2 requests in flight per host", () => {
         expect(starts).toHaveLength(12);
         for (let i = 3; i < starts.length; i++) expect(starts[i] - starts[i - 3]).toBeGreaterThanOrEqual(900); // never 4 starts inside a second
     }, 15_000);
+
+    it("the fetch prefix Test button goes through the gate too", async () => {
+        const rate = { start: 1000, max: 1000, prefix: "/_audit/abc123" };
+        const sitePages = { siteUrl: async () => "https://x.com", crawlRate: async () => rate };
+        const seo = new SeoService({} as any, null as any, null as any, null as any, { get: async () => null, set: async () => undefined } as any, sitePages as any);
+        vi.mocked(safeFetch).mockImplementation(async () => new Response("<html><head><title>T</title></head></html>", { status: 200, headers: { "content-type": "text/html" } }));
+        const acquire = vi.spyOn(HostGate.prototype, "acquire");
+        const r: any = await seo.testFetchPrefix("w");
+        expect(acquire).toHaveBeenCalledTimes(2); // direct and through the prefix
+        expect(r.ok).toBe(true);
+        acquire.mockRestore();
+    });
 });
