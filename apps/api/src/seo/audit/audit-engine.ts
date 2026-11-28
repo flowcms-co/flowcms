@@ -14,7 +14,7 @@
  */
 
 import type { SeoTask } from "../../ai/model-tiers";
-import { MASK_TOKEN, overlap, shingles, words as sharedWords } from "@flowcms/shared";
+import { MASK_TOKEN, shingles, words as sharedWords } from "@flowcms/shared";
 import { SEO_CODES, lookupCode, codesForTask, type Severity } from "./seo-codes";
 
 export interface Finding {

@@ -49,6 +49,8 @@ const PER_SOURCE = 5;
 const PER_SOURCE_STRUCTURAL = 50;
 const MAX_TOTAL = 2000;
 const WEIGHT: Record<LinkKind, number> = { "to-hub": 0, hub: 1, sibling: 2, phrase: 3 };
+/** Time slice: a long pass hands the event loop back after this many milliseconds. */
+const SLICE_MS = 15;
 const PHRASE_RANK: Record<PhraseKind, number> = { keyword: 0, title: 1, phrase: 2 };
 
 export const norm = (p: string) => (p.replace(/[?#].*$/, "").replace(/(.)\/+$/, "$1") || "/").toLowerCase();
@@ -74,8 +76,9 @@ export function linkedPaths(htmls: string[], siteHost?: string | null): Set<stri
 }
 
 /** Pages scanned between two yields to the event loop, so a big site never blocks other requests. */
-const YIELD_EVERY = 10;
 const tick = () => new Promise<void>((r) => setImmediate(r));
+/** A yield that costs nothing until SLICE_MS have passed since the last one. */
+const slicer = () => { let at = Date.now(); return async () => { if (Date.now() - at >= SLICE_MS) { await tick(); at = Date.now(); } }; };
 
 export async function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOptions = {}): Promise<{ opportunities: LinkOpportunity[]; orphans: Orphan[]; unchecked: number; pages: number; total: number; hidden: HiddenLink[] }> {
     const targets = buildLinkTargets(pages, opts.impressions ?? new Map(), opts.never ?? {});
@@ -87,8 +90,9 @@ export async function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOpt
     const htmlOf = new Map<string, string[]>();
     // A page's known outbound links: its CMS text plus what its crawled HTML really links to.
     const linksOf = new Map<string, Set<string>>();
-    for (const [i, p] of pages.entries()) {
-        if (i % YIELD_EVERY === YIELD_EVERY - 1) await tick();
+    const slice = slicer();
+    for (const p of pages) {
+        await slice();
         const h = linkableHtml(p.data);
         htmlOf.set(p.id, h);
         linksOf.set(p.id, new Set([...linkedPaths(h, opts.siteHost), ...(rendered.get(norm(p.path)) ?? [])]));
@@ -115,6 +119,7 @@ export async function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOpt
     // Phrase index: lowercase word sequence -> the targets that use it.
     const index = new Map<string, { t: LinkTarget; kind: PhraseKind }[]>();
     for (const t of targets) {
+        await slice();
         for (const ph of t.phrases) {
             const key = words(ph.text).map((x) => x.w).join(" ");
             (index.get(key) ?? index.set(key, []).get(key)!).push({ t, kind: ph.kind });
@@ -124,9 +129,18 @@ export async function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOpt
     const opps: LinkOpportunity[] = [];
     const paired = new Set<string>();
     const title = new Map(pages.map((p) => [p.id, p.title]));
-    let scanned = 0;
+    // Best first. Worked out once per opportunity, not on every comparison.
+    const imp = (o: LinkOpportunity) => byId.get(o.targetId)?.impressions ?? 0;
+    const order = (list: LinkOpportunity[]) => {
+        const keyed = list.map((o) => ({ o, w: WEIGHT[o.kind], a: o.anchor.length, i: imp(o), k: o.sourceId + o.targetId }));
+        keyed.sort((a, b) => a.w - b.w || b.a - a.a || b.i - a.i || (a.k < b.k ? -1 : a.k > b.k ? 1 : 0));
+        return keyed.map((x) => x.o);
+    };
+    const perPage = opts.maxLinks ?? PER_SOURCE;
+    const isStructural = (o: LinkOpportunity) => o.kind === "hub" || o.kind === "to-hub";
     for (const p of pages) {
-        if (++scanned % YIELD_EVERY === 0) await tick();
+        await slice();
+        const firstOfPage = opps.length;
         const linked = linksOf.get(p.id)!;
         const used = new Set<string>();
         for (const html of htmlOf.get(p.id)!) {
@@ -176,6 +190,14 @@ export async function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOpt
                 });
             }
         }
+        // Only a page's best few can survive the per-page caps below, so the rest are dropped now
+        // (the same total order, so the same survivors). Not with dismissed pairs: a dismissal
+        // removes an opportunity and the next one takes its place.
+        if (!opts.dismissed?.size && opps.length - firstOfPage > perPage) {
+            const mine = order(opps.splice(firstOfPage));
+            let plain = 0, structural = 0;
+            for (const o of mine) if (isStructural(o) ? structural++ < PER_SOURCE_STRUCTURAL : plain++ < perPage) opps.push(o);
+        }
     }
 
     // Structural links with no phrase on the page: the page needs the link added by hand.
@@ -207,15 +229,16 @@ export async function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOpt
     }
 
     // Best first, then the per-page and overall caps.
-    const imp = (o: LinkOpportunity) => byId.get(o.targetId)?.impressions ?? 0;
-    opps.sort((a, b) => WEIGHT[a.kind] - WEIGHT[b.kind] || b.anchor.length - a.anchor.length || imp(b) - imp(a) || (a.sourceId + a.targetId < b.sourceId + b.targetId ? -1 : 1));
+    const sorted = order(opps);
+    opps.length = 0;
+    for (const o of sorted) opps.push(o);
     const perSource = new Map<string, number>();
     const limited: LinkOpportunity[] = [];
     for (const o of opps) {
-        const structural = o.kind === "hub" || o.kind === "to-hub";
+        const structural = isStructural(o);
         const key = `${o.sourceId}|${structural}`;
         const n = perSource.get(key) ?? 0;
-        if (n >= (structural ? PER_SOURCE_STRUCTURAL : opts.maxLinks ?? PER_SOURCE)) continue;
+        if (n >= (structural ? PER_SOURCE_STRUCTURAL : perPage)) continue;
         perSource.set(key, n + 1);
         limited.push(o);
         if (limited.length >= MAX_TOTAL) break;

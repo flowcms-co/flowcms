@@ -73,7 +73,7 @@ export async function buildClustersAsync(entries: EntryRow[], refs: Map<string, 
 export function buildClusters(entries: EntryRow[], refs: Map<string, RefRow>, rule: RuleLike): ClusterInput[];
 /** Group only: each cluster with its entries, the pages not built yet. */
 export function buildClusters(entries: EntryRow[], refs: Map<string, RefRow>, rule: RuleLike, groupOnly: true): (Omit<ClusterInput, "pages"> & { rows: EntryRow[] })[];
-export function buildClusters(entries: EntryRow[], refs: Map<string, RefRow>, rule: RuleLike, groupOnly = false): any[] {
+export function buildClusters(entries: EntryRow[], refs: Map<string, RefRow>, rule: RuleLike, groupOnly = false): (ClusterInput | (Omit<ClusterInput, "pages"> & { rows: EntryRow[] }))[] {
     const groups = new Map<string, EntryRow[]>();
     for (const e of entries) {
         if (rule.pathPrefix && !e.path.startsWith(rule.pathPrefix)) continue;
@@ -82,7 +82,7 @@ export function buildClusters(entries: EntryRow[], refs: Map<string, RefRow>, ru
         if (!key) continue;
         (groups.get(key) ?? groups.set(key, []).get(key)!).push(e);
     }
-    const out: any[] = [];
+    const out: (ClusterInput | (Omit<ClusterInput, "pages"> & { rows: EntryRow[] }))[] = [];
     for (const [key, es] of groups) {
         if (es.length < 2) continue;
         const hub = rule.groupByField ? refs.get(key) : undefined;
