@@ -55,12 +55,12 @@ class FetchPrefixDto {
 
 const trimmed = ({ value }: { value: unknown }) => (typeof value === "string" ? value.trim() : value);
 
-class BulkLink {
+export class BulkLink {
     @IsString() @MaxLength(64) targetId!: string;
     @Transform(trimmed) @IsString() @IsNotEmpty() @MaxLength(200) anchor!: string;
 }
 
-class ApplyLinksDto {
+export class ApplyLinksDto {
     @IsString() @MaxLength(64) sourceId!: string;
     @IsArray() @ArrayMaxSize(500) @ValidateNested({ each: true }) @Type(() => BulkLink) links!: BulkLink[];
 }
@@ -78,7 +78,7 @@ class LinkSettingsDto {
     @IsArray() @ArrayMaxSize(500) @IsString({ each: true }) neverPaths!: string[];
 }
 
-class ApplyLinkDto {
+export class ApplyLinkDto {
     @IsString() @MaxLength(64) sourceId!: string;
     @IsString() @MaxLength(64) targetId!: string;
     @Transform(trimmed) @IsString() @IsNotEmpty() @MaxLength(200) anchor!: string;
