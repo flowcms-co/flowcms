@@ -173,8 +173,14 @@ describe("priority, stripping and history", () => {
 
     it("strips worst pages and passages for a workspace without the feature", async () => {
         const result = { clusters: [{ key: "A", meanPairwise: 0.4, worst: [{ id: "p" }], topPassages: [{ text: "t", count: 2 }] }] };
-        const prisma: any = { similarityReport: { findMany: async () => [{ ruleKey: "k", createdAt: new Date(0), result }] } };
+        const reports = [{ ruleKey: "k", createdAt: new Date(0), result }, { ruleKey: "gone", createdAt: new Date(0), result }];
+        const prisma: any = {
+            similarityRule: { findMany: async () => [{ key: "k" }] },
+            similarityReport: { findMany: async ({ where }: any) => reports.filter((r) => where.ruleKey.in.includes(r.ruleKey)) },
+        };
         const svc = new SimilarityService(prisma, noSeo);
+        // a deleted rule's report stays out
+        expect((await svc.latest("w", true)).reports.map((r: any) => r.ruleKey)).toEqual(["k"]);
         const community = (await svc.latest("w", false)).reports[0].result as any;
         expect(community.clusters[0]).toEqual({ key: "A", meanPairwise: 0.4 });
         expect(((await svc.latest("w", true)).reports[0].result as any).clusters[0].worst).toHaveLength(1);
