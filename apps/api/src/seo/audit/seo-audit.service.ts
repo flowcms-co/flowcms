@@ -31,7 +31,7 @@ import { buildIssues, type Coverage, type IssuePage, type PageRow, type SiteFind
 import { SeoService } from "../seo.service";
 import { AssetsService } from "../../assets/assets.service";
 import { SimilarityService, type AuditCluster } from "../similarity/similarity.service";
-import { runHeavy } from "./audit-heavy";
+import { openHeavy, type Heavy } from "./audit-heavy";
 
 /** Synthetic task scope for a full-page L1 audit row. */
 const PAGE = "page";
@@ -622,6 +622,15 @@ export class SeoAuditService {
     }
 
     private async buildIssueSet(workspaceId: string) {
+        const heavy = openHeavy();
+        try {
+            return await this.composeIssueSet(workspaceId, heavy);
+        } finally {
+            heavy.close();
+        }
+    }
+
+    private async composeIssueSet(workspaceId: string, heavy: Heavy) {
         const [rows, score, crawl, vitals, cannib, links, summary, ws] = await Promise.all([
             this.list(workspaceId),
             this.seo.score(workspaceId).catch(() => ({ score: null as number | null })),
@@ -717,7 +726,7 @@ export class SeoAuditService {
         // --- similarity clusters (the workspace's rules over these pages): location
         // variants by design. Their pages get one cluster finding below, and are never
         // a cannibalization pair of each other ---
-        const clusters: AuditCluster[] = await this.similarity.forAudit(workspaceId, indexable).catch((e: unknown) => {
+        const clusters: AuditCluster[] = await this.similarity.forAudit(workspaceId, indexable, { score: (pages, bands) => heavy.call("score", { pages, bands }) }).catch((e: unknown) => {
             // Degrade to per-page duplicate checks, but leave a trace of why.
             this.logger.warn(`Similarity clusters unavailable for ${workspaceId}: ${e instanceof Error ? e.message : String(e)}`);
             return [];
@@ -796,7 +805,7 @@ export class SeoAuditService {
         const by: Coverage["by"] = impressions.size ? "impressions" : "recency";
         const metaById0 = new Map(entryMeta.map((e) => [e.id, e]));
         const dupSet = rankPages(indexable, impressions).slice(0, DUPLICATES_CAP).map((p) => metaById0.get(p.id)!);
-        const heavy = await runHeavy({
+        const heavied = await heavy.call("titlesAndDups", {
             titles: entryMeta.map((e) => ({ id: e.id, title: e.title, url: e.url ?? undefined, mask: maskOf.get(e.id), groups: groupsOf.get(e.id) })),
             dups: dupSet.map((e) => ({ id: e.id, title: e.title, url: e.url ?? undefined, text: e.text })),
             inCluster: [...inCluster],
@@ -831,7 +840,7 @@ export class SeoAuditService {
             addConflict(kw, grp.map((g) => ({ id: g.id, url: g.url, title: g.title })));
         }
         // Fall back to title-overlap when no focus keyword is set.
-        for (const c of heavy.clusters) {
+        for (const c of heavied.clusters) {
             if (seenKw.has(c.keyword)) continue;
             addConflict(c.keyword, c.ids.map((id) => { const e = metaById0.get(id)!; return { id, url: e.url ?? null, title: e.title }; }));
         }
@@ -921,7 +930,7 @@ export class SeoAuditService {
             };
         });
         if (clusterPages.length) push(this.siteFinding("SIMILARITY_CLUSTER", { values: { kw: `Pages in ${clusterPages.length} cluster${clusterPages.length === 1 ? "" : "s"}` }, count: clusterPages.length, pages: clusterPages }));
-        const dups = heavy.dups;
+        const dups = heavied.dups;
         if (dups.length) {
             const pages: IssuePage[] = dups.map((d) => ({
                 id: d.id, url: d.url ?? null, title: d.title,

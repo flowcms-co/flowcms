@@ -74,7 +74,7 @@ export function linkedPaths(htmls: string[], siteHost?: string | null): Set<stri
 }
 
 /** Pages scanned between two yields to the event loop, so a big site never blocks other requests. */
-const YIELD_EVERY = 50;
+const YIELD_EVERY = 10;
 const tick = () => new Promise<void>((r) => setImmediate(r));
 
 export async function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOptions = {}): Promise<{ opportunities: LinkOpportunity[]; orphans: Orphan[]; unchecked: number; pages: number; total: number; hidden: HiddenLink[] }> {
