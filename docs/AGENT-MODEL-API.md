@@ -67,12 +67,36 @@ A type whose apiId is `model` can't be reached at `/agent/:type`, since
   of an entry count, because its values live inside those types' entries.
   Deleting a type reports `entriesDeleted`.
 - **Audit.** Writes record the same `model.create`, `model.update` and
-  `model.delete` events as Studio, with the token named as the actor and
+  `model.delete` events as Studio, with the token as the actor (see below) and
   `metadata.via = "agent"`.
 - **Events.** Studio fires no webhook or realtime event for model changes, and
   neither does this API. An open Schema Builder shows the change after a reload.
   The REST delivery API reads the model on every request; the GraphQL schema
   refreshes within 30 seconds, the same as after a Studio edit.
+
+## How a token's changes are named
+
+Everything a token does is shown as **Flow Agent · token name** with the agent
+picture, including history written before this naming. Plain **Flow Agent** means
+the token is not known, or an entry was created through a token and no person is
+set as its author. Stored rows keep `token name (API token)`; the name is applied
+when they are read.
+
+Scripts should read the kind, not the name. A kind is `user`, `agent` or `system`.
+
+| Where | Name | Kind and token id |
+|---|---|---|
+| `GET /api/agent/activity` | `actor.name` | `actor.kind`, `actor.tokenName`, `tokenId` |
+| `GET /api/agent/:type/:id/versions` | `author` | `authorKind` (versions keep no token id) |
+| `GET /api/agent/:type/:id/reviews` | `history[].actor` | `history[].actorKind`, `history[].tokenId` |
+| `GET /api/agent/:type` | `author.name` | `author.kind` |
+| Media routes and `media.*` webhooks | `uploadedBy` | `uploadedByKind` |
+| `activity.alert` webhook | `actor` | `actorKind`, `tokenId` |
+| Activity export (CSV, JSON) | `actor` | CSV: `actorKind`, `tokenId` (last two columns). JSON: `actor.kind`, `tokenId` |
+
+A review made through a token still counts as the review of the person who
+created the token, and the reviews list shows that person. The activity log, the
+sign-off log, the dashboard and notifications name the agent.
 
 ## Example: add a repeatable image field to a component
 
