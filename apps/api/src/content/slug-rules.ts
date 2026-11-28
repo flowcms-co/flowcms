@@ -3,7 +3,6 @@ import { BadRequestException } from "@nestjs/common";
 /** Reject only clearly broken slugs. Case is left alone and "/" is allowed
  *  (agent scripts send nested slugs); ".." is not. */
 export function assertValidSlug(slug: string): void {
-    // eslint-disable-next-line no-control-regex
     if (!slug.trim() || slug.length > 200 || /[\s?#\\<>\u0000-\u001f\u007f]/.test(slug) || slug.includes("..")) {
         throw new BadRequestException("That slug isn't valid: use 1 to 200 characters, with no spaces, ?, #, \\, .., < or >.");
     }
