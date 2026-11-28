@@ -113,7 +113,7 @@ const SummaryCard = ({ children }: { children: React.ReactNode }) => (
 
 // ─── 1. Internal linking ─────────────────────────────────────────────────────
 export function InternalLinkingPanel({ groups, onLinks, onIgnore }: PanelProps) {
-    const few = groups.find((g) => g.key === "INTERNAL_LINKS_FEW") ?? groups[0];
+    const few = groups.find((g) => g.key === "INTERNAL_LINK_OPP") ?? groups[0];
     // Only surface pages we actually have link suggestions for (hide "0 suggested links").
     const pages = useMemo(() => (few?.pages ?? []).filter((p) => (p.suggested ?? 0) > 0).slice().sort((a, b) => ({ high: 0, med: 1, low: 2 }[prioOf(a)] - { high: 0, med: 1, low: 2 }[prioOf(b)])), [few]);
     const counts = { high: pages.filter((p) => prioOf(p) === "high").length, med: pages.filter((p) => prioOf(p) === "med").length, low: pages.filter((p) => prioOf(p) === "low").length };

@@ -30,10 +30,11 @@ function make() {
     const liveBefore = JSON.stringify(row.data);
     const prisma = { contentEntry: { findFirst: async () => ({ data: row.data, draftData: row.draftData }) } };
     // Mirrors ContentEntriesService.update for a published entry: shallow merge into the draft.
-    const entries = { update: async (_w: string, _id: string, dto: any) => { row.draftData = { ...(row.draftData ?? row.data), ...dto.data }; } };
+    const saves: any[] = [];
+    const entries = { update: async (_w: string, _id: string, dto: any) => { saves.push(dto); row.draftData = { ...(row.draftData ?? row.data), ...dto.data }; } };
     const sitePages = { pages: async (_w: string, ids: string[]) => ids.filter((i) => PATHS[i]).map((i) => ({ id: i, path: PATHS[i] })) };
     const seo = new SeoService(prisma as any, null as any, null as any, entries as any, null as any, sitePages as any);
-    return { seo, row, liveBefore };
+    return { seo, row, liveBefore, saves };
 }
 const apply = (seo: SeoService, targetId: string, anchor: string) => seo.applyInternalLink("w", "u", { sourceId: "s", targetId, anchor });
 
@@ -69,6 +70,28 @@ describe("applyInternalLink", () => {
         const all = JSON.stringify(row.draftData);
         for (const p of Object.values(PATHS)) expect(all).toContain(`href=\\"${p}\\"`);
         expect(row.draftData.introText).toBe(DRAFT.introText);
+    });
+
+    it("applies 5 links to one page in ONE draft save, keeps all 5, writes draftData only", async () => {
+        const { seo, row, liveBefore, saves } = make();
+        const r = await seo.applyInternalLinks("w", "u", {
+            sourceId: "s",
+            links: [["t1", "gutter cleaning"], ["t2", "storm damage"], ["t3", "chimney flashing"], ["t4", "skylight sealing"], ["t5", "attic insulation"]].map(([targetId, anchor]) => ({ targetId, anchor })),
+        });
+        expect(saves).toHaveLength(1);
+        expect(r).toMatchObject({ ok: true, applied: 5, failed: [] });
+        const all = JSON.stringify(row.draftData);
+        for (const p of Object.values(PATHS)) expect(all).toContain(`href=\\"${p}\\"`);
+        expect(Object.keys(saves[0].data).sort()).toEqual(["faqs", "sections"]);
+        expect(JSON.stringify(row.data)).toBe(liveBefore);
+    });
+
+    it("applies the links it can and reports the rest, still in one save", async () => {
+        const { seo, saves } = make();
+        const r = await seo.applyInternalLinks("w", "u", { sourceId: "s", links: [{ targetId: "t1", anchor: "gutter cleaning" }, { targetId: "t2", anchor: "nowhere to be seen" }, { targetId: "nope", anchor: "storm damage" }] });
+        expect(saves).toHaveLength(1);
+        expect(r.applied).toBe(1);
+        expect(r.failed).toEqual([{ targetId: "nope", anchor: "storm damage" }, { targetId: "t2", anchor: "nowhere to be seen" }]);
     });
 
     it("keeps the old error when the phrase is not found", async () => {

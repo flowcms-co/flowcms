@@ -142,7 +142,7 @@ describe("rows from before", () => {
         expect(before.groups.flatMap((g) => g.pages).some((p) => !p.url && !p.title)).toBe(false);
         await audit.auditWorkspace("w");
         expect(ledger.map((r) => r.target)).toEqual(["p1"]);
-        expect(ledger[0].contentHash).toMatch(/^r2:/);
+        expect(ledger[0].contentHash).toMatch(/^r3:/);
     });
 
     it("while a run is in progress, reports N of M and shows only rows already re-checked", async () => {

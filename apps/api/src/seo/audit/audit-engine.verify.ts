@@ -61,7 +61,7 @@ assert(codes.includes("CWV_CLS_POOR"), "poor CLS detected");
 assert(codes.includes("H1_MULTIPLE"), "multiple H1 detected");
 assert(codes.includes("HEADING_SKIP"), "heading skip detected");
 assert(codes.includes("THIN_CONTENT"), "thin content detected");
-assert(codes.includes("INTERNAL_LINKS_FEW"), "few internal links detected");
+assert(!codes.includes("INTERNAL_LINKS_FEW"), "link count alone is never an issue");
 assert(codes.includes("TECH_REDIRECT_CHAIN"), "redirect chain detected");
 assert(codes.includes("TECH_CANONICAL_MISSING"), "missing canonical detected");
 

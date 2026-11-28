@@ -5,7 +5,7 @@ import { Dialog, Transition } from "@headlessui/react";
 import Icon from "@/components/ui/Icon";
 import { api, ApiError } from "@/lib/api";
 
-type Opportunity = { sourceId: string; sourceTitle: string; targetId: string; targetTitle: string; targetUrl: string; anchor: string; snippet: string };
+type Opportunity = { sourceId: string; sourceTitle: string; targetId: string; targetTitle: string; targetUrl: string; anchor: string; snippet: string; kind?: string };
 
 /**
  * In-place internal-linking: discovers contextual opportunities (a page mentions
@@ -26,7 +26,8 @@ const InternalLinksModal = ({ open, onClose, onApplied }: { open: boolean; onClo
         setError(null);
         setDone(new Set());
         api<{ opportunities: Opportunity[] }>("/seo/internal-links")
-            .then((d) => setOpps(d.opportunities ?? []))
+            // Links with no phrase on the page are added by hand, so only anchored ones are offered here.
+            .then((d) => setOpps((d.opportunities ?? []).filter((o) => o.anchor)))
             .catch(() => setError("Couldn't load internal-link opportunities."))
             .finally(() => setLoading(false));
     }, [open]);
@@ -68,10 +69,10 @@ const InternalLinksModal = ({ open, onClose, onApplied }: { open: boolean; onClo
                             <Dialog.Panel className="w-full max-w-2xl rounded-3xl bg-white p-7 shadow-[0_1.25rem_3rem_rgba(26,26,46,0.18)] dark:bg-dark-1">
                                 <div className="mb-1 flex items-center gap-2">
                                     <Icon className="h-5 w-5 fill-primary" name="external" />
-                                    <Dialog.Title className="text-h5 text-black dark:text-white">Internal linking opportunities</Dialog.Title>
+                                    <Dialog.Title className="text-h5 text-black dark:text-white">Link opportunities</Dialog.Title>
                                 </div>
                                 <p className="mb-4 text-caption-2 text-grey">
-                                    Each page below mentions another page&rsquo;s topic without linking to it. Adding the link passes authority and helps both pages rank. Applying saves a version of the source page.
+                                    Each page below names another page&rsquo;s topic, or should link to its hub or sub-page, without a link. Adding the link passes authority and helps both pages rank. Applying saves a version of the source page.
                                 </p>
 
                                 {loading && (

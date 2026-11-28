@@ -1,5 +1,7 @@
 import { isNoindex } from "./similarity/similarity.service";
 
+export { isNoindex };
+
 /** Where a phrase came from, best first: the focus keyword, the title, the editor's own "Link phrases". */
 export type PhraseKind = "keyword" | "title" | "phrase";
 export type LinkTarget = { id: string; path: string; title: string; impressions: number; phrases: { text: string; kind: PhraseKind }[] };

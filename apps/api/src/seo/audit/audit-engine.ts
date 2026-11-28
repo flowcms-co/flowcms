@@ -174,7 +174,6 @@ export function detectOnPage(p: PageInput): Finding[] {
     }
     const wc = p.wordCount ?? words(p.bodyText);
     if (wc > 0 && wc < 300) out.push(mk("THIN_CONTENT", { words: wc }));
-    if (p.internalLinkCount !== undefined && p.internalLinkCount < 2) out.push(mk("INTERNAL_LINKS_FEW", { count: p.internalLinkCount }));
     if (p.internalNofollow) out.push(mk("LINK_INTERNAL_NOFOLLOW", { count: p.internalNofollow }));
     if (p.bodyText && wc >= 40) {
         const ease = fleschReadingEase(p.bodyText);

@@ -102,9 +102,15 @@ export class SeoJobHandlers implements OnModuleInit {
         const site = await this.sitePages.siteUrl(job.workspaceId);
         const canonPages = site ? (canon?.pages ?? []).filter((p) => p.id && p.url) : [];
         const noindexPages = (noindex?.pages ?? []).filter((p) => p.id);
-        const linkOps = links ? (await this.seo.internalLinks(job.workspaceId)).opportunities : [];
+        // Only links with a phrase on the page can be applied; one save per page however many links it gets.
+        const linkOps: [string, { targetId: string; anchor: string }[]][] = [];
+        if (links) {
+            const bySource = new Map<string, { targetId: string; anchor: string }[]>();
+            for (const o of (await this.seo.internalLinks(job.workspaceId)).opportunities) if (o.anchor) bySource.set(o.sourceId, [...(bySource.get(o.sourceId) ?? []), o]);
+            linkOps.push(...bySource);
+        }
 
-        await helpers.setTotal(canonPages.length + noindexPages.length + linkOps.length);
+        await helpers.setTotal(canonPages.length + noindexPages.length + linkOps.reduce((n, [, o]) => n + o.length, 0));
         let done = 0;
         let failed = 0;
         const bump = async () => helpers.progress(done, failed);
@@ -123,9 +129,9 @@ export class SeoJobHandlers implements OnModuleInit {
             } catch { failed++; }
             await bump();
         }
-        for (const o of linkOps) {
-            try { await this.seo.applyInternalLink(job.workspaceId, job.userId, { sourceId: o.sourceId, targetId: o.targetId, anchor: o.anchor }); done++; }
-            catch { failed++; }
+        for (const [sourceId, ops] of linkOps) {
+            try { const r = await this.seo.applyInternalLinks(job.workspaceId, job.userId, { sourceId, links: ops }); done += r.applied; failed += ops.length - r.applied; }
+            catch { failed += ops.length; }
             await bump();
         }
         return { summary: `Applied ${done} safe fix${done === 1 ? "" : "es"}${failed ? ` (${failed} failed)` : ""}` };

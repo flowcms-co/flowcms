@@ -1,17 +1,17 @@
 import { BadRequestException, Injectable, Logger } from "@nestjs/common";
 import { IntegrationType } from "@flowcms/db";
-import { decryptSecret, encryptSecret, stripTags } from "@flowcms/shared";
+import { decryptSecret, encryptSecret } from "@flowcms/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AiService } from "../ai/ai.service";
 import { KnowledgeService, SEO_LEARN_START, SEO_LEARN_END } from "../knowledge/knowledge.service";
 import { safeFetch } from "../common/ssrf";
 import { CacheService } from "../cache/cache.service";
 import { ContentEntriesService } from "../content/content-entries.service";
-import { entryToCanonicalContent, isHtml, META_KEYS } from "../content/canonical-content";
 import { SitePagesService, absoluteUrl } from "./site-pages.service";
 import { sitemapLastmods, crawlSeeds, mapLimit, parsePsi, pctChange, periods, psiReason, psiUrl, singleFlight, sitemapLocs, speedScore, weightedCtr, weightedPosition, type PsiResult } from "./seo-math";
 import type { LiveFacts } from "./audit/audit-engine";
-import { rankPages } from "./site-pages.service";
+import { findLinkOpportunities } from "./link-opportunities";
+import { linkMany, type LinkRequest } from "./link-edit";
 import { buildLinkTargets, type LinkTarget } from "./link-targets";
 import { HostGate, DEFAULT_RATE, fetchTarget, politeRequest, rateLimitOf, realUrl, retryAfterMs, type Rate, type RateLimit } from "./polite";
 import { navHrefs, rankSignal, toPaths } from "./audit/indexing";
@@ -23,18 +23,6 @@ export const CRAWLER_UA = "FlowCMS-SEO-Auditor/1.0 (+https://flowcms.co)";
 /** Splits the packed "querypage" dimensionValue. */
 const PAIR_SEP = String.fromCharCode(1);
 
-/** Escape a string for safe literal use inside a RegExp. */
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-type LinkOpportunity = {
-    sourceId: string;
-    sourceTitle: string;
-    targetId: string;
-    targetTitle: string;
-    targetUrl: string;
-    anchor: string;
-    snippet: string;
-};
 
 type ConnectorProvider = "pagespeed" | "keyword_data" | "aeo_analytics" | "backlinks";
 
@@ -74,8 +62,6 @@ export class SeoService {
     // one per second per host by default, held back when the host answers 429/503.
     // ponytail: per-process, like the flight above.
     private readonly gate = new HostGate();
-    /** Pages a capped pairwise check looks at (internal links). */
-    static readonly LINKS_CAP = 500;
     private readonly psiRunning = new Set<string>();
 
     constructor(
@@ -86,25 +72,6 @@ export class SeoService {
         private readonly cache: CacheService,
         private readonly sitePages: SitePagesService,
     ) {}
-
-    // ─── Internal linking ───────────────────────────────────────────────────
-    // Scan published managed entries and surface where one page mentions another
-    // page's topic (its title/keyword) without already linking to it. Matching is
-    // deterministic phrase-matching; the apply edits the source entry's body and
-    // goes through the normal update path (validation + versioning + webhooks).
-
-    private bodyOf(e: { data: unknown }) {
-        const d = (e.data ?? {}) as Record<string, unknown>;
-        return {
-            title: typeof d.title === "string" ? d.title : "",
-            // Assembled HTML across body + components + sections, so link scanning
-            // sees section content too (apply edits the same fields — see linkInData).
-            body: entryToCanonicalContent({ data: d }).html,
-            // The SEO panel stores the focus keyword as `focusKeyword`; `keywords` is the
-            // legacy comma-list. Use either so the link finder sees the real keyword.
-            keywords: [typeof d.keywords === "string" ? d.keywords : "", typeof d.focusKeyword === "string" ? d.focusKeyword : ""].filter(Boolean).join(", "),
-        };
-    }
 
     /** Search Console impressions by site path, for choosing which pages a capped
      *  check covers. Empty when Search Console has no page data. */
@@ -125,162 +92,62 @@ export class SeoService {
         return buildLinkTargets(pages, impressions);
     }
 
-    async internalLinks(workspaceId: string): Promise<{ opportunities: LinkOpportunity[]; pages: number; total: number }> {
-        // Pages only, at their real site paths (entryPath), so a link that already
-        // exists is recognised and the suggested URL is one the site serves.
-        // ponytail: pairwise phrase matching, so capped; index phrases if more are needed.
-        // The pages checked are the ones that matter most (most impressions, else
-        // newest), and the result says how many of the total were covered.
-        const all = await this.sitePages.pages(workspaceId);
-        const entries = rankPages(all, await this.impressionsByPath(workspaceId)).slice(0, SeoService.LINKS_CAP);
-
-        // Each page is a link target; its title + keywords become candidate anchor phrases.
-        const targets = entries
-            .filter((e) => e.path !== "/")
-            .map((e) => {
-                const { title, keywords } = this.bodyOf(e);
-                const phrases = [title, ...keywords.split(",").map((s) => s.trim())].filter(
-                    (p) => p.length >= 6 && p.split(/\s+/).length <= 6,
-                );
-                return { id: e.id, title, url: e.path, phrases: [...new Set(phrases)].map((p) => new RegExp(`\\b${escapeRe(p)}\\b`, "i")) };
-            })
-            .filter((t) => t.title && t.phrases.length);
-
-        const opps: LinkOpportunity[] = [];
-        for (const e of entries) {
-            const { title: sTitle, body } = this.bodyOf(e);
-            if (!body) continue;
-            // Match only in UNLINKED text: drop existing <a>…</a> first, so we never
-            // offer to link a phrase that's already a link (apply would then fail to
-            // find a free occurrence). Mirrors insertLink, which skips existing anchors.
-            const text = stripTags(body.replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, " "));
-            const lowerBody = body.toLowerCase();
-            for (const t of targets) {
-                if (t.id === e.id) continue;
-                // Already linked to this target → not an opportunity.
-                // (relative or absolute href, with or without a trailing slash).
-                if (new RegExp(`href=["'][^"']*${escapeRe(t.url.toLowerCase())}/?["'#?]`).test(lowerBody)) continue;
-                // First phrase (title preferred) that appears as whole words in the source text.
-                let anchor = "";
-                let idx = -1;
-                for (const p of t.phrases) {
-                    const m = p.exec(text);
-                    if (m) {
-                        anchor = m[0];
-                        idx = m.index;
-                        break;
-                    }
-                }
-                if (!anchor) continue;
-                const from = Math.max(0, idx - 40);
-                const snippet =
-                    (from > 0 ? "…" : "") + text.slice(from, idx + anchor.length + 40).trim() + "…";
-                opps.push({
-                    sourceId: e.id,
-                    sourceTitle: sTitle,
-                    targetId: t.id,
-                    targetTitle: t.title,
-                    targetUrl: t.url,
-                    anchor,
-                    snippet,
-                });
-            }
-        }
-
-        // Prefer longer (more specific) anchors; cap per source and overall.
-        opps.sort((a, b) => b.anchor.length - a.anchor.length);
-        const perSource = new Map<string, number>();
-        const limited: LinkOpportunity[] = [];
-        for (const o of opps) {
-            const n = perSource.get(o.sourceId) ?? 0;
-            if (n >= 5) continue;
-            perSource.set(o.sourceId, n + 1);
-            limited.push(o);
-            if (limited.length >= 60) break;
-        }
-        return { opportunities: limited, pages: entries.length, total: all.length };
+    /** Site-wide link opportunities (v2): every page, ranked candidates, hub and sibling links, orphans. */
+    async internalLinks(workspaceId: string) {
+        const [pages, impressions, crawl, siteUrl] = await Promise.all([
+            this.sitePages.pages(workspaceId),
+            this.impressionsByPath(workspaceId),
+            this.crawl(workspaceId).catch(() => null),
+            this.sitePages.siteUrl(workspaceId),
+        ]);
+        let siteHost: string | null = null;
+        try { siteHost = siteUrl ? new URL(siteUrl).host : null; } catch { /* no site URL */ }
+        // The navigation the crawl saw links from every page, so those pages are not orphans.
+        const layoutPaths = (crawl as { navPaths?: string[] } | null)?.navPaths ?? [];
+        return findLinkOpportunities(pages, { impressions, layoutPaths, siteHost });
     }
 
-    /** Wrap the first unlinked, in-text occurrence of `anchor` in an <a> to `url`. */
-    private insertLink(html: string, anchor: string, url: string): { html: string; ok: boolean } {
-        // Split out existing <a>…</a> so we never nest or re-link already-linked text.
-        const parts = html.split(/(<a\b[^>]*>[\s\S]*?<\/a>)/i);
-        // The finder matches the anchor in whitespace-collapsed text, so allow the raw
-        // HTML to have newlines / multiple spaces / &nbsp; between the words (otherwise
-        // a phrase that spans a line break wouldn't be found here even though it exists).
-        const flexible = escapeRe(anchor).replace(/\s+/g, "(?:\\s|&nbsp;)+");
-        // `(?![^<]*>)` ⇒ the phrase is in text content, not inside a tag's attributes.
-        const re = new RegExp(`(\\b${flexible}\\b)(?![^<]*>)`, "i");
-        for (let i = 0; i < parts.length; i++) {
-            if (i % 2 === 1) continue; // odd indexes are existing anchors — leave them
-            if (re.test(parts[i])) {
-                parts[i] = parts[i].replace(re, `<a href="${url}">$1</a>`);
-                return { html: parts.join(""), ok: true };
-            }
-        }
-        return { html, ok: false };
-    }
-
-    /** Link the first unlinked `anchor` in the same fields, in the same order, that
-     *  entryToCanonicalContent reads. Returns the one top-level field to save, or null. */
-    private linkInData(d: Record<string, unknown>, anchor: string, url: string): { key: string; value: unknown } | null {
-        // Only strings that are already HTML are edited; plain prose fields are never touched.
-        const fieldOk = (s: string) => isHtml(s.trim());
-        const walk = (v: unknown, depth: number): unknown => {
-            if (depth > 6 || !v || typeof v !== "object") return undefined;
-            if (Array.isArray(v)) {
-                for (let i = 0; i < v.length; i++) {
-                    const r = walk(v[i], depth + 1);
-                    if (r !== undefined) return v.map((x, j) => (j === i ? r : x));
-                }
-                return undefined;
-            }
-            const o = v as Record<string, unknown>;
-            for (const [k, x] of Object.entries(o)) {
-                if (k.startsWith("__")) continue;
-                if (typeof x === "string") {
-                    if (!fieldOk(x)) continue;
-                    const r = this.insertLink(x, anchor, url);
-                    if (r.ok) return { ...o, [k]: r.html };
-                } else {
-                    const r = walk(x, depth + 1);
-                    if (r !== undefined) return { ...o, [k]: r };
-                }
-            }
-            return undefined;
-        };
-        const keys = ["body", ...Object.keys(d).filter((k) => k !== "body" && !k.startsWith("__") && !META_KEYS.has(k.toLowerCase()))];
-        for (const key of keys) {
-            const v = d[key];
-            if (typeof v === "string") {
-                if (key !== "body" && !isHtml(v.trim())) continue;
-                const r = this.insertLink(v, anchor, url);
-                if (r.ok) return { key, value: r.html };
-            } else {
-                const r = walk(v, 0);
-                if (r !== undefined) return { key, value: r };
-            }
-        }
-        return null;
-    }
-
-    async applyInternalLink(
+    /**
+     * Link many phrases on one page with ONE save: the editor's working copy (draft over live) gets all of them,
+     * so a page gets one draft version, not one per link. Only the changed top-level fields are written, and a
+     * published page's live `data` is never touched (the update lands in `draftData`).
+     * A link whose phrase is gone is reported in `failed` and the rest still apply; none found is an error.
+     */
+    async applyInternalLinks(
         workspaceId: string,
         userId: string,
-        dto: { sourceId: string; targetId: string; anchor: string },
+        dto: { sourceId: string; links: { targetId: string; anchor: string }[] },
     ) {
-        const [src, [tgt]] = await Promise.all([
+        const ids = [...new Set(dto.links.map((l) => l.targetId))];
+        const [src, targets] = await Promise.all([
             this.prisma.contentEntry.findFirst({ where: { id: dto.sourceId, workspaceId }, select: { data: true, draftData: true } }),
-            this.sitePages.pages(workspaceId, [dto.targetId]),
+            this.sitePages.pages(workspaceId, ids),
         ]);
         if (!src) throw new BadRequestException("Source page not found.");
-        if (!tgt?.path) throw new BadRequestException("Target page not found.");
-        // The editor's working copy: a live page with a pending draft keeps its draft edits.
-        const hit = this.linkInData(((src.draftData ?? src.data) ?? {}) as Record<string, unknown>, dto.anchor, tgt.path);
-        if (!hit) throw new BadRequestException("Couldn't find that phrase to link (the content may have changed).");
-        // update() shallow-merges top-level keys, so the whole changed field goes in.
-        await this.entries.update(workspaceId, dto.sourceId, { data: { [hit.key]: hit.value } }, userId);
-        return { ok: true, url: tgt.path };
+        const pathOf = new Map(targets.map((t) => [t.id, t.path]));
+        const reqs: (LinkRequest & { targetId: string })[] = [];
+        const failed: { targetId: string; anchor: string }[] = [];
+        for (const l of dto.links) {
+            const url = pathOf.get(l.targetId);
+            // Only published targets at their routed path; an unknown target is never linked.
+            if (!url || l.targetId === dto.sourceId) failed.push(l); else reqs.push({ ...l, url });
+        }
+        if (!reqs.length && dto.links.length === 1) throw new BadRequestException("Target page not found.");
+        const r = linkMany(((src.draftData ?? src.data) ?? {}) as Record<string, unknown>, reqs);
+        if (!r.applied.length) throw new BadRequestException("Couldn't find that phrase to link (the content may have changed).");
+        // update() shallow-merges top-level keys, so each whole changed field goes in, in one save.
+        await this.entries.update(workspaceId, dto.sourceId, { data: r.changes }, userId);
+        return {
+            ok: true,
+            applied: r.applied.length,
+            failed: [...failed, ...r.failed.map((f) => ({ targetId: (f as LinkRequest & { targetId: string }).targetId, anchor: f.anchor }))],
+            urls: r.applied.map((a) => a.url),
+        };
+    }
+
+    async applyInternalLink(workspaceId: string, userId: string, dto: { sourceId: string; targetId: string; anchor: string }) {
+        const r = await this.applyInternalLinks(workspaceId, userId, { sourceId: dto.sourceId, links: [dto] });
+        return { ok: true, url: r.urls[0] };
     }
 
     // ─── SEO learning memory ────────────────────────────────────────────────

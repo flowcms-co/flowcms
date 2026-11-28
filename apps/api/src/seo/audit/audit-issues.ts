@@ -144,7 +144,6 @@ const CODE_CATEGORY: Record<string, IssueCategory> = {
     AIREADY_SITEMAP_NOT_IN_ROBOTS: "readiness",
     CANNIBALIZATION: "cannibalization",
     INTERNAL_LINK_OPP: "links",
-    INTERNAL_LINKS_FEW: "links",
     LINK_INTERNAL_NOFOLLOW: "links",
     DUPLICATE_CONTENT: "content",
     SIMILARITY_CLUSTER: "content",
@@ -175,7 +174,7 @@ const CODE_EFFORT: Record<string, Effort> = {
     IMG_ALT_MISSING: "easy",
     SCHEMA_MISSING: "med", SCHEMA_ARTICLE_MISSING: "med", SCHEMA_INVALID: "med", SCHEMA_FAQ_MISSING: "med", SCHEMA_ORG_MISSING: "easy", SCHEMA_SERVICE_MISSING: "med",
     CWV_LCP_POOR: "hard", CWV_LCP_WARN: "hard", CWV_CLS_POOR: "hard", CWV_INP_POOR: "hard",
-    H1_MISSING: "easy", H1_MULTIPLE: "easy", HEADING_SKIP: "easy", THIN_CONTENT: "hard", INTERNAL_LINKS_FEW: "easy", READABILITY_HARD: "med", DUPLICATE_CONTENT: "med", SIMILARITY_CLUSTER: "hard",
+    H1_MISSING: "easy", H1_MULTIPLE: "easy", HEADING_SKIP: "easy", THIN_CONTENT: "hard", READABILITY_HARD: "med", DUPLICATE_CONTENT: "med", SIMILARITY_CLUSTER: "hard",
     GSC_CTR_DROP: "med", GSC_POSITION_DROP: "med", GSC_STRIKING_DISTANCE: "med",
     TECH_REDIRECT_CHAIN: "med", TECH_CANONICAL_MISSING: "easy", TECH_NOINDEX: "easy",
     TECH_PAGE_UNREACHABLE: "med", LINK_INTERNAL_NOFOLLOW: "easy",
@@ -210,7 +209,7 @@ export function fixKindOf(code: string, ai: RenderedFinding["ai"]): { kind: FixK
             return { kind: "file", arg: "robots" };
         case "AIREADY_SITEMAP_MISSING":
             return { kind: "file", arg: "sitemap" };
-        case "INTERNAL_LINK_OPP": case "INTERNAL_LINKS_FEW":
+        case "INTERNAL_LINK_OPP":
             // Internal linking is applied (deterministically) through the in-place
             // links modal + the safe-apply pipeline, not the block editor.
             return { kind: "links" };
@@ -289,10 +288,6 @@ function enrichPage(code: string, f: RenderedFinding, url: string | null): Parti
     if (typeof v.reason === "string") out.reason = v.reason;
     if (typeof v.suggested === "number") out.suggested = v.suggested;
     if (typeof v.sources === "string") out.sources = v.sources.split("|").map((s) => s.trim()).filter(Boolean);
-    if (code === "INTERNAL_LINKS_FEW") {
-        const c = typeof v.count === "number" ? v.count : 1;
-        out.priority = c === 0 ? "high" : c === 1 ? "med" : "low";
-    }
     if (code === "SCHEMA_MISSING") {
         // Which type to add depends on the page's content type; the caller fills it in.
         out.priority = url && /\/blog\//.test(url) ? "high" : "med";

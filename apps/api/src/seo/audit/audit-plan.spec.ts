@@ -210,7 +210,7 @@ describe("run control, estimates and the rolling re-check", () => {
         const { audit, seo, ledger } = make({ pages: [page("a", "/a")], site: "https://x.com", ledger: [stale] });
         expect(await audit.refreshOldRules()).toBe(1);
         expect(seo.livePage).not.toHaveBeenCalled();
-        expect(ledger[0].contentHash).toMatch(/^r2:/);
+        expect(ledger[0].contentHash).toMatch(/^r3:/);
         expect(ledger[0].l1Findings.map((f: any) => f.code)).not.toContain("TECH_CANONICAL_MISSING");
     });
 });

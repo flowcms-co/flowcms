@@ -502,7 +502,7 @@ export class SeoAuditService {
             this.seo.crawl(workspaceId).catch(() => ({ hasData: false }) as Awaited<ReturnType<SeoService["crawl"]>>),
             this.seo.vitals(workspaceId).catch(() => ({ hasData: false }) as Awaited<ReturnType<SeoService["vitals"]>>),
             this.seo.cannibalization(workspaceId).catch(() => ({ hasData: false }) as Awaited<ReturnType<SeoService["cannibalization"]>>),
-            this.seo.internalLinks(workspaceId).catch(() => ({ opportunities: [], pages: 0, total: 0 }) as Awaited<ReturnType<SeoService["internalLinks"]>>),
+            this.seo.internalLinks(workspaceId).catch(() => ({ opportunities: [], orphans: [], pages: 0, total: 0 }) as Awaited<ReturnType<SeoService["internalLinks"]>>),
             this.seo.summary(workspaceId).catch(() => ({ hasData: false }) as Awaited<ReturnType<SeoService["summary"]>>),
             this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { jsonLdOrg: true, ignoredFindings: true } }),
         ]);
@@ -541,10 +541,9 @@ export class SeoAuditService {
                 notChecked: r.notChecked,
                 inferred: !!r.inferred,
                 fetchedAt: r.fetchedAt,
-                // Internal linking is opportunity-driven and computed below, so drop the
-                // page-scope version to avoid double-counting; also drop ignored findings.
+                // Internal linking is opportunity-driven and computed below. Drop ignored findings.
                 // "No structured data" stays: it means the page has no JSON-LD at all.
-                findings: findings.filter((f) => f.code !== "INTERNAL_LINKS_FEW" && !ignored.has(f.code) && !ignored.has(`${f.code}:${r.entryId}`)),
+                findings: findings.filter((f) => !ignored.has(f.code) && !ignored.has(`${f.code}:${r.entryId}`)),
             };
         });
         const indexable = published.filter((p) => !noindexed.has(p.id));
@@ -717,9 +716,9 @@ export class SeoAuditService {
                 suggested: m.count,
                 sources: [...m.sources].slice(0, 5),
                 priority: m.count >= 4 ? "high" : m.count >= 2 ? "med" : "low",
-                reason: m.count >= 3 ? "Strong opportunity to build topical authority." : "Add a few internal links to strengthen this page.",
+                reason: m.count >= 3 ? "Several pages name or should link to this page, and do not." : "A page names or should link to this page, and does not.",
             }));
-            if (linkPages.length) push(this.siteFinding("INTERNAL_LINKS_FEW", { count: linkPages.length, pages: linkPages }));
+            if (linkPages.length) push(this.siteFinding("INTERNAL_LINK_OPP", { count: linkPages.length, pages: linkPages }));
         }
 
         // --- Core Web Vitals (PageSpeed) ---
@@ -796,7 +795,7 @@ export class SeoAuditService {
         const result = buildIssues(pageRows, site, score.score ?? null);
         result.coverage = coverage;
         for (const g of result.groups) {
-            const c = g.key === "DUPLICATE_CONTENT" ? coverage.duplicates : g.key === "INTERNAL_LINKS_FEW" ? coverage.links : null;
+            const c = g.key === "DUPLICATE_CONTENT" ? coverage.duplicates : g.key === "INTERNAL_LINK_OPP" ? coverage.links : null;
             if (c) { g.checked = c.checked; g.total = c.total; }
         }
         result.nonPageTypes = await this.sitePages.nonPageTypes(workspaceId);

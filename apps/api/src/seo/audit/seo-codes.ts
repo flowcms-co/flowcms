@@ -63,7 +63,6 @@ export const SEO_CODES: Record<string, SeoCode> = {
     H1_MULTIPLE: { code: "H1_MULTIPLE", task: "onpage_seo_audit", severity: 1, label: "Multiple H1s", explanation: "More than one H1 dilutes the page's main topic.", fixHint: "Keep one H1; demote the rest to H2.", graphKey: "headings", ai: "none" },
     HEADING_SKIP: { code: "HEADING_SKIP", task: "onpage_seo_audit", severity: 1, label: "Heading levels skip", explanation: "Heading levels jump (e.g. H2 to H4), hurting structure.", fixHint: "Use sequential heading levels.", graphKey: "headings", ai: "none" },
     THIN_CONTENT: { code: "THIN_CONTENT", task: "onpage_seo_audit", severity: 2, label: "Thin content", explanation: "Very low word count rarely ranks for competitive terms.", fixHint: "Expand with useful, original detail.", graphKey: "content.length", ai: "fix" },
-    INTERNAL_LINKS_FEW: { code: "INTERNAL_LINKS_FEW", task: "onpage_seo_audit", severity: 1, label: "Few internal links", explanation: "Few internal links limit crawl flow and topical clustering.", fixHint: "Add relevant internal links to related pages.", graphKey: "links.internal", ai: "none" },
 
     // ---- content (readability / originality) — onpage-adjacent, AI-fixable ----
     READABILITY_HARD: { code: "READABILITY_HARD", task: "onpage_seo_audit", severity: 1, label: "Hard to read", explanation: "Flesch reading ease is low — sentences are long/complex.", fixHint: "Shorten sentences; use simpler words.", graphKey: "content.readability", ai: "fix" },
@@ -99,7 +98,7 @@ export const SEO_CODES: Record<string, SeoCode> = {
     CANNIBALIZATION: { code: "CANNIBALIZATION", task: "gsc_ga_analysis", severity: 2, label: "Keyword cannibalization", explanation: "Multiple pages compete for the same query ({kw}), splitting your ranking signals.", fixHint: "Consolidate or differentiate the competing pages.", graphKey: "gsc.cannibalization", ai: "none" },
 
     // ---- internal linking (site-scope; one-click apply) ----
-    INTERNAL_LINK_OPP: { code: "INTERNAL_LINK_OPP", task: "onpage_seo_audit", severity: 1, label: "Internal linking opportunity", explanation: "A page mentions another page's topic without linking to it.", fixHint: "Add a relevant internal link in one click.", graphKey: "links.opportunity", ai: "none" },
+    INTERNAL_LINK_OPP: { code: "INTERNAL_LINK_OPP", task: "onpage_seo_audit", severity: 1, label: "Link opportunity", explanation: "A page names another page's topic in its text without linking to it, or a hub and its sub-pages do not link each other.", fixHint: "Add the link; phrases found in the text apply in one click.", graphKey: "links.opportunity", ai: "none" },
 
     // ---- page speed opportunities (parsed from Lighthouse audits; advisory) ----
     PERF_RENDER_BLOCKING: { code: "PERF_RENDER_BLOCKING", task: "core_web_vitals", severity: 2, label: "Render-blocking resources", explanation: "Scripts or stylesheets block the first paint, delaying when the page becomes visible.", fixHint: "Defer non-critical JS/CSS, inline critical CSS, and load scripts async.", graphKey: "cwv.render", ai: "explain" },

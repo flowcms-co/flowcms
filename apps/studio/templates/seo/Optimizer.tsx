@@ -361,7 +361,7 @@ const Optimizer = () => {
     const openFix = (g: IssueGroup, page: IssuePage | undefined, ai: boolean) => {
         const p = page ?? g.pages[0];
         // Internal links: in-place apply modal.
-        if (g.fix === "links" || g.key === "INTERNAL_LINKS_FEW") { setLinksOpen(true); return; }
+        if (g.fix === "links" || g.key === "INTERNAL_LINK_OPP") { setLinksOpen(true); return; }
         if (g.fix === "cannibalization") { setCann({ title: g.title, explanation: g.explanation, fixHint: g.fixHint, pages: g.pages }); return; }
         if (g.fix === "file") { setFileKind((g.fixArg as "llms" | "robots" | "sitemap") ?? "llms"); return; }
         if (g.fix === "org") { router.push("/content/schema"); return; }

@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query, UseGuards } from "@nestjs/common";
-import { IsArray, IsIn, IsObject, IsOptional, IsString } from "class-validator";
+import { Type } from "class-transformer";
+import { ArrayMaxSize, IsArray, IsIn, IsObject, IsOptional, IsString, ValidateNested } from "class-validator";
 import { PERMISSIONS } from "@flowcms/shared";
 import { CurrentUser, RequirePermissions } from "../auth/decorators";
 import type { AuthUser } from "../auth/types";
@@ -48,6 +49,16 @@ class GenerateFileDto {
 
 class FetchPrefixDto {
     @IsOptional() @IsString() prefix?: string;
+}
+
+class BulkLink {
+    @IsString() targetId!: string;
+    @IsString() anchor!: string;
+}
+
+class ApplyLinksDto {
+    @IsString() sourceId!: string;
+    @IsArray() @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => BulkLink) links!: BulkLink[];
 }
 
 class ApplyLinkDto {
@@ -115,6 +126,15 @@ export class SeoController {
     @RequirePermissions(PERMISSIONS.CONTENT_UPDATE)
     applyInternalLink(@CurrentUser() user: AuthUser, @Body() dto: ApplyLinkDto) {
         return this.seo.applyInternalLink(user.workspaceId, user.id, dto);
+    }
+
+    /** Many links on one page in one draft save (Enterprise `link_assist`). */
+    @Post("internal-links/apply-many")
+    @UseGuards(FeatureGuard)
+    @RequireFeature("link_assist")
+    @RequirePermissions(PERMISSIONS.CONTENT_UPDATE)
+    applyInternalLinks(@CurrentUser() user: AuthUser, @Body() dto: ApplyLinksDto) {
+        return this.seo.applyInternalLinks(user.workspaceId, user.id, dto);
     }
 
     @Get("audit")
