@@ -60,6 +60,8 @@ type IssuesResult = {
     score: number | null;
     counts: { total: number; pages: number; aiFixable: number; clean: number; notChecked?: number; noindexed?: number; inferred?: number };
     run?: RunState | null;
+    /** No snapshot yet: the first build is running; ask again shortly. */
+    building?: boolean;
     freshness?: Freshness;
     coverage?: { duplicates: Coverage; links: Coverage };
     nonPageTypes?: { id: string; name: string; published: number; hasPattern: boolean }[];
@@ -220,14 +222,25 @@ const Optimizer = () => {
         void api<AutoConfig>("/ee/seo-automation").then(setAuto).catch(() => {});
     }, [autoUnlocked]);
 
-    // While a run is in progress (started here, by a teammate or by a site deploy
-    // signal), refresh so results appear as pages are checked.
-    const runActive = !!data?.run;
+    // Progress of a run comes from the job's socket updates, not from asking for the
+    // issue set again: the set is a snapshot built when the run ends. When the run's
+    // job finishes, load the new snapshot.
+    const runJob = jobs.find((j) => j.type === "seo.auditPages" && (j.status === "QUEUED" || j.status === "RUNNING"));
+    const runJobActive = !!runJob;
+    const wasActive = useRef(false);
     useEffect(() => {
-        if (!runActive) return;
-        const t = setInterval(() => void load(), 10_000);
-        return () => clearInterval(t);
-    }, [runActive]);
+        if (wasActive.current && !runJobActive) void load();
+        wasActive.current = runJobActive;
+    }, [runJobActive]);
+
+    // No snapshot yet (a fresh workspace, or it expired): the API is building the first
+    // one. Ask again shortly; this is not a poll during a run.
+    const building = !!data?.building;
+    useEffect(() => {
+        if (!building) return;
+        const t = setTimeout(() => void load(), 3000);
+        return () => clearTimeout(t);
+    }, [building, data]);
 
     // Pause, resume or cancel the run in progress, then show its new state.
     const controlRun = async (action: "pause" | "resume" | "cancel") => {
@@ -288,7 +301,7 @@ const Optimizer = () => {
     const aiFixableCount = data?.counts.aiFixable ?? 0;
     const cleanPages = data?.counts.clean ?? 0;
     const auditNotes = buildAuditNotes(data);
-    const banner = runBanner(data?.run);
+    const banner = runBanner(runJob ? { done: runJob.completed, total: runJob.total, startedAt: data?.run?.startedAt ?? "", mode: data?.run?.mode, paused: data?.run?.paused, waitingUntil: data?.run?.waitingUntil } : data?.run);
     const lastRunLabel = relTime(lastRunAt ?? auto?.lastFullScanAt ?? auto?.lastIncrementalScanAt ?? null);
 
     // Count of deterministic "safe" fixes pending (drives the auto-apply button label).
@@ -594,8 +607,8 @@ const Optimizer = () => {
             </div>
 
             {/* ---------- grouped issues ---------- */}
-            {!loaded ? (
-                <Card className="text-body-sm text-grey">Loading audit…</Card>
+            {!loaded || building ? (
+                <Card className="text-body-sm text-grey">{building ? "Building the audit summary. This takes a moment on a large site." : "Loading audit…"}</Card>
             ) : !data || data.groups.length === 0 ? (
                 <Card className="flex flex-col items-center gap-2 py-10 text-center">
                     <Icon name="check" className="h-8 w-8 fill-success" />
