@@ -144,15 +144,15 @@ export class SeoService {
         return this.patchLinkSettings(workspaceId, () => ({ lastSentAt: iso }));
     }
 
-    private linksKey = (workspaceId: string, useSettings: boolean) => `seo:links:${workspaceId}:${useSettings ? "s" : "d"}`;
+    private linksKey = (workspaceId: string, useSettings: boolean, cachedCrawl: boolean) => `seo:links:${workspaceId}:${useSettings ? "s" : "d"}${cachedCrawl ? "c" : ""}`;
     /** Drop the cached finder result (after an apply, a dismiss, a restore or a settings save). */
     invalidateLinks(workspaceId: string) {
         return this.cache.delByPrefix(`seo:links:${workspaceId}:`);
     }
 
     /** Site-wide link opportunities (v2): every page, ranked candidates, hub and sibling links, orphans. Cached 5 minutes per workspace. */
-    internalLinks(workspaceId: string, useSettings = false) {
-        return this.cache.wrap(this.linksKey(workspaceId, useSettings), LINKS_TTL_SEC, () => this.scanLinks(workspaceId, useSettings));
+    internalLinks(workspaceId: string, useSettings = false, cachedCrawl = false) {
+        return this.cache.wrap(this.linksKey(workspaceId, useSettings, cachedCrawl), LINKS_TTL_SEC, () => this.scanLinks(workspaceId, useSettings, cachedCrawl));
     }
 
     /** Just the counts, from the cached result, for the Overview card. */
@@ -161,12 +161,13 @@ export class SeoService {
         return { opportunities: r.opportunities.length, withPhrase: r.opportunities.filter((o) => o.anchor).length, orphans: r.orphans.length };
     }
 
-    private async scanLinks(workspaceId: string, useSettings: boolean) {
+    /** `cachedCrawl`: read the stored crawl only, never start one (the weekly digest). */
+    private async scanLinks(workspaceId: string, useSettings: boolean, cachedCrawl: boolean) {
         const [pages, impressions, crawl, siteUrl] = await Promise.all([
             // The working copy (draft over live), so a link just applied is not offered again.
             this.sitePages.pages(workspaceId, undefined, true),
             this.impressionsByPath(workspaceId),
-            this.crawl(workspaceId).catch(() => null),
+            (cachedCrawl ? this.cache.get<SeoCacheResult>(this.crawlKey(workspaceId)) : this.crawl(workspaceId)).catch(() => null),
             this.sitePages.siteUrl(workspaceId),
         ]);
         // The never-link list and density are Enterprise settings; Community gets the defaults.
