@@ -18,7 +18,7 @@ function previewTokenOf(req: Request, query: Record<string, unknown>): string | 
 const noStore = (res: Response) => void res.setHeader("Cache-Control", "private, no-store");
 
 /** Parse Strapi-style ?filters[key]=value plus ?fields=a,b,ref.c and ?populate= into QueryOpts. */
-function parseOpts(req: TokenReq, query: Record<string, unknown>): QueryOpts {
+export function parseOpts(req: TokenReq, query: Record<string, unknown>): QueryOpts {
     const preview = req.apiToken.type === "PREVIEW" || req.apiToken.type === "ADMIN";
     const filters: Record<string, string> = {};
     // Express (qs) parses `?filters[title]=x` into a nested object…
