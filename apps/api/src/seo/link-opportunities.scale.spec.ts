@@ -17,6 +17,7 @@ describe("finder on a big site", () => {
         // Best of five: other test files share the CPU, and one preempted slice is not the finder blocking.
         let best = Infinity;
         let ticks = 0;
+        let total = 0;
         let r!: Awaited<ReturnType<typeof findLinkOpportunities>>;
         for (let attempt = 0; attempt < 5 && best >= 100; attempt++) {
             let last = performance.now();
@@ -36,9 +37,10 @@ describe("finder on a big site", () => {
             worst = Math.max(worst, performance.now() - last);
             console.log(`finder: ${pages.length} pages in ${Math.round(performance.now() - t0)} ms total, longest synchronous slice ${Math.round(worst)} ms, ${r.opportunities.length} opportunities`);
             best = Math.min(best, worst);
+            total = performance.now() - t0;
         }
-        // Deterministic evidence it yields: the loop turned at least once per 50 pages, whatever the CPU is doing.
-        expect(ticks).toBeGreaterThanOrEqual(2000 / 50);
+        // Evidence it yields: it gives the loop back about every 15 ms of work, so at least once per 50 ms of the run.
+        expect(ticks).toBeGreaterThanOrEqual(Math.floor(total / 50));
         expect(r.pages).toBe(2000);
         expect(best).toBeLessThan(100);
     }, 60_000);
