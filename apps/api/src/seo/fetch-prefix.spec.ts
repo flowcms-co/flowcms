@@ -9,7 +9,7 @@ import { PrefixRejected } from "./audit/seo-audit.service";
 import { LIVE, make, page } from "./audit/audit.harness";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-vi.mock("../common/ssrf", () => ({ safeFetch: vi.fn() }));
+vi.mock("../common/ssrf", async (orig) => ({ ...(await orig<typeof import("../common/ssrf")>()), safeFetch: vi.fn() }));
 
 const KEY = "3f9c0a7e51d2";
 const PREFIX = `/_audit/${KEY}`;

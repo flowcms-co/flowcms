@@ -8,40 +8,10 @@
  * unresolved is "mixed" and its unverified pages wait for the background sweep.
  * Pure: the caller does the fetching.
  */
-import { templateOf, type PlanPage, type PlanRow, type Sampled, type Template } from "./audit-plan";
+import { ESCALATE_ROUNDS, SAMPLE_SIZE, pickSample, templateOf, type Cand, type PlanRow, type Sampled, type Template } from "./audit-plan";
 
-/** A page type with more pages than this to check is checked by sample; at most this many are fetched whole. */
-export const SAMPLE_OVER = 30;
-export const SAMPLE_SIZE = 20;
-export const MIN_PER_GROUP = 2;
-export const ESCALATE_ROUNDS = 3;
-/** Most live requests one run makes (the sweep is the way to every URL). */
-export const RUN_BUDGET = 1500;
 
-/** What the CMS knows about a page without fetching it. */
-export type Cand = PlanPage & { group?: string; facts?: Record<string, string> };
 const FEATURES = ["hasFaqs", "robots", "group"] as const;
-
-const staleAt = (rows: Map<string, PlanRow>, p: PlanPage) => rows.get(p.id)?.fetchedAt?.getTime() ?? 0;
-const byStale = (rows: Map<string, PlanRow>) => (a: PlanPage, b: PlanPage) => staleAt(rows, a) - staleAt(rows, b) || (a.id < b.id ? -1 : 1);
-
-/** Up to `size` pages of `list` to fetch: one per group, then a second per group, then
- *  half of what is left from the top pages by impressions and the rest the stalest. */
-export function pickSample<T extends Cand>(list: T[], rows: Map<string, PlanRow>, impressions: Map<string, number>, size = SAMPLE_SIZE): T[] {
-    const stale = [...list].sort(byStale(rows));
-    const out: T[] = [];
-    const taken = new Set<string>();
-    const add = (p: T) => { if (out.length < size && !taken.has(p.id)) { taken.add(p.id); out.push(p); } };
-    const groups = new Map<string, T[]>();
-    for (const p of stale) groups.set(p.group ?? "", [...(groups.get(p.group ?? "") ?? []), p]);
-    const ordered = [...groups.values()].sort((a, b) => byStale(rows)(a[0], b[0]));
-    for (let k = 0; k < MIN_PER_GROUP; k++) for (const g of ordered) if (g[k]) add(g[k]);
-    const left = size - out.length;
-    const imp = (p: T) => impressions.get(p.path) ?? 0;
-    for (const p of [...list].sort((a, b) => imp(b) - imp(a) || byStale(rows)(a, b))) { if (out.length >= size - Math.floor(left / 2) || !imp(p)) break; add(p); }
-    for (const p of stale) add(p);
-    return out;
-}
 
 /** What a fetched page says about its template, as one comparable key. */
 const keyOf = (s: Sampled) => `${s.live.status}|${[...s.live.ldTypes].sort().join(",")}|${!!s.live.canonical}|${s.live.noindex}`;

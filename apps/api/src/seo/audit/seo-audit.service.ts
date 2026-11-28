@@ -18,7 +18,9 @@ import { lookupCode } from "./seo-codes";
 import { entryToPageInput, type ParseContext } from "./parse-content";
 import { SitePagesService, absoluteUrl, rankPages, type SitePage } from "../site-pages.service";
 import { Stopped, isTransient, type Rate } from "../polite";
-import { SAMPLE_SIZE, estimateSeconds, fetchOrder, inferLive, planRun, templateOf, type Action, type PlanRow, type RunMode, type Sampled } from "./audit-plan";
+import { ESCALATE_ROUNDS, RUN_BUDGET, SAMPLE_SIZE, estimateSeconds, fetchOrder, inferLive, planRun, type Action, type Cand, type PlanRow, type RunMode, type Sampled } from "./audit-plan";
+import { verifyType } from "./audit-sample";
+import { FetchSession } from "../../common/ssrf";
 import { resolveTokens, str } from "./parse-content";
 import { RULES_VERSION, expectsArticle, missingArticle, noindexFindings, rankSignal, toPaths, withRules } from "./indexing";
 import { CacheService } from "../../cache/cache.service";
@@ -61,6 +63,17 @@ export class PrefixRejected extends Error {
     constructor() {
         super("Audit fetch prefix is no longer accepted by the site");
     }
+}
+/** A page with what the CMS knows of it before any fetch: its group (the first parent it references) and a few facts. */
+const REF_ID = /^c[a-z0-9]{20,}$/;
+function annotate(p: SitePage): SitePage & Cand {
+    let group = "";
+    for (const v of Object.values(p.data)) {
+        const id = Array.isArray(v) ? v[0] : v;
+        if (typeof id === "string" && REF_ID.test(id)) { group = id; break; }
+    }
+    const hasFaqs = Object.entries(p.data).some(([k, v]) => /faq/i.test(k) && Array.isArray(v) && v.length > 0);
+    return { ...p, group, facts: { hasFaqs: hasFaqs ? "yes" : "no", robots: String(p.data.robots ?? "").trim().toLowerCase() } };
 }
 const notCheckedOf = (status: number): NotChecked => ({ status, notChecked: status === 429 ? "rate limited" : status === 0 ? "no response" : "server error" });
 
@@ -296,11 +309,13 @@ export class SeoAuditService {
     /** What a run would do, without doing it: which pages it fetches, which it
      *  re-checks from stored facts, and which it fills in from a sample. */
     private async planFor(workspaceId: string, mode: RunMode) {
-        const [pages, site, rows] = await Promise.all([
+        const [published, site, rows, impressions] = await Promise.all([
             this.sitePages.pages(workspaceId),
             this.sitePages.siteUrl(workspaceId),
             this.prisma.pageAudit.findMany({ where: { workspaceId, task: PAGE }, select: { id: true, target: true, fetchedAt: true, lastCheckedAt: true, contentHash: true, live: true } }),
+            this.seo.impressionsByPath(workspaceId).catch(() => new Map<string, number>()),
         ]);
+        const pages = published.map(annotate);
         const rowById = new Map<string, PlanRow & { live: (LiveFacts & Partial<NotChecked>) | null; row: Ledger }>(
             rows.map((r) => {
                 const live = (r.live ?? null) as (LiveFacts & Partial<NotChecked>) | null;
@@ -309,8 +324,8 @@ export class SeoAuditService {
         );
         // The site's own change signal. One or a few requests, only when there is something to compare with.
         const lastmod = site && mode === "changed" && rows.some((r) => r.fetchedAt) ? await this.seo.sitemapLastmod(site, await this.sitePages.crawlRate(workspaceId)).catch(() => new Map<string, Date>()) : undefined;
-        const actions = planRun(pages, rowById, { mode, lastmod, hasSite: !!site });
-        return { pages, site, rowById, actions };
+        const actions = planRun(pages, rowById, { mode, lastmod, hasSite: !!site, impressions });
+        return { pages, site, rowById, actions, impressions };
     }
 
     /** Before a run: how many pages it will fetch and roughly how long that takes
@@ -320,8 +335,19 @@ export class SeoAuditService {
         const count = (a: Action) => [...actions.values()].filter((x) => x === a).length;
         const rate = await this.sitePages.crawlRate(workspaceId);
         const rps = site ? this.seo.currentRate(site, rate) : rate.start;
-        const toFetch = count("fetch");
-        return { mode, total: pages.length, toFetch, reuse: count("reuse"), sampled: count("infer"), rps, maxRps: rate.max, estimatedSeconds: estimateSeconds(toFetch, rps), live: !!site };
+        const toFetch = Math.min(count("fetch"), mode === "sweep" ? Infinity : RUN_BUDGET);
+        // A disagreeing sample fetches more (3 rounds of SAMPLE_SIZE per sampled type at most), never past the run budget.
+        const sampledTypes = new Set(pages.filter((p) => actions.get(p.id) === "infer").map((p) => p.typeId)).size;
+        const worstCase = Math.min(RUN_BUDGET, toFetch + sampledTypes * ESCALATE_ROUNDS * SAMPLE_SIZE);
+        const every = pages.length;
+        return {
+            mode, total: pages.length, toFetch, reuse: count("reuse"), sampled: count("infer"), rps, maxRps: rate.max, live: !!site,
+            estimatedSeconds: estimateSeconds(toFetch, rps),
+            /** Most requests this run can make, and how long that takes, if samples disagree. */
+            worstCaseRequests: worstCase, worstCaseSeconds: estimateSeconds(worstCase, rps), budget: RUN_BUDGET,
+            /** "Re-check every page" also queues a background sweep of every URL at the same rate. */
+            sweep: mode === "full" && site ? { requests: every, estimatedSeconds: estimateSeconds(every, rps) } : null,
+        };
     }
 
     /**
@@ -345,12 +371,26 @@ export class SeoAuditService {
      * for the next run. The run can be paused or cancelled between pages.
      */
     async auditWorkspace(workspaceId: string, onProgress?: (p: { done: number; total: number; notChecked: number; failed: number; waitingSeconds?: number }) => Promise<void> | void, mode: RunMode = "changed") {
-        const { pages, site, rowById, actions } = await this.planFor(workspaceId, mode);
-        const [media, baseRate, impressions] = await Promise.all([this.altRows(workspaceId), this.sitePages.crawlRate(workspaceId), this.seo.impressionsByPath(workspaceId).catch(() => new Map<string, number>())]);
+        const { pages, site, rowById, actions, impressions } = await this.planFor(workspaceId, mode);
+        const [media, baseRate] = await Promise.all([this.altRows(workspaceId), this.sitePages.crawlRate(workspaceId)]);
         const altFor = altLookupFrom(media);
         // A wait at the rate gate (the site asked us to slow down) gives up within a
-        // second when the run is cancelled.
-        const rate: Rate = { ...baseRate, stop: async () => (await this.cache.get<string>(this.ctlKey(workspaceId))) === "cancel" };
+        // second when the run is cancelled. One keep-alive connection per host for the run.
+        const session = new FetchSession();
+        const rate: Rate = { ...baseRate, session, stop: async () => (await this.cache.get<string>(this.ctlKey(workspaceId))) === "cancel" };
+        try {
+            return await this.runAudit(workspaceId, mode, onProgress, { pages, site, rowById, actions, impressions, media, altFor, rate });
+        } finally {
+            session.close();
+        }
+    }
+
+    private async runAudit(
+        workspaceId: string,
+        mode: RunMode,
+        onProgress: ((p: { done: number; total: number; notChecked: number; failed: number; waitingSeconds?: number }) => Promise<void> | void) | undefined,
+        { pages, site, rowById, actions, impressions, media, altFor, rate }: Awaited<ReturnType<SeoAuditService["planFor"]>> & { media: { url: string; alt: string | null }[]; altFor: AltLookup; rate: Rate },
+    ) {
         await this.prisma.pageAudit.deleteMany({ where: { workspaceId, task: PAGE, target: { notIn: pages.map((p) => p.id) } } });
         const of = (a: Action) => pages.filter((p) => actions.get(p.id) === a);
         let toFetch = fetchOrder(of("fetch"), rowById, impressions);
@@ -401,13 +441,20 @@ export class SeoAuditService {
         // 2. Fetch, most important pages first, retrying what the site refused.
         let cancelled = false;
         let rejected = false;
+        // The most live requests one run makes; only the sweep is unlimited.
+        const budget = mode === "sweep" ? Infinity : RUN_BUDGET;
+        let requested = 0;
+        let budgetHit = false;
         const fetchAll = async (list: SitePage[]) => {
             let queue = list;
             for (let round = 0; queue.length && round <= RETRY_ROUNDS && !cancelled; round++) {
                 const refused: SitePage[] = [];
                 // The gate sets the pace; a few in flight lets a fast site be used.
-                await mapLimit(queue, 6, async (page) => {
+                await mapLimit(queue, 2, async (page) => {
                     if (cancelled || (cancelled = await this.stopRequested(workspaceId))) return;
+                    // The run budget: past it the page waits for the next run or the sweep.
+                    if (requested >= budget) { budgetHit = true; return; }
+                    requested++;
                     const r = await this.auditEntry(workspaceId, page.id, { page, site, altFor, rate, existing: rowById.get(page.id)?.row ?? null }).catch((e) => {
                         // Cancelled while waiting for the site, or the fetch prefix stopped
                         // working: stop the run. Neither says anything about this page.
@@ -436,30 +483,47 @@ export class SeoAuditService {
         };
         let notChecked = await fetchAll(toFetch);
 
-        // 3. Sampled types: fill the rest in from the sample when it agrees; fetch
-        //    them all when it does not.
+        // 3. Sampled types: fill the rest in from the sample when it agrees. When it
+        //    does not, split the type by what the CMS knows, fetch more in the parts that
+        //    disagree (3 rounds at most, inside the run budget); what is still unresolved
+        //    is "mixed" and its unverified pages wait for the sweep.
         const escalatedTypes: string[] = [];
-        const byType = new Map<string, SitePage[]>();
+        const mixedTypes: string[] = [];
+        let unverified = 0;
+        const typeName = new Map((await this.sitePages.pageTypes(workspaceId)).map((t) => [t.id, t.name]));
+        const byType = new Map<string, (SitePage & Cand)[]>();
         for (const p of toInfer) byType.set(p.typeId, [...(byType.get(p.typeId) ?? []), p]);
         const entryMeta = (p: SitePage) => ({ entryTitle: resolveTokens(str(p.data.metaTitle) || p.title, p.data), entryDescription: str(p.data.metaDescription) || str(p.data.summary) });
         for (const [typeId, rest] of byType) {
             if (cancelled) break;
-            const sampleIds = toFetch.filter((p) => p.typeId === typeId).map((p) => p.id);
-            const sampleRows = await this.prisma.pageAudit.findMany({ where: { workspaceId, task: PAGE, target: { in: sampleIds } }, select: { target: true, live: true, fetchedAt: true } });
-            const pageById = new Map(toFetch.map((p) => [p.id, p]));
-            const sample: Sampled[] = sampleRows
-                .filter((r) => r.fetchedAt && r.fetchedAt.toISOString() >= startedAt)
-                .map((r) => ({ live: r.live as unknown as LiveFacts, ...entryMeta(pageById.get(r.target)!) }));
-            const template = sample.length >= Math.min(SAMPLE_SIZE, sampleIds.length) / 2 ? templateOf(sample) : null;
-            if (!template) {
-                // The sample disagrees (or mostly failed): it proves nothing about the
-                // pages not fetched, so check every page of this type.
-                escalatedTypes.push(typeId);
-                total += rest.length;
-                notChecked += await fetchAll(fetchOrder(rest, rowById, impressions));
-                continue;
+            const sample = toFetch.filter((p) => p.typeId === typeId);
+            const members: (SitePage & Cand)[] = [...sample, ...rest];
+            const fetched = new Map<string, Sampled>();
+            // What this run fetched of the given pages, as the type's evidence.
+            const collect = async (list: (SitePage & Cand)[]) => {
+                const byId = new Map(list.map((p) => [p.id, p]));
+                const got = await this.prisma.pageAudit.findMany({ where: { workspaceId, task: PAGE, target: { in: [...byId.keys()] } }, select: { target: true, live: true, fetchedAt: true } });
+                for (const r of got) if (r.fetchedAt && r.fetchedAt.toISOString() >= startedAt) fetched.set(r.target, { live: r.live as unknown as LiveFacts, ...entryMeta(byId.get(r.target)!) });
+            };
+            await collect(sample);
+            let more = 0;
+            const verdict = await verifyType({
+                members, fetched, rows: rowById, impressions,
+                fetchMore: async (list) => {
+                    const before = requested;
+                    total += list.length;
+                    notChecked += await fetchAll(fetchOrder(list, rowById, impressions));
+                    await collect(list);
+                    more += requested - before;
+                    return requested - before;
+                },
+            });
+            if (more) escalatedTypes.push(typeId);
+            for (const g of verdict.agreed) {
+                const left = g.members.filter((p) => !fetched.has(p.id) && actions.get(p.id) === "infer");
+                await this.auditMany(workspaceId, left.map((page) => ({ page, live: inferLive(g.template, { ...entryMeta(page), url: absoluteUrl(site!, page.path) }, { size: g.sample, total: g.members.length }), row: rowById.get(page.id)?.row ?? null })), { site, altFor }, (r) => { tally(r); c.inferred++; });
             }
-            await this.auditMany(workspaceId, rest.map((page) => ({ page, live: inferLive(template, { ...entryMeta(page), url: absoluteUrl(site!, page.path) }, { size: sample.length, total: sample.length + rest.length }), row: rowById.get(page.id)?.row ?? null })), { site, altFor }, (r) => { tally(r); c.inferred++; });
+            if (verdict.mixed.length) { mixedTypes.push(typeName.get(typeId) ?? "Pages"); unverified += verdict.mixed.length; }
         }
 
         await onProgress?.({ done, total, notChecked, failed: c.failed });
@@ -470,7 +534,7 @@ export class SeoAuditService {
         await this.ensureBuild(workspaceId);
         toFetch = [];
         if (rejected) throw new PrefixRejected();
-        return { scanned: pages.length, checked: c.changed + c.unchanged, ...c, notChecked, cancelled, escalatedTypes, mode, live: !!site, rps: site ? this.seo.currentRate(site, rate) : null };
+        return { scanned: pages.length, checked: c.changed + c.unchanged, ...c, notChecked, cancelled, escalatedTypes, mixedTypes, unverified, requests: requested, budgetHit, mode, live: !!site, rps: site ? this.seo.currentRate(site, rate) : null };
     }
 
     /** The site says these URLs changed (or that it was deployed): mark the pages

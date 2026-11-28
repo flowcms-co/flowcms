@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Sampled, PlanRow } from "./audit-plan";
-import { ESCALATE_ROUNDS, SAMPLE_SIZE, pickSample, splitByFacts, verifyType, type Cand } from "./audit-sample";
+import { ESCALATE_ROUNDS, SAMPLE_SIZE, pickSample, type Cand, type PlanRow, type Sampled } from "./audit-plan";
+import { splitByFacts, verifyType } from "./audit-sample";
 
 const T0 = new Date("2026-01-01");
 const cand = (i: number, group = "g0", facts: Record<string, string> = {}): Cand => ({ id: `p${String(i).padStart(4, "0")}`, path: `/p${i}`, typeId: "t", changedAt: T0, publishedAt: null, group, facts });
