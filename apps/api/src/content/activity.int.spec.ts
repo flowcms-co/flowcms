@@ -25,10 +25,11 @@ describe.skipIf(!RUN)("activity log, versions and rollback (integration)", () =>
     const webhooks = { dispatch: async (_w: string, event: string, payload: unknown) => void hooks.push({ event, payload }) };
     const audit = new AuditService(prisma as never, { tryAcquire: async () => true } as never, webhooks as never, { send: async () => ({}) } as never);
     const noop = async () => {};
+    const notified: { ids: string[]; body: string }[] = [];
     const entries = new ContentEntriesService(
         prisma as never,
         { delByPrefix: noop } as never,
-        { create: noop, createMany: noop, reviewers: async () => [] } as never,
+        { create: noop, createMany: async (_w: string, ids: string[], n: { body: string }) => void notified.push({ ids, body: n.body }), reviewers: async () => [userA.id, userB.id] } as never,
         webhooks as never,
         { dispatch: noop } as never,
         { runBeforeSave: async (_w: string, ctx: { data: Record<string, unknown> }) => ctx.data } as never,
@@ -193,6 +194,13 @@ describe.skipIf(!RUN)("activity log, versions and rollback (integration)", () =>
         expect(res.reviews[0].reviewer).toBe(userA.name); // the review itself stays the person's
         const { items } = await audit.list(workspaceId, { entry: e.id, action: "content.approve" });
         expect(items[0].actor).toMatchObject({ kind: "agent", email: null, name: "Flow Agent · City pages script" });
+    });
+
+    it("tells reviewers when a token moves an entry to review", async () => {
+        const e = await as({ token, ip: "192.0.2.5" }, () => entries.create(workspaceId, null, { contentTypeId: typeId, title: "Agent submit", slug: `sub-${uniq()}`, data: {} } as never));
+        notified.length = 0;
+        await as({ token, ip: "192.0.2.5" }, () => entries.update(workspaceId, e.id, { status: "IN_REVIEW" } as never, undefined, undefined, []));
+        expect(notified).toEqual([{ ids: [userA.id, userB.id], body: "Flow Agent · City pages script submitted “Agent submit” for review." }]);
     });
 
     it("names the API token for versions and log rows saved before authors were recorded", async () => {

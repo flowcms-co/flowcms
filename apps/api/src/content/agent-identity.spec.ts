@@ -3,6 +3,7 @@ import { AuditService } from "../audit/audit.service";
 import { AuditExportController } from "../ee/audit-export/audit-export.controller";
 import { buildActivity } from "../dashboard/dashboard-math";
 import { ContentEntriesService } from "./content-entries.service";
+import { requestContext } from "../common/request-context";
 import { ContentListService } from "./content-list.service";
 import { TrashController } from "./trash.controller";
 
@@ -90,5 +91,60 @@ describe("agent identity in what the API returns", () => {
         const prisma = { deletedItem: { findMany: async () => [{ id: "d1", deletedBy: STORED, deletedById: null }], count: async () => 1 } };
         const res = await new TrashController(prisma as never, {} as never, {} as never).list({ workspaceId: "w" } as never);
         expect(res.items[0]).toEqual({ id: "d1", deletedBy: SHOWN, deletedByKind: "agent" });
+    });
+});
+
+describe("notifications for a token's status changes", () => {
+    const token = { apiToken: { id: "t1", name: "City pages script" }, headers: {} };
+    const session = { user: creator, headers: {} };
+
+    function service(from: string) {
+        const create = vi.fn(async (..._a: unknown[]) => undefined);
+        const createMany = vi.fn(async (..._a: unknown[]) => undefined);
+        const reviewers = vi.fn(async (..._a: unknown[]) => ["u1", "u2"]);
+        const row = { id: "e1", status: from, data: { title: "City page" }, draftData: null, slug: "c", locale: "en", authorId: "u1", lastEditorId: null, authorOverrideId: null, contentType: { id: "c", name: "Page", apiId: "page", pluralApiId: "pages", schema: { fields: [] } } };
+        let status = from;
+        const prisma = {
+            contentEntry: { findFirst: async () => row, update: async (a: { data: { status?: string } }) => ({ ...row, status: (status = a.data.status ?? status) }) },
+            contentType: { findMany: async () => [] },
+            contentVersion: { findFirst: async () => null, create: async () => ({}) },
+            contentReview: { deleteMany: async () => ({}), upsert: async () => ({}), count: async () => 1, findMany: async () => [] },
+            user: { findUnique: async () => creator, findMany: async () => [creator] },
+            workspace: { findUnique: async () => ({ authorMode: "creator", approvalsRequired: 1 }) },
+            auditLog: { findMany: async () => [] },
+        };
+        const noop = { delByPrefix: async () => undefined, dispatch: async () => undefined, syncEntry: async () => undefined };
+        const entries = new ContentEntriesService(prisma as never, noop as never, { create, createMany, reviewers } as never, noop as never, noop as never, {} as never, noop as never);
+        return { entries, create, createMany, reviewers };
+    }
+    const run = <T>(req: object, fn: () => Promise<T>) => requestContext.run(req as never, fn);
+
+    it("submit for review: every reviewer, named as the agent", async () => {
+        const s = service("DRAFT");
+        await run(token, () => s.entries.update("w", "e1", { status: "IN_REVIEW" } as never));
+        expect(s.reviewers).toHaveBeenCalledWith("w", undefined);
+        expect(s.createMany.mock.calls[0][2]).toMatchObject({ body: `${SHOWN} submitted “City page” for review.` });
+    });
+
+    it("publish: the author hears about it, even when they made the token", async () => {
+        const s = service("APPROVED");
+        await run(token, () => s.entries.publish("w", "e1", undefined, ["content.publish"]));
+        expect(s.create.mock.calls[0].slice(1)).toMatchObject(["u1", { type: "published" }]);
+    });
+
+    it("approval through a token: names the agent, not the creator", async () => {
+        const s = service("IN_REVIEW");
+        await run(token, () => s.entries.recordReview("w", "e1", "u1", "approve"));
+        expect(s.create.mock.calls[0][2]).toMatchObject({ body: `“City page” was approved by ${SHOWN}.` });
+    });
+
+    it("a person is still not told about their own change, and a job tells nobody", async () => {
+        const own = service("APPROVED");
+        await run(session, () => own.entries.publish("w", "e1", "u1", ["content.publish"]));
+        const job = service("APPROVED");
+        await job.entries.publish("w", "e1", undefined, ["content.publish"]);
+        expect(own.create).not.toHaveBeenCalled();
+        expect(job.create).not.toHaveBeenCalled();
+        expect(job.createMany).not.toHaveBeenCalled();
     });
 });

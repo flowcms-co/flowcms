@@ -538,7 +538,8 @@ export class ContentEntriesService {
             await this.logEvent(workspaceId, reviewerId, "content.request_changes", entryId, { versions: at, metadata: note?.trim() ? { note: note.trim() } : undefined });
             if (entry.status !== "DRAFT") await this.prisma.contentEntry.update({ where: { id: entryId }, data: { status: "DRAFT" } });
             const authorId = effectiveAuthorId(entry, await this.authorMode(workspaceId));
-            if (authorId && authorId !== reviewerId) {
+            // The creator of a token didn't do this themselves, so they hear about it too.
+            if (authorId && (authorId !== reviewerId || currentAgentName())) {
                 try {
                     await this.notifications.create(workspaceId, authorId, {
                         type: "changes_requested",
@@ -573,35 +574,40 @@ export class ContentEntriesService {
         return this.listReviews(workspaceId, entryId);
     }
 
-    /** Fire notifications for a status transition (best-effort, never blocks the write). */
+    /** Fire notifications for a status transition (best-effort, never blocks the write).
+     *  Sent for a person or an API token; the scheduler and jobs have neither. */
     private async notifyTransition(
         workspaceId: string,
-        actorId: string,
+        actorId: string | undefined,
         entry: { id: string; authorId: string | null; lastEditorId: string | null; authorOverrideId: string | null },
         title: string,
         from: ContentStatus,
         to: ContentStatus,
     ) {
-        if (from === to) return;
+        const agent = currentAgentName();
+        if (from === to || (!actorId && !agent)) return;
         const href = `/content/editor?id=${entry.id}`;
-        const actor = await this.prisma.user.findUnique({ where: { id: actorId }, select: { name: true, email: true } });
-        const who = actor?.name ?? actor?.email ?? "Someone";
+        const actor = !agent && actorId ? await this.prisma.user.findUnique({ where: { id: actorId }, select: { name: true, email: true } }) : null;
+        const who = agent ?? actor?.name ?? actor?.email ?? "Someone";
+        // Nobody is told about their own action. A token's action is nobody's own,
+        // even where it is stored against the token's creator.
+        const self = agent ? undefined : actorId;
         try {
             // "Your content was ..." goes to the entry's author as the workspace defines it.
             const authorId = effectiveAuthorId(entry, await this.authorMode(workspaceId));
             if (to === "IN_REVIEW") {
-                const reviewers = await this.notifications.reviewers(workspaceId, actorId);
+                const reviewers = await this.notifications.reviewers(workspaceId, self);
                 await this.notifications.createMany(workspaceId, reviewers, {
                     type: "review_requested",
                     title: "Content submitted for review",
                     body: `${who} submitted “${title}” for review.`,
                     href: "/content?status=review",
                 });
-            } else if (to === "APPROVED" && authorId && authorId !== actorId) {
+            } else if (to === "APPROVED" && authorId && authorId !== self) {
                 await this.notifications.create(workspaceId, authorId, { type: "approved", title: "Your content was approved", body: `“${title}” was approved by ${who}.`, href });
-            } else if (to === "PUBLISHED" && authorId && authorId !== actorId) {
+            } else if (to === "PUBLISHED" && authorId && authorId !== self) {
                 await this.notifications.create(workspaceId, authorId, { type: "published", title: "Your content was published", body: `“${title}” is now live.`, href });
-            } else if (to === "SCHEDULED" && authorId && authorId !== actorId) {
+            } else if (to === "SCHEDULED" && authorId && authorId !== self) {
                 await this.notifications.create(workspaceId, authorId, { type: "scheduled", title: "Your content was scheduled", body: `“${title}” was scheduled by ${who}.`, href });
             }
         } catch {
@@ -1232,7 +1238,7 @@ export class ContentEntriesService {
             await this.relations.syncEntry(workspaceId, e.id, e.contentTypeId, e.contentType.schema, merged);
         }
         await this.propagateReverse(workspaceId, e.id, e.contentType.schema, submittedReverse, { actorId, role, actorPermissions });
-        if (actorId && targetStatus !== existing.status) {
+        if (targetStatus !== existing.status) {
             await this.notifyTransition(workspaceId, actorId, existing, this.title(e), existing.status, targetStatus);
         }
         // A new review cycle: clear prior sign-offs when (re-)entering review.
@@ -1344,7 +1350,7 @@ export class ContentEntriesService {
             data: { status, publishedAt, ...(status === "PUBLISHED" ? { firstPublishedAt: existing.firstPublishedAt ?? existing.publishedAt ?? publishedAt, scheduledAt: null } : {}) },
             include: { contentType: { select: CT_SELECT } },
         });
-        if (actorId && status !== existing.status) {
+        if (status !== existing.status) {
             await this.notifyTransition(workspaceId, actorId, existing, this.title(e), existing.status, status);
         }
         if (status !== existing.status) {
