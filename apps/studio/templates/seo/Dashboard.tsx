@@ -625,8 +625,10 @@ const SeoDashboard = () => {
 /** A value + label column with either a delta chip or a descriptive caption.
  *  Used by the AI Search (caption) and Backlinks (delta + caption) cards. */
 const TripleStat = ({ value, label, delta, caption }: { value: string; label: string; delta?: string; caption?: string }) => (
-    <div>
-        <StatNumber value={value} className="block font-poppins text-h3 font-extrabold text-black dark:text-white" />
+    // min-w-0 + truncate: a text value (a long referrer domain) must clip inside its column,
+    // not widen the card and scroll the whole page sideways. Full value on hover.
+    <div className="min-w-0" title={value}>
+        <StatNumber value={value} className="block truncate font-poppins text-h3 font-extrabold text-black dark:text-white" />
         <div className="mt-0.5 truncate text-caption-2 text-grey">{label}</div>
         {delta && (
             <div className="mt-1.5">
