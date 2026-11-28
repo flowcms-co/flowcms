@@ -48,6 +48,9 @@ export function presentStored(storedName: string | null | undefined, userId?: st
     return { name, kind };
 }
 
+/** The author shown for an entry that no person is the author of. */
+export const agentAuthor = () => ({ id: null, kind: "agent" as const, name: AGENT_NAME, title: null, avatarUrl: null, avatarStyle: null });
+
 /** A write token as needed to guess who made an unattributed change. */
 export type WriteToken = { name: string; createdAt: Date; revokedAt: Date | null };
 

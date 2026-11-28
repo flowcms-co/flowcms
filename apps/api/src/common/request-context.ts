@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Request } from "express";
-import { storedTokenName } from "./actor";
+import { presentActor, storedTokenName } from "./actor";
 
 /**
  * The request being handled, reachable from any service it calls (set by a
@@ -31,4 +31,10 @@ export function currentActor(): Actor {
     if (req.apiToken) return { ...base, userId: null, name: storedTokenName(req.apiToken.name), role: "API token", tokenId: req.apiToken.id };
     if (req.user) return { ...base, userId: req.user.id, name: req.user.name || req.user.email || null, role: req.user.role?.name ?? null, tokenId: null };
     return { ...base, userId: null, name: null, role: null, tokenId: null };
+}
+
+/** The shown name of the token making this request; null for anyone else. */
+export function currentAgentName(): string | null {
+    const { tokenId, name } = currentActor();
+    return tokenId ? presentActor({ tokenId, storedName: name }).name : null;
 }

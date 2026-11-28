@@ -121,7 +121,7 @@ export class DashboardService {
                 where: { workspaceId, resource: "ContentEntry", action: { startsWith: "content." } },
                 orderBy: { createdAt: "desc" },
                 take: 200,
-                select: { id: true, action: true, userId: true, resourceId: true, createdAt: true, actorName: true },
+                select: { id: true, action: true, userId: true, resourceId: true, createdAt: true, actorName: true, tokenId: true },
             }),
             // Only this week's items: what is still scheduled, and what went live.
             this.prisma.contentEntry.findMany({

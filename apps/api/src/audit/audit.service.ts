@@ -6,7 +6,7 @@ import { RedisService } from "../redis/redis.service";
 import { WebhooksService } from "../webhooks/webhooks.service";
 import { MailService } from "../mail/mail.service";
 import { currentActor } from "../common/request-context";
-import { apiActorAt, type WriteToken } from "../common/actor";
+import { AGENT_NAME, agentName, apiActorAt, presentActor, type PresentedActor, type WriteToken } from "../common/actor";
 
 export type AuditEntry = {
     workspaceId: string;
@@ -162,7 +162,26 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
         return where;
     }
 
+    /** Who a row is shown as (see ../common/actor). */
+    private actorOf(r: Row, tokens: WriteToken[]) {
+        let a: PresentedActor;
+        if (r.tokenId || r.user || r.actorName) {
+            a = presentActor({ tokenId: r.tokenId, storedName: r.actorName, userId: r.userId, user: r.user, role: r.actorRole });
+        } else if (r.resource !== "ContentEntry") {
+            return null;
+        } else if (r.action === "content.publish") {
+            // A content change with no actor predates actor names: it came through the
+            // API, or (a publish) from a schedule, which was logged the same way then.
+            a = { kind: "system", id: null, name: `Scheduled publish or ${AGENT_NAME}`, role: null, tokenName: null };
+        } else {
+            a = presentActor({ storedName: apiActorAt(tokens, r.createdAt) });
+        }
+        return { ...a, email: a.kind === "user" ? (r.user?.email ?? null) : null };
+    }
+
     private shape(r: Row, tokens: WriteToken[] = []) {
+        // A restore keeps who had deleted the item, in the stored form.
+        const meta = r.metadata as { deletedBy?: string } | null;
         return {
             id: r.id,
             action: r.action,
@@ -173,22 +192,12 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
             slug: r.slug,
             versionBefore: r.versionBefore,
             versionAfter: r.versionAfter,
-            metadata: r.metadata,
+            metadata: meta?.deletedBy ? { ...meta, deletedBy: presentActor({ storedName: meta.deletedBy }).name } : r.metadata,
             ip: r.ip,
             userAgent: r.userAgent,
             createdAt: r.createdAt,
             tokenId: r.tokenId,
-            actor: r.user
-                ? { id: r.user.id, name: r.user.name || r.actorName || r.user.email, email: r.user.email as string | null, role: r.actorRole }
-                : r.actorName
-                  ? { id: r.tokenId, name: r.actorName, email: null, role: r.actorRole }
-                  : r.resource === "ContentEntry"
-                    ? // A content change with no actor predates actor names: it came through the
-                      // API, or (a publish) from a schedule, which was logged the same way then.
-                      r.action === "content.publish"
-                        ? { id: null, name: "Scheduled publish or API agent", email: null, role: null }
-                        : { id: null, name: apiActorAt(tokens, r.createdAt), email: null, role: "API token" }
-                    : null,
+            actor: this.actorOf(r, tokens),
         };
     }
 
@@ -239,30 +248,33 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
         ]);
         return [
             ...members.map((m) => ({ id: m.user.id, name: m.user.name || m.user.email, kind: "user" as const })),
-            ...tokens.map((t) => ({ id: t.id, name: `${t.name} (API token)${t.revokedAt ? ", revoked" : ""}`, kind: "token" as const })),
+            ...tokens.map((t) => ({ id: t.id, name: `${agentName(t.name)}${t.revokedAt ? ", revoked" : ""}`, kind: "agent" as const })),
         ].sort((a, b) => a.name.localeCompare(b.name));
     }
 
     /** Email the workspace's alert list and fire the activity.alert webhook. */
-    private async alert(row: { workspaceId: string; action: string; title: string | null; slug: string | null; actorName: string | null; ip: string | null; createdAt: Date; resourceId: string | null; metadata: Prisma.JsonValue }) {
+    private async alert(row: { workspaceId: string; action: string; title: string | null; slug: string | null; userId: string | null; tokenId: string | null; actorName: string | null; ip: string | null; createdAt: Date; resourceId: string | null; metadata: Prisma.JsonValue }) {
         // A draft entry has no public page: its publish/unpublish isn't worth waking anyone.
         if ((row.action === "content.publish" || row.action === "content.unpublish") && !row.slug) return;
         const ws = await this.prisma.workspace.findUnique({ where: { id: row.workspaceId }, select: { alertsEnabled: true, alertEmails: true, name: true } });
         if (!ws?.alertsEnabled) return;
         const what = `${row.action}${row.title ? `: ${row.title}` : ""}`;
+        const who = row.tokenId || row.actorName ? presentActor({ tokenId: row.tokenId, storedName: row.actorName, userId: row.userId }) : null;
         void this.webhooks.dispatch(row.workspaceId, "activity.alert", {
             action: row.action,
             id: row.resourceId,
             title: row.title,
             slug: row.slug,
-            actor: row.actorName,
+            actor: who?.name ?? null,
+            actorKind: who?.kind ?? null,
+            tokenId: row.tokenId,
             ip: row.ip,
             at: row.createdAt,
             metadata: row.metadata,
         });
         const html =
             `<p><strong>${escapeHtml(what)}</strong></p>` +
-            `<p>By ${escapeHtml(row.actorName ?? "the system")}${row.ip ? ` from ${escapeHtml(row.ip)}` : ""} at ${row.createdAt.toISOString()}.</p>` +
+            `<p>By ${escapeHtml(who?.name ?? "the system")}${row.ip ? ` from ${escapeHtml(row.ip)}` : ""} at ${row.createdAt.toISOString()}.</p>` +
             (row.slug ? `<p>Slug: ${escapeHtml(row.slug)}</p>` : "") +
             `<p>Settings › Activity has the full record.</p>`;
         for (const to of ws.alertEmails ?? []) {

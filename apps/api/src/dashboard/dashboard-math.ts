@@ -1,4 +1,5 @@
 import { zonedDayKey, zonedDayStart, zonedWeekStart, zonedWeekday } from "@flowcms/shared";
+import { presentActor, UNKNOWN_AGENT } from "../common/actor";
 
 /** The slice of an entry the per-user dashboard figures are built from. */
 export type LiteEntry = {
@@ -116,7 +117,7 @@ export function buildMy(mine: LiteEntry[], opts: { now: Date; tz: string; typeNa
     };
 }
 
-type EventRow = { id: string; action: string; userId: string | null; resourceId: string | null; createdAt: Date; actorName?: string | null };
+type EventRow = { id: string; action: string; userId: string | null; resourceId: string | null; createdAt: Date; actorName?: string | null; tokenId?: string | null };
 type Actor = { name: string; role: string; roleName: string; avatarUrl: string | null; avatarStyle: string | null };
 
 /** Recent activity rows from recorded content events: the verb is the action that
@@ -134,7 +135,7 @@ export function buildActivity(
     const kept: EventRow[] = [];
     for (const ev of events) {
         const prev = kept[kept.length - 1];
-        const repeat = ev.action === "content.edit" && prev?.action === "content.edit" && prev.resourceId === ev.resourceId && prev.userId === ev.userId && (prev.actorName ?? null) === (ev.actorName ?? null) && +prev.createdAt - +ev.createdAt < 3_600_000;
+        const repeat = ev.action === "content.edit" && prev?.action === "content.edit" && prev.resourceId === ev.resourceId && prev.userId === ev.userId && (prev.actorName ?? null) === (ev.actorName ?? null) && (prev.tokenId ?? null) === (ev.tokenId ?? null) && +prev.createdAt - +ev.createdAt < 3_600_000;
         if (!repeat) kept.push(ev);
     }
     return kept
@@ -142,17 +143,22 @@ export function buildActivity(
         .slice(0, limit)
         .map((ev) => {
             const entry = entryById.get(ev.resourceId!)!;
-            const who = ev.userId ? actorById.get(ev.userId) : undefined;
+            // No actor stored: an API write (or, for a publish, possibly a schedule)
+            // from before actor names were recorded.
+            const storedName = ev.actorName ?? (!ev.userId && ev.action !== "content.publish" ? UNKNOWN_AGENT : null);
+            const actor = presentActor({ tokenId: ev.tokenId, storedName, userId: ev.userId });
+            const agent = actor.kind === "agent";
+            const who = !agent && ev.userId ? actorById.get(ev.userId) : undefined;
             return {
                 id: ev.id,
                 entryId: ev.resourceId!,
-                // No user = the scheduler or an API token; a user with no membership has left.
-                // No actor stored: an API write (or, for a publish, possibly a schedule) from
-                // before actor names were recorded.
-                person: who?.name ?? (ev.userId ? "Former member" : (ev.actorName ?? (ev.action === "content.publish" ? "System" : "API agent"))),
-                role: who?.role ?? (ev.userId ? "member" : "system"),
-                roleName: who?.roleName ?? (ev.userId ? "Member" : ev.actorName?.endsWith("(API token)") ? "API token" : "Automation"),
-                authorId: ev.userId,
+                // An agent shows as itself, whoever's id is stored with the row. No
+                // person otherwise means the scheduler or other automation.
+                kind: actor.kind,
+                person: agent ? actor.name : (who?.name ?? (ev.userId ? "Former member" : (ev.actorName ?? "System"))),
+                role: who?.role ?? (!agent && ev.userId ? "member" : "system"),
+                roleName: agent ? "Agent" : (who?.roleName ?? (ev.userId ? "Member" : "Automation")),
+                authorId: agent ? null : ev.userId,
                 avatarUrl: who?.avatarUrl ?? null,
                 avatarStyle: who?.avatarStyle ?? null,
                 action: EVENT_VERB[ev.action],

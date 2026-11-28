@@ -176,7 +176,23 @@ describe.skipIf(!RUN)("activity log, versions and rollback (integration)", () =>
         expect(row).toMatchObject({ action: "content.create", userId: null, tokenId: token.id, actorName: "City pages script (API token)", ip: "192.0.2.5" });
         const v = await prisma.contentVersion.findFirstOrThrow({ where: { entryId: created.id } });
         expect(v.actorName).toBe("City pages script (API token)");
+        // Stored as above, shown as the agent.
+        const [shown] = (await audit.list(workspaceId, { entry: created.id })).items;
+        expect(shown.actor).toMatchObject({ kind: "agent", id: token.id, name: "Flow Agent · City pages script" });
+        expect((await entries.versions(workspaceId, created.id))[0]).toMatchObject({ author: "Flow Agent · City pages script", authorKind: "agent" });
+        const listed = (await entries.list(workspaceId, { typeId })).find((x) => x.id === created.id);
+        expect(listed?.author).toMatchObject({ kind: "agent", name: "Flow Agent" });
         await expect(prisma.auditLog.update({ where: { id: row.id }, data: { actorName: "someone else" } })).rejects.toThrow(/append-only/);
+    });
+
+    it("shows a review made through a token as the agent, not the token's creator", async () => {
+        const e = await as({ token, ip: "192.0.2.5" }, () => entries.create(workspaceId, null, { contentTypeId: typeId, title: "Agent review", slug: `rev-${uniq()}`, data: {} } as never));
+        await prisma.contentEntry.update({ where: { id: e.id }, data: { status: "IN_REVIEW" } });
+        const res = await as({ token, ip: "192.0.2.5" }, () => entries.recordReview(workspaceId, e.id, userA.id, "approve"));
+        expect(res.history[0]).toMatchObject({ actor: "Flow Agent · City pages script", actorKind: "agent", tokenId: token.id });
+        expect(res.reviews[0].reviewer).toBe(userA.name); // the review itself stays the person's
+        const { items } = await audit.list(workspaceId, { entry: e.id, action: "content.approve" });
+        expect(items[0].actor).toMatchObject({ kind: "agent", email: null, name: "Flow Agent · City pages script" });
     });
 
     it("names the API token for versions and log rows saved before authors were recorded", async () => {
@@ -184,9 +200,9 @@ describe.skipIf(!RUN)("activity log, versions and rollback (integration)", () =>
         await prisma.contentVersion.create({ data: { entryId: e.id, data: {}, status: "DRAFT", versionNumber: 1, label: "draft" } });
         await prisma.auditLog.create({ data: { workspaceId, action: "content.edit", resource: "ContentEntry", resourceId: e.id } });
         const [v] = await entries.versions(workspaceId, e.id);
-        expect(v.author).toBe("City pages script (API token)"); // the only write token then
+        expect(v.author).toBe("Flow Agent · City pages script"); // the only write token then
         const { items } = await audit.list(workspaceId, { entry: e.id });
-        expect(items[0].actor?.name).toBe("City pages script (API token)");
+        expect(items[0].actor?.name).toBe("Flow Agent · City pages script");
     });
 
         it("bulk-sets a nested field on each working copy without touching live data, status or other keys", async () => {
@@ -257,7 +273,7 @@ describe.skipIf(!RUN)("activity log, versions and rollback (integration)", () =>
         const asToken = <T>(fn: () => Promise<T>) => as({ token, ip: "192.0.2.5" }, fn);
 
         const up = await asToken(() => assets.upload(workspaceId, null, file, "heroes", { alt: "Water damage crew", tags: ["Hero"], dedupe: true }));
-        expect(up).toMatchObject({ alt: "Water damage crew", tags: ["hero"], folder: "heroes", uploadedBy: "City pages script (API token)" });
+        expect(up).toMatchObject({ alt: "Water damage crew", tags: ["hero"], folder: "heroes", uploadedBy: "Flow Agent · City pages script", uploadedByKind: "agent" });
         expect(up.ref).toMatch(/^\/media\/.+\.webp$/);
         const again = await asToken(() => assets.upload(workspaceId, null, file, undefined, { dedupe: true }));
         expect(again).toMatchObject({ id: up.id, existing: true });

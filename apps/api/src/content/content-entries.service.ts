@@ -22,8 +22,8 @@ import { placeholdersIn, resolvePlaceholders, slugFromPattern } from "./slug-pat
 import { draftDiff, getPath, pickPaths, setPaths, type FieldChange } from "./draft-diff";
 import { eventForStatusChange, type ContentEvent } from "./content-events";
 import { AuditService } from "../audit/audit.service";
-import { currentActor } from "../common/request-context";
-import { apiActorAt } from "../common/actor";
+import { currentActor, currentAgentName } from "../common/request-context";
+import { AGENT_NAME, agentAuthor, apiActorAt, presentActor, presentStored } from "../common/actor";
 
 /** The content-type columns every entry read needs: identity + the schema JSON,
  *  which carries the page type that `entryPath` uses to build the public path
@@ -299,18 +299,28 @@ export class ContentEntriesService {
         const tokens = rows.some((r) => !r.actorName && !r.createdById)
             ? await this.prisma.apiToken.findMany({ where: { workspaceId, type: { in: ["AGENT", "ADMIN"] } }, select: { name: true, createdAt: true, revokedAt: true } })
             : [];
-        const authorOf = (v: (typeof rows)[number]) => v.actorName ?? (v.createdById ? (nameOf(v.createdById) ?? "Former member") : apiActorAt(tokens, v.createdAt));
-        return rows.map((v) => ({
-            id: v.id,
-            versionNumber: v.versionNumber,
-            status: v.status,
-            label: v.label,
-            note: v.note,
-            title: ((v.data as { title?: string })?.title) ?? "Untitled",
-            author: authorOf(v),
-            createdAt: v.createdAt,
-            updatedAt: v.updatedAt,
-        }));
+        const authorOf = (v: (typeof rows)[number]) =>
+            presentActor({ storedName: v.actorName ?? (v.createdById ? nameOf(v.createdById) : apiActorAt(tokens, v.createdAt)), userId: v.createdById });
+        return rows.map((v) => {
+            const author = authorOf(v);
+            return {
+                id: v.id,
+                versionNumber: v.versionNumber,
+                status: v.status,
+                label: v.label,
+                note: v.note,
+                title: ((v.data as { title?: string })?.title) ?? "Untitled",
+                author: author.name,
+                authorKind: author.kind,
+                createdAt: v.createdAt,
+                updatedAt: v.updatedAt,
+            };
+        });
+    }
+
+    private versionAuthor(v: { actorName: string | null; createdById: string | null }) {
+        const { name, kind } = presentStored(v.actorName, v.createdById);
+        return { author: name, authorKind: kind };
     }
 
     /** A version by its id or its number ("41" or "v41"), within the workspace. */
@@ -332,7 +342,7 @@ export class ContentEntriesService {
         const [meta] = (await this.versions(workspaceId, entryId)).filter((x) => x.id === v.id);
         const live = entry.status === "PUBLISHED" ? entry.data : null;
         return {
-            ...(meta ?? { id: v.id, versionNumber: v.versionNumber, status: v.status, label: v.label, note: v.note, author: v.actorName, createdAt: v.createdAt }),
+            ...(meta ?? { id: v.id, versionNumber: v.versionNumber, status: v.status, label: v.label, note: v.note, ...this.versionAuthor(v), createdAt: v.createdAt }),
             data: v.data,
             // What restoring this version would change on the live page (null when the
             // entry isn't live), and in the content being edited.
@@ -471,15 +481,19 @@ export class ContentEntriesService {
             where: { workspaceId, resourceId: entryId, action: { in: [...SIGNOFF_ACTIONS] } },
             orderBy: { createdAt: "desc" },
             take: 100,
-            select: { id: true, action: true, actorName: true, userId: true, createdAt: true, versionAfter: true, metadata: true, user: { select: { name: true, email: true } } },
+            select: { id: true, action: true, actorName: true, userId: true, tokenId: true, createdAt: true, versionAfter: true, metadata: true, user: { select: { name: true, email: true } } },
         });
         return rows.flatMap((r) => {
             const m = (r.metadata ?? {}) as { note?: string; reason?: string; fromVersion?: number; denied?: boolean };
             if (m.denied) return []; // refused attempts are in the activity log, not the sign-off log
+            // The name saved with the row comes first; the user's is for rows without one.
+            const who = presentActor({ tokenId: r.tokenId, storedName: r.actorName, userId: r.userId, user: r.actorName ? null : r.user });
             return [{
                 id: r.id,
                 action: r.action,
-                actor: r.actorName ?? r.user?.name ?? r.user?.email ?? (r.userId ? "Former member" : "System"),
+                actor: who.name,
+                actorKind: who.kind,
+                tokenId: r.tokenId,
                 at: r.createdAt,
                 version: r.versionAfter,
                 note: m.note ?? m.reason ?? null,
@@ -514,7 +528,8 @@ export class ContentEntriesService {
             create: { entryId, reviewerId, decision: d, note: note?.trim() || null },
         });
         const reviewer = await this.prisma.user.findUnique({ where: { id: reviewerId }, select: { name: true, email: true } });
-        const who = reviewer?.name ?? reviewer?.email ?? "A reviewer";
+        // A token's review is stored against its creator; the text names the agent.
+        const who = currentAgentName() ?? reviewer?.name ?? reviewer?.email ?? "A reviewer";
         const href = `/content/editor?id=${entryId}`;
         const reviewed = await this.prisma.contentVersion.findFirst({ where: { entryId }, orderBy: { versionNumber: "desc" }, select: { versionNumber: true } });
         const at = reviewed ? { before: reviewed.versionNumber, after: reviewed.versionNumber } : undefined;
@@ -789,7 +804,8 @@ export class ContentEntriesService {
         const members = await this.prisma.membership.findMany({ where: { workspaceId }, select: { user: { select: { id: true, name: true, email: true } } } });
         const list = members.map((m) => ({ id: m.user.id, name: m.user.name ?? m.user.email })).sort((a, b) => a.name.localeCompare(b.name));
         const autoId = autoAuthorId(e, await this.authorMode(workspaceId));
-        return { overrideId: e.authorOverrideId, autoName: list.find((m) => m.id === autoId)?.name ?? null, members: list };
+        // No person as author: the entry was created through a token.
+        return { overrideId: e.authorOverrideId, autoName: autoId ? (list.find((m) => m.id === autoId)?.name ?? null) : AGENT_NAME, members: list };
     }
 
     /** Hand-pick an entry's author (any workspace member); null hands it back to the workspace setting. */
@@ -858,10 +874,13 @@ export class ContentEntriesService {
                 const authorId = effectiveAuthorId(r, mode);
                 const s = this.shape(r, nameOf(authorId));
                 const u = authorId ? userById.get(authorId) : null;
+                // No person as author: the entry was created through a token. Only
+                // this list says so; webhooks (shape) keep `author: null`.
+                if (!authorId) return { ...s, author: agentAuthor() };
                 return {
                     ...s,
                     author: s.author
-                        ? { id: authorId, name: s.author.name, title: u?.title ?? null, avatarUrl: u?.avatarUrl ?? null, avatarStyle: u?.avatarStyle ?? null }
+                        ? { id: authorId, kind: "user" as const, name: s.author.name, title: u?.title ?? null, avatarUrl: u?.avatarUrl ?? null, avatarStyle: u?.avatarStyle ?? null }
                         : null,
                 };
             });

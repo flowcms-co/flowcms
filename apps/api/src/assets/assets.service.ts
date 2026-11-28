@@ -10,6 +10,7 @@ import { WebhooksService } from "../webhooks/webhooks.service";
 import { RedisService } from "../redis/redis.service";
 import { BackupsService, BULK_DELETE_SNAPSHOT_AT } from "../backups/backups.service";
 import { currentActor } from "../common/request-context";
+import { presentStored } from "../common/actor";
 import { safeFetch } from "../common/ssrf";
 import { STORAGE, type StorageDriver } from "./storage";
 import { contentMatchesDeclared } from "./magic";
@@ -202,6 +203,7 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
         const type = this.kind(m.mimeType);
         const hasThumb = type === "image" && m.mimeType !== "image/svg+xml";
         const url = this.urlOf(key);
+        const uploader = presentStored(m.uploadedBy, m.createdById);
         return {
             id: m.id,
             name: m.filename,
@@ -224,7 +226,8 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
             ref: `${URL_PREFIX}/${key}`,
             duplicate,
             createdById: m.createdById,
-            uploadedBy: m.uploadedBy ?? null,
+            uploadedBy: uploader.name,
+            uploadedByKind: uploader.kind,
             createdAt: m.createdAt,
             updatedAt: m.updatedAt,
         };

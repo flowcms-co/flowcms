@@ -1,0 +1,94 @@
+import { describe, expect, it, vi } from "vitest";
+import { AuditService } from "../audit/audit.service";
+import { AuditExportController } from "../ee/audit-export/audit-export.controller";
+import { buildActivity } from "../dashboard/dashboard-math";
+import { ContentEntriesService } from "./content-entries.service";
+import { ContentListService } from "./content-list.service";
+import { TrashController } from "./trash.controller";
+
+/** Every reader shows a token's change as the agent, without a database. */
+const STORED = "City pages script (API token)";
+const SHOWN = "Flow Agent · City pages script";
+const creator = { id: "u1", name: "Harsh", email: "h@x.test" };
+const at = new Date("2026-11-01T10:00:00Z");
+
+/** A review made through a token: the creator's user id, the token's name and id. */
+const tokenReview = {
+    id: "a1", workspaceId: "w", action: "content.publish", resource: "ContentEntry", resourceId: "e1", entryType: "page", title: "T", slug: "t",
+    versionBefore: 1, versionAfter: 2, metadata: { deletedBy: STORED }, ip: null, userAgent: null, createdAt: at,
+    userId: "u1", user: creator, actorName: STORED, actorRole: "API token", tokenId: "t1",
+};
+
+function auditService() {
+    const dispatch = vi.fn(async (..._a: unknown[]) => undefined);
+    const send = vi.fn(async (..._a: unknown[]) => ({}));
+    const prisma = {
+        auditLog: { findMany: async () => [tokenReview], count: async () => 1, create: async () => tokenReview },
+        workspace: { findUnique: async () => ({ alertsEnabled: true, alertEmails: ["a@x.test"], name: "W" }) },
+        membership: { findMany: async () => [], findFirst: async () => null },
+        apiToken: { findMany: async () => [{ id: "t1", name: "City pages script", revokedAt: at }] },
+    };
+    return { audit: new AuditService(prisma as never, {} as never, { dispatch } as never, { send } as never), dispatch, send };
+}
+
+describe("agent identity in what the API returns", () => {
+    it("activity log: the agent, not the token's creator", async () => {
+        const { audit } = auditService();
+        const { items } = await audit.list("w");
+        expect(items[0]).toMatchObject({ tokenId: "t1", actor: { kind: "agent", id: "t1", name: SHOWN, email: null, role: "Agent" }, metadata: { deletedBy: SHOWN } });
+        expect(await audit.actors("w")).toEqual([{ id: "t1", name: `${SHOWN}, revoked`, kind: "agent" }]);
+    });
+
+    it("alert webhook and email", async () => {
+        const { audit, dispatch, send } = auditService();
+        await audit.log({ workspaceId: "w", action: "content.publish", resource: "ContentEntry" });
+        expect(dispatch.mock.calls[0][2]).toMatchObject({ actor: SHOWN, actorKind: "agent", tokenId: "t1" });
+        expect((send.mock.calls[0][1] as { html: string }).html).toContain(`By ${SHOWN} at`);
+    });
+
+    it("CSV export: the new columns come last", async () => {
+        const out: string[] = [];
+        const res = { setHeader: () => undefined, write: (s: string) => out.push(s), end: () => undefined };
+        await new AuditExportController(auditService().audit).export({ workspaceId: "w" } as never, { max: "1" }, res as never);
+        expect(out[0].trim().endsWith("metadata,actorKind,tokenId")).toBe(true);
+        expect(out[1]).toContain(`,${SHOWN},Agent,`);
+        expect(out[1].trim().endsWith(",agent,t1")).toBe(true);
+    });
+
+    it("version history and sign-off log", async () => {
+        const prisma = {
+            contentEntry: { findFirst: async () => ({ id: "e1", status: "DRAFT" }) },
+            contentVersion: { findMany: async () => [{ id: "v1", versionNumber: 1, data: {}, actorName: STORED, createdById: "u1", createdAt: at, updatedAt: at }] },
+            contentReview: { findMany: async () => [] },
+            user: { findMany: async () => [] },
+            workspace: { findUnique: async () => ({ approvalsRequired: 1 }) },
+            auditLog: { findMany: async () => [tokenReview] },
+        };
+        const entries = new ContentEntriesService(prisma as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+        expect((await entries.versions("w", "e1"))[0]).toMatchObject({ author: SHOWN, authorKind: "agent" });
+        expect((await entries.listReviews("w", "e1")).history[0]).toMatchObject({ actor: SHOWN, actorKind: "agent", tokenId: "t1" });
+    });
+
+    it("content list: an entry with no person as author is the agent's", async () => {
+        const raw = [[{ id: "e1", authorId: null }], [{ total: 1n }]];
+        const prisma = { workspace: { findUnique: async () => ({ authorMode: "creator" }) }, $queryRaw: async () => raw.shift() };
+        const page = await new ContentListService(prisma as never).page("w", {});
+        expect(page.items[0].author).toMatchObject({ id: null, kind: "agent", name: "Flow Agent" });
+    });
+
+    it("dashboard: no person's id or picture on a token's change", () => {
+        const rows = buildActivity(
+            [{ id: "a1", action: "content.approve", userId: "u1", tokenId: "t1", actorName: STORED, resourceId: "e1", createdAt: at }],
+            new Map([["e1", { title: "T", contentTypeId: "c" }]]),
+            new Map([["u1", { name: "Harsh", role: "super_admin", roleName: "Super Admin", avatarUrl: "/h.png", avatarStyle: "1" }]]),
+            () => "Page",
+        );
+        expect(rows[0]).toMatchObject({ kind: "agent", person: SHOWN, role: "system", roleName: "Agent", authorId: null, avatarUrl: null, avatarStyle: null });
+    });
+
+    it("deleted items", async () => {
+        const prisma = { deletedItem: { findMany: async () => [{ id: "d1", deletedBy: STORED, deletedById: null }], count: async () => 1 } };
+        const res = await new TrashController(prisma as never, {} as never, {} as never).list({ workspaceId: "w" } as never);
+        expect(res.items[0]).toEqual({ id: "d1", deletedBy: SHOWN, deletedByKind: "agent" });
+    });
+});
