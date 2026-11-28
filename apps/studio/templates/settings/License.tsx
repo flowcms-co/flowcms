@@ -28,6 +28,8 @@ const FEATURE_LABEL: Record<string, string> = {
     ip_policies: "IP allowlists & session policy",
     content_rules: "Content rules & publishing guardrails",
     elements: "Elements: premade infographics in rich text",
+    similarity_meter: "Similarity meter: repeated-text scores and cluster rules",
+    link_assist: "Link Assist: internal link suggestions while you type",
 };
 
 const Plan = ({ info }: { info: LicenseInfo }) => {

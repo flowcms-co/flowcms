@@ -132,6 +132,8 @@ export const PLANS: PlanCard[] = [
             FEATURE_LABEL.ip_policies,
             FEATURE_LABEL.content_rules,
             FEATURE_LABEL.elements,
+            FEATURE_LABEL.similarity_meter,
+            FEATURE_LABEL.link_assist,
             "Priority support & SLA",
         ],
     },

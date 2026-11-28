@@ -13,6 +13,7 @@ import type { LiveFacts } from "./audit/audit-engine";
 import { findLinkOpportunities, linkedPaths } from "./link-opportunities";
 import { linkMany, type LinkRequest } from "./link-edit";
 import { buildLinkTargets, type LinkTarget } from "./link-targets";
+import { neverOf, parseLinkSettings, type LinkSettings } from "./link-settings";
 import { HostGate, DEFAULT_RATE, fetchTarget, politeRequest, rateLimitOf, realUrl, retryAfterMs, type Rate, type RateLimit } from "./polite";
 import { navHrefs, rankSignal, toPaths } from "./audit/indexing";
 
@@ -87,26 +88,42 @@ export class SeoService {
     }
 
     /** The Link Assist target index: published, indexable pages at their routed paths, with link phrases. */
-    async linkTargets(workspaceId: string): Promise<LinkTarget[]> {
+    async linkTargets(workspaceId: string): Promise<{ enabled: boolean; maxLinks: number; targets: LinkTarget[] }> {
+        const cfg = await this.linkSettings(workspaceId);
+        if (!cfg.enabled) return { enabled: false, maxLinks: cfg.maxLinks, targets: [] };
         const [pages, impressions] = await Promise.all([this.sitePages.pages(workspaceId), this.impressionsByPath(workspaceId)]);
-        return buildLinkTargets(pages, impressions);
+        return { enabled: true, maxLinks: cfg.maxLinks, targets: buildLinkTargets(pages, impressions, neverOf(cfg)) };
+    }
+
+    /** The stored Link Assist settings (defaults when none are stored). The caller decides whether they apply (Enterprise). */
+    async linkSettings(workspaceId: string): Promise<LinkSettings> {
+        const ws = await this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { linkAssistConfig: true } });
+        return parseLinkSettings(ws?.linkAssistConfig);
+    }
+
+    async saveLinkSettings(workspaceId: string, raw: unknown): Promise<LinkSettings> {
+        const cfg = parseLinkSettings(raw);
+        await this.prisma.workspace.update({ where: { id: workspaceId }, data: { linkAssistConfig: cfg } });
+        return cfg;
     }
 
     /** Site-wide link opportunities (v2): every page, ranked candidates, hub and sibling links, orphans. */
-    async internalLinks(workspaceId: string) {
+    async internalLinks(workspaceId: string, useSettings = false) {
         const [pages, impressions, crawl, siteUrl] = await Promise.all([
             this.sitePages.pages(workspaceId),
             this.impressionsByPath(workspaceId),
             this.crawl(workspaceId).catch(() => null),
             this.sitePages.siteUrl(workspaceId),
         ]);
+        // The never-link list and density are Enterprise settings; Community gets the defaults.
+        const cfg = useSettings ? await this.linkSettings(workspaceId) : null;
         let siteHost: string | null = null;
         try { siteHost = siteUrl ? new URL(siteUrl).host : null; } catch { /* no site URL */ }
         // The navigation the crawl saw links from every page, so those pages are not orphans.
         const layoutPaths = (crawl as { navPaths?: string[] } | null)?.navPaths ?? [];
         const byPath = (crawl as { linksByPath?: Record<string, string[]> } | null)?.linksByPath ?? {};
         const renderedLinks = new Map(Object.entries(byPath).map(([k, v]) => [k, new Set(v)]));
-        return findLinkOpportunities(pages, { impressions, layoutPaths, siteHost, headless: !!siteUrl, renderedLinks });
+        return findLinkOpportunities(pages, { impressions, layoutPaths, siteHost, headless: !!siteUrl, renderedLinks, ...(cfg ? { never: neverOf(cfg), maxLinks: cfg.maxLinks } : {}) });
     }
 
     /**

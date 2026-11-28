@@ -1,12 +1,14 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Put, Query, UseGuards } from "@nestjs/common";
 import { Type } from "class-transformer";
-import { ArrayMaxSize, IsArray, IsIn, IsObject, IsOptional, IsString, ValidateNested } from "class-validator";
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Max, Min, ValidateNested } from "class-validator";
 import { PERMISSIONS } from "@flowcms/shared";
 import { CurrentUser, RequirePermissions } from "../auth/decorators";
 import type { AuthUser } from "../auth/types";
 import { FeatureGuard, RequireFeature } from "../license/feature.guard";
+import { LicenseService } from "../license/license.service";
 import { SeoService } from "./seo.service";
 import { isFetchPrefix } from "./polite";
+import { MAX_LINKS_LIMIT } from "./link-settings";
 
 export const FETCH_PREFIX_RULE = "The audit fetch prefix must start with /, use only letters, digits, dots, dashes, underscores and slashes, and have no trailing slash, query string or spaces.";
 
@@ -61,6 +63,13 @@ class ApplyLinksDto {
     @IsArray() @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => BulkLink) links!: BulkLink[];
 }
 
+class LinkSettingsDto {
+    @IsBoolean() enabled!: boolean;
+    @IsInt() @Min(1) @Max(MAX_LINKS_LIMIT) maxLinks!: number;
+    @IsArray() @ArrayMaxSize(500) @IsString({ each: true }) neverIds!: string[];
+    @IsArray() @ArrayMaxSize(500) @IsString({ each: true }) neverPaths!: string[];
+}
+
 class ApplyLinkDto {
     @IsString() sourceId!: string;
     @IsString() targetId!: string;
@@ -70,7 +79,7 @@ class ApplyLinkDto {
 @Controller("seo")
 @RequirePermissions(PERMISSIONS.SEO_READ)
 export class SeoController {
-    constructor(private readonly seo: SeoService) {}
+    constructor(private readonly seo: SeoService, private readonly license: LicenseService) {}
 
     @Get("summary")
     summary(@CurrentUser() user: AuthUser, @Query("days") days?: string) {
@@ -117,9 +126,24 @@ export class SeoController {
         return this.seo.linkTargets(user.workspaceId);
     }
 
+    /** The finder is Community. The Enterprise never-link list and density apply only with `link_assist`. */
     @Get("internal-links")
-    internalLinks(@CurrentUser() user: AuthUser) {
-        return this.seo.internalLinks(user.workspaceId);
+    async internalLinks(@CurrentUser() user: AuthUser) {
+        return this.seo.internalLinks(user.workspaceId, await this.license.has("link_assist"));
+    }
+
+    /** Link Assist settings. Anyone with SEO read sees them; saving needs `link_assist`. */
+    @Get("link-assist/settings")
+    linkSettings(@CurrentUser() user: AuthUser) {
+        return this.seo.linkSettings(user.workspaceId);
+    }
+
+    @Put("link-assist/settings")
+    @UseGuards(FeatureGuard)
+    @RequireFeature("link_assist")
+    @RequirePermissions(PERMISSIONS.SEO_MANAGE)
+    saveLinkSettings(@CurrentUser() user: AuthUser, @Body() dto: LinkSettingsDto) {
+        return this.seo.saveLinkSettings(user.workspaceId, dto);
     }
 
     @Post("internal-links/apply")

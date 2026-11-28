@@ -72,7 +72,7 @@ const blockText = (node: PmNode) => {
 const NO_SUGGESTIONS = new Set(["heading", "codeBlock", "flowElement"]);
 
 /** Every phrase in the open document that matches a target, as decoration data. Pure: it only reads the document. */
-export function scanDoc(doc: PmNode, match: Matcher, o: { selfId?: string; ignored?: Set<string> } = {}): Hit[] {
+export function scanDoc(doc: PmNode, match: Matcher, o: { selfId?: string; ignored?: Set<string>; max?: number } = {}): Hit[] {
     const linked = new Set<string>();
     doc.descendants((n) => { for (const m of n.marks) if (m.type.name === "link") linked.add(String(m.attrs.href ?? "")); });
     const used = new Set<string>();
@@ -81,7 +81,7 @@ export function scanDoc(doc: PmNode, match: Matcher, o: { selfId?: string; ignor
         if (NO_SUGGESTIONS.has(node.type.name)) return false;
         if (!node.isTextblock) return true;
         for (const h of match(blockText(node), (t) => t.id === o.selfId || linked.has(t.path) || used.has(t.id))) {
-            if (o.ignored?.has(h.text.toLowerCase())) continue;
+            if (o.ignored?.has(h.text.toLowerCase()) || out.length >= (o.max ?? Infinity)) continue;
             h.candidates.forEach((t) => used.add(t.id));
             out.push({ ...h, from: pos + 1 + h.from, to: pos + 1 + h.to });
         }
@@ -97,7 +97,7 @@ export const SCAN_DELAY_MS = 400;
  * Underlines phrases that match another page. Decorations only: the document, `getHTML()` and anything saved are untouched.
  * ponytail: rescans the whole open field 400 ms after typing stops (fields are small); scan only changed blocks if one gets huge.
  */
-export function createLinkAssist(o: { getMatcher: () => Matcher | null; getSelfId: () => string | undefined; onOpen: (hit: Hit | null, view: EditorView) => void }): { extension: AnyExtension; rescanAll: () => void } {
+export function createLinkAssist(o: { getMatcher: () => Matcher | null; getSelfId: () => string | undefined; getMax?: () => number | undefined; onOpen: (hit: Hit | null, view: EditorView) => void }): { extension: AnyExtension; rescanAll: () => void } {
     const scanners = new Set<() => void>();
     const extension = Extension.create({
         name: "linkAssist",
@@ -130,7 +130,7 @@ export function createLinkAssist(o: { getMatcher: () => Matcher | null; getSelfI
                         const scan = () => {
                             const match = o.getMatcher();
                             if (!match || view.isDestroyed) return;
-                            const hits = scanDoc(view.state.doc, match, { selfId: o.getSelfId(), ignored: linkAssistKey.getState(view.state)?.ignored });
+                            const hits = scanDoc(view.state.doc, match, { selfId: o.getSelfId(), ignored: linkAssistKey.getState(view.state)?.ignored, max: o.getMax?.() });
                             view.dispatch(view.state.tr.setMeta(linkAssistKey, { hits }).setMeta("addToHistory", false));
                         };
                         const later = () => { clearTimeout(timer); timer = setTimeout(scan, SCAN_DELAY_MS); };

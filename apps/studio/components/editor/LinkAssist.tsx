@@ -10,10 +10,11 @@ import { buildMatcher, createLinkAssist, linkAssistKey, type Hit, type LinkTarge
 export const LinkAssistContext = createContext<{ selfId?: string }>({});
 
 // ponytail: one fetch per five minutes per tab; the browser revalidates by ETag.
-let cache: { at: number; p: Promise<LinkTarget[]> } | null = null;
+type Loaded = { targets: LinkTarget[]; maxLinks: number };
+let cache: { at: number; p: Promise<Loaded> } | null = null;
 const loadTargets = () => {
     if (!cache || Date.now() - cache.at > 5 * 60_000) {
-        const p = api<LinkTarget[]>("/seo/link-targets").catch(() => { cache = null; return [] as LinkTarget[]; });
+        const p = api<Loaded>("/seo/link-targets").catch(() => { cache = null; return { targets: [], maxLinks: 5 } as Loaded; });
         cache = { at: Date.now(), p };
     }
     return cache.p;
@@ -26,6 +27,7 @@ export function useLinkAssist() {
     const licensed = usePlanIfAny()?.has("link_assist") ?? false;
     const { selfId } = useContext(LinkAssistContext);
     const matcher = useRef<Matcher | null>(null);
+    const max = useRef<number | undefined>(undefined);
     const self = useRef(selfId);
     self.current = selfId;
     const [open, setOpen] = useState<Open | null>(null);
@@ -33,6 +35,8 @@ export function useLinkAssist() {
         () => createLinkAssist({
             getMatcher: () => matcher.current,
             getSelfId: () => self.current,
+            // ponytail: the density cap counts per rich text field, not per whole page; sum across fields if that is too loose.
+            getMax: () => max.current,
             onOpen: (hit, view) => {
                 if (!hit) return setOpen(null);
                 const c = view.coordsAtPos(hit.from);
@@ -44,9 +48,10 @@ export function useLinkAssist() {
     useEffect(() => {
         if (!licensed) return;
         let off = false;
-        loadTargets().then((t) => {
-            if (off || !t.length) return;
-            matcher.current = buildMatcher(t);
+        loadTargets().then(({ targets, maxLinks }) => {
+            if (off || !targets.length) return;
+            max.current = maxLinks;
+            matcher.current = buildMatcher(targets);
             la.rescanAll();
         });
         return () => { off = true; };

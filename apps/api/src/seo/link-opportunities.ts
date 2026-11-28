@@ -27,6 +27,8 @@ export type LinkPage = { id: string; path: string; title: string; data: Record<s
 export type LinkScanOptions = {
     impressions?: Map<string, number>;
     never?: NeverLink;
+    /** Most phrase suggestions per page (the Link Assist density setting); default 5. */
+    maxLinks?: number;
     /** Paths the site layout links from every page (navigation, footer): they are not orphans and need no structural link. */
     layoutPaths?: Iterable<string>;
     /** Host of the public site, so absolute links to it count as internal. */
@@ -180,7 +182,7 @@ export function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOptions =
         const structural = o.kind === "hub" || o.kind === "to-hub";
         const key = `${o.sourceId}|${structural}`;
         const n = perSource.get(key) ?? 0;
-        if (n >= (structural ? PER_SOURCE_STRUCTURAL : PER_SOURCE)) continue;
+        if (n >= (structural ? PER_SOURCE_STRUCTURAL : opts.maxLinks ?? PER_SOURCE)) continue;
         perSource.set(key, n + 1);
         limited.push(o);
         if (limited.length >= MAX_TOTAL) break;

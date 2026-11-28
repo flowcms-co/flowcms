@@ -5,6 +5,7 @@ import SubTabs, { type SubTab } from "@/components/shell/SubTabs";
 import Integrations from "@/templates/settings/Integrations";
 import AnalyticsConnect from "@/templates/settings/AnalyticsConnect";
 import SeoConnectors from "@/templates/settings/SeoConnectors";
+import LinkAssistCard from "@/templates/settings/LinkAssistCard";
 import ConnectorsSection from "@/templates/settings/ConnectorsSection";
 import EmailSettings from "@/templates/settings/EmailSettings";
 import StorageSettings from "@/templates/settings/StorageSettings";
@@ -41,6 +42,7 @@ const IntegrationsSettings = () => {
                 <div className="flex flex-col gap-8">
                     <AnalyticsConnect />
                     <SeoConnectors />
+                    <LinkAssistCard />
                 </div>
             )}
             {active === "automation" && <ConnectorsSection />}

@@ -23,10 +23,11 @@ const MAX_LINK_PHRASES = 5;
  */
 export function buildLinkTargets(pages: PageLike[], impressions: Map<string, number> = new Map(), never: NeverLink = {}): LinkTarget[] {
     const neverIds = new Set(never.ids ?? []);
-    const neverPaths = new Set(never.paths ?? []);
+    const key = (x: string) => (x.replace(/[?#].*$/, "").replace(/(.)\/+$/, "$1") || "/").toLowerCase();
+    const neverPaths = new Set([...(never.paths ?? [])].map(key));
     const out: LinkTarget[] = [];
     for (const p of pages) {
-        if (p.path === "/" || isNoindex(p.data) || p.data.neverLink === true || neverIds.has(p.id) || neverPaths.has(p.path)) continue;
+        if (p.path === "/" || isNoindex(p.data) || p.data.neverLink === true || neverIds.has(p.id) || neverPaths.has(key(p.path))) continue;
         const d = p.data;
         const title = tidy(typeof d.title === "string" ? d.title : "");
         const found: { text: string; kind: PhraseKind }[] = [

@@ -52,6 +52,7 @@ model Workspace {
   seoRecheckDays Int     @default(14) // every page is re-verified against the live site within this many days
   seoFetchPrefixEnc String? // encrypted secret path prefix live audit fetches go through ("/_audit/<key>"); never returned by the API
   seoLearnedRate Json?   // { "<host>": rps } crawl-rate ceiling learned from the site's refusals
+  linkAssistConfig Json? // Enterprise (link_assist): { enabled, maxLinks, neverIds, neverPaths }; parsed by parseLinkSettings, null = defaults
   // White-label (Enterprise `white_label`): a workspace's own studio branding.
   // Stored on the core model (nullable) but only APPLIED when licensed; writes are
   // gated by the ee/white-label controller.
