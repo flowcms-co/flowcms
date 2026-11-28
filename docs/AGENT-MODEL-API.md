@@ -98,6 +98,21 @@ A review made through a token still counts as the review of the person who
 created the token, and the reviews list shows that person. The activity log, the
 sign-off log, the dashboard and notifications name the agent.
 
+### What changed for scripts
+
+- A token's role reads `Agent` instead of `API token`: `actor.role` on activity,
+  the CSV `actorRole` column and the dashboard role label.
+- On a review or draft approval made through a token, `actor.id` is the token's id
+  and `actor.email` is empty. Both used to give the token's creator. The CSV
+  `actor` column, which prefers the email, shows the agent.
+- `GET /api/agent/:type` returns an `author` object for an entry with no person as
+  author. It used to return `null`, so check `author.kind` rather than whether
+  `author` is set. A single entry read and webhooks still return `null`.
+- Filtering the activity log or its export by a person leaves out changes made
+  through their tokens. Filter by the token id to see them.
+- A person can't take a name that reads like a token: one ending in
+  `(API token)`, reading `API agent` or starting with `Flow Agent`.
+
 ## Example: add a repeatable image field to a component
 
 A repeatable image list is a repeatable Component field with a Media field
