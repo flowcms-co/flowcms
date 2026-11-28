@@ -41,6 +41,8 @@ export interface CanonicalContent {
     plainText: string;
     /** Reassembled HTML (concatenated rich-text + wrapped plain blocks). */
     html: string;
+    /** Rich text and plain pieces in document order (html and text interleaved as authored). */
+    ordered: string[];
     /** Word count of plainText. */
     wordCount: number;
     /** In-content headings (H2+ from rich text). The page title (H1) is added by callers. */
@@ -158,6 +160,8 @@ export const isUrlOrPath = (s: string) => /^(https?:\/\/|\/|data:|mailto:|tel:|#
 type Acc = {
     html: string[];
     text: string[];
+    /** Every html and text piece in document order. */
+    seq: string[];
     images: { src: string; alt?: string | null }[];
     links: number;
     specs: StructuredDataSpec[];
@@ -223,6 +227,7 @@ function collectInstance(obj: Record<string, unknown>, acc: Acc, depth: number) 
             if (!s) continue;
             if (isHtml(s)) {
                 acc.html.push(s);
+                acc.seq.push(s);
                 htmlImages(s, acc);
                 acc.links += countInternalLinks(s);
             } else if (isImageUrl(s)) {
@@ -231,6 +236,7 @@ function collectInstance(obj: Record<string, unknown>, acc: Acc, depth: number) 
                 // CTA url / single-token value — not body content.
             } else {
                 acc.text.push(s);
+                acc.seq.push(s);
             }
         } else if (v && typeof v === "object") {
             collectValue(v, acc, depth + 1);
@@ -268,12 +274,13 @@ function collectValue(value: unknown, acc: Acc, depth: number) {
  */
 export function entryToCanonicalContent(entry: EntryLike, opts?: { altFor?: AltLookup; siteHost?: string | null }): CanonicalContent {
     const d = (entry.data ?? {}) as Record<string, unknown>;
-    const acc: Acc = { html: [], text: [], images: [], links: 0, specs: [], altFor: opts?.altFor };
+    const acc: Acc = { html: [], text: [], seq: [], images: [], links: 0, specs: [], altFor: opts?.altFor };
 
     // 1. Legacy body first (keeps ordering + output identical for body-only entries).
     const body = str(d.body);
     if (body.trim()) {
         acc.html.push(body);
+        acc.seq.push(body);
         htmlImages(body, acc);
         acc.links += countInternalLinks(body);
     }
@@ -287,6 +294,7 @@ export function entryToCanonicalContent(entry: EntryLike, opts?: { altFor?: AltL
             const s = value.trim();
             if (s && isHtml(s)) {
                 acc.html.push(s);
+                acc.seq.push(s);
                 htmlImages(s, acc);
                 acc.links += countInternalLinks(s);
             } else if (s && isImageUrl(s)) {
@@ -308,6 +316,7 @@ export function entryToCanonicalContent(entry: EntryLike, opts?: { altFor?: AltL
     return {
         plainText,
         html: htmlAssembled,
+        ordered: acc.seq,
         wordCount: plainText ? plainText.split(/\s+/).filter(Boolean).length : 0,
         headings,
         images: acc.images,

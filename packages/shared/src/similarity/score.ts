@@ -1,4 +1,4 @@
-import { shingles, templateShare, uniqueShare, words } from "./index";
+import { shingles, templateShare, uniqueShare, words } from "./shingle";
 
 /** Band thresholds, as shares (0.30 = 30%) and unique words per page. */
 export type Bands = { greenMean: number; greenWords: number; redMean: number; redWords: number };

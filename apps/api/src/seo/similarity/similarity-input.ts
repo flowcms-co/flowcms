@@ -68,7 +68,7 @@ export function buildClusters(entries: EntryRow[], refs: Map<string, RefRow>, ru
             pages: es.map((e) => {
                 const data = workingData(e, rule.includeDrafts);
                 const kept = Object.fromEntries(Object.entries(data).filter(([k]) => !exclude.has(k)));
-                return { id: e.id, path: e.path, text: entryToCanonicalContent({ data: kept }).html, maskTerms: maskTermsOf(data, rule.maskFields, refs) };
+                return { id: e.id, path: e.path, text: entryToCanonicalContent({ data: kept }).ordered.join("\n"), maskTerms: maskTermsOf(data, rule.maskFields, refs) };
             }),
         });
     }
