@@ -61,6 +61,13 @@ export const MIN_RETENTION_DAYS = 365;
 
 type Row = Prisma.AuditLogGetPayload<{ include: { user: { select: { id: true; name: true; email: true } } } }>;
 
+/** Metadata as it leaves the log: a restore keeps who had deleted the item in
+ *  the stored form. */
+function shownMetadata(metadata: Prisma.JsonValue) {
+    const m = metadata as { deletedBy?: string } | null;
+    return m?.deletedBy ? { ...m, deletedBy: presentActor({ storedName: m.deletedBy }).name } : metadata;
+}
+
 /**
  * The workspace activity log: content, media, user, role, token, webhook and model
  * changes, with who acted (user or API token), from which IP and browser, the entry
@@ -166,7 +173,7 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
     /** Who a row is shown as (see ../common/actor). */
     private actorOf(r: Row, tokens: WriteToken[]) {
         let a: PresentedActor;
-        if (r.tokenId || r.user || r.actorName) {
+        if (r.tokenId || r.userId || r.user || r.actorName) {
             a = presentActor({ tokenId: r.tokenId, storedName: r.actorName, userId: r.userId, user: r.user, role: r.actorRole });
         } else if (r.resource !== "ContentEntry") {
             return null;
@@ -181,8 +188,6 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
     }
 
     private shape(r: Row, tokens: WriteToken[] = []) {
-        // A restore keeps who had deleted the item, in the stored form.
-        const meta = r.metadata as { deletedBy?: string } | null;
         return {
             id: r.id,
             action: r.action,
@@ -193,7 +198,7 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
             slug: r.slug,
             versionBefore: r.versionBefore,
             versionAfter: r.versionAfter,
-            metadata: meta?.deletedBy ? { ...meta, deletedBy: presentActor({ storedName: meta.deletedBy }).name } : r.metadata,
+            metadata: shownMetadata(r.metadata),
             ip: r.ip,
             userAgent: r.userAgent,
             createdAt: r.createdAt,
@@ -271,7 +276,7 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
             tokenId: row.tokenId,
             ip: row.ip,
             at: row.createdAt,
-            metadata: row.metadata,
+            metadata: shownMetadata(row.metadata),
         });
         const html =
             `<p><strong>${escapeHtml(what)}</strong></p>` +

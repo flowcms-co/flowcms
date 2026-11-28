@@ -47,10 +47,16 @@ describe("agent identity in what the API returns", () => {
         expect(findMany.mock.calls[0][0]).toMatchObject({ where: { AND: [{ OR: [{ userId: "u1", tokenId: null }, { tokenId: "u1" }] }] } });
     });
 
+    it("a row of a removed user stays a person's, not a guess at a token", async () => {
+        const orphan = { ...tokenReview, user: null, actorName: null, tokenId: null, metadata: null };
+        const audit = new AuditService({ auditLog: { findMany: async () => [orphan], count: async () => 1 }, apiToken: { findMany: async () => [] } } as never, {} as never, {} as never, {} as never);
+        expect((await audit.list("w")).items[0].actor).toMatchObject({ kind: "user", id: "u1", name: "Former member", email: null });
+    });
+
     it("alert webhook and email", async () => {
         const { audit, dispatch, send } = auditService();
         await audit.log({ workspaceId: "w", action: "content.publish", resource: "ContentEntry" });
-        expect(dispatch.mock.calls[0][2]).toMatchObject({ actor: SHOWN, actorKind: "agent", tokenId: "t1" });
+        expect(dispatch.mock.calls[0][2]).toMatchObject({ actor: SHOWN, actorKind: "agent", tokenId: "t1", metadata: { deletedBy: SHOWN } });
         expect((send.mock.calls[0][1] as { html: string }).html).toContain(`By ${SHOWN} at`);
     });
 
