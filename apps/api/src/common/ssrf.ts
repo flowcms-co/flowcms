@@ -163,6 +163,65 @@ export async function assertPublicEndpoint(raw: string, what: string): Promise<v
     }
 }
 
+/** The body, read as it arrives and abandoned the moment it passes `max` bytes (never buffered whole first). */
+async function readCapped(res: { body: ReadableStream<Uint8Array> | null }, max: number): Promise<ArrayBuffer> {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    const reader = res.body?.getReader();
+    for (;;) {
+        const part = reader ? await reader.read() : { done: true as const, value: undefined };
+        if (part.done) break;
+        size += part.value.byteLength;
+        if (size > max) { await reader!.cancel().catch(() => undefined); throw new Error("Response too large"); }
+        chunks.push(part.value);
+    }
+    const out = new Uint8Array(size);
+    let at = 0;
+    for (const c of chunks) { out.set(c, at); at += c.byteLength; }
+    return out.buffer;
+}
+
+type Pinned = { address: string; family: number };
+function pinnedAgent(pinned: Pinned, connections?: number): Agent {
+    return new Agent({
+        ...(connections ? { connections } : {}),
+        connect: {
+            // Pin DNS to the validated IP. `any`-typed to satisfy undici's LookupFunction
+            // overloads (single-address vs all:[] callback forms).
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            lookup: (_hostname: string, options: any, cb: any) => {
+                if (options && options.all) cb(null, [{ address: pinned.address, family: pinned.family }]);
+                else cb(null, pinned.address, pinned.family);
+            },
+        },
+    });
+}
+
+/**
+ * Keep-alive for one run: one connection per host, reused by the requests of that run.
+ * It changes nothing about the checks: every request still resolves its host and
+ * validates every address against the private ranges first, and the connection is reused
+ * only when the host still resolves to the IP it is pinned to (a different answer gets a
+ * new pinned connection; a private one is refused before any agent is looked at).
+ */
+export class FetchSession {
+    private readonly agents = new Map<string, { agent: Agent; ip: string }>();
+    /** `valid`: every address the host resolved to, all already checked. The connection is kept while the
+     *  IP it is pinned to is still one of them (round-robin DNS may list it second). */
+    agentFor(host: string, pinned: Pinned, valid: string[] = [pinned.address]): Agent {
+        const hit = this.agents.get(host);
+        if (hit && valid.includes(hit.ip)) return hit.agent;
+        if (hit) void hit.agent.close(); // lets requests in flight on it finish, unlike destroy()
+        const agent = pinnedAgent(pinned, 2);
+        this.agents.set(host, { agent, ip: pinned.address });
+        return agent;
+    }
+    close() {
+        for (const { agent } of this.agents.values()) void agent.close();
+        this.agents.clear();
+    }
+}
+
 /**
  * fetch() hardened against SSRF: validates the URL, PINS the connection to the
  * already-validated IP (no re-resolution → no DNS rebinding), enforces a timeout,
@@ -171,7 +230,7 @@ export async function assertPublicEndpoint(raw: string, what: string): Promise<v
 export async function safeFetch(
     raw: string,
     init: RequestInit = {},
-    opts: { timeoutMs?: number; maxRedirects?: number } = {},
+    opts: { timeoutMs?: number; maxRedirects?: number; maxBytes?: number; session?: FetchSession } = {},
 ) {
     const timeoutMs = opts.timeoutMs ?? 10_000;
     const maxRedirects = opts.maxRedirects ?? 0;
@@ -180,17 +239,7 @@ export async function safeFetch(
     for (let hop = 0; ; hop++) {
         const { url, addresses } = await resolveValidated(target);
         const pinned = addresses[0]; // every address was validated; connect to this one only
-        const agent = new Agent({
-            connect: {
-                // Pin DNS to the validated IP. `any`-typed to satisfy undici's LookupFunction
-                // overloads (single-address vs all:[] callback forms).
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                lookup: (_hostname: string, options: any, cb: any) => {
-                    if (options && options.all) cb(null, [{ address: pinned.address, family: pinned.family }]);
-                    else cb(null, pinned.address, pinned.family);
-                },
-            },
-        });
+        const agent = opts.session ? opts.session.agentFor(url.host, pinned, addresses.map((a) => a.address)) : pinnedAgent(pinned);
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         let res;
@@ -199,14 +248,15 @@ export async function safeFetch(
             res = await undiciFetch(url.toString(), { ...(init as any), redirect: "manual", signal: controller.signal, dispatcher: agent });
         } catch (e) {
             clearTimeout(timer);
-            void agent.destroy();
+            if (!opts.session) void agent.destroy();
             throw e;
         }
 
         const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
         if (location && hop < maxRedirects) {
             clearTimeout(timer);
-            void agent.destroy(); // headers already read; body of a redirect is unused
+            await res.body?.cancel().catch(() => undefined); // the body of a redirect is unused; free the connection
+            if (!opts.session) void agent.destroy();
             target = new URL(location, url).toString();
             continue;
         }
@@ -216,7 +266,9 @@ export async function safeFetch(
         // empty stream (the bug that made every safeFetch response come back blank).
         // Return a standard Response so callers' res.json()/res.text()/res.ok work.
         try {
-            const buf = await res.arrayBuffer();
+            // A body over the cap is refused, not truncated (the caller reads whole files or none).
+            if (opts.maxBytes && Number(res.headers.get("content-length")) > opts.maxBytes) throw new Error("Response too large");
+            const buf = opts.maxBytes ? await readCapped(res, opts.maxBytes) : await res.arrayBuffer();
             const headers = new Headers(res.headers as unknown as Headers);
             // The buffer is already-decoded bytes; drop framing headers that would
             // misdescribe it (content-encoding/length) so downstream decode is clean.
@@ -225,7 +277,7 @@ export async function safeFetch(
             return new Response(buf, { status: res.status, statusText: res.statusText, headers });
         } finally {
             clearTimeout(timer);
-            void agent.destroy();
+            if (!opts.session) void agent.destroy();
         }
     }
 }

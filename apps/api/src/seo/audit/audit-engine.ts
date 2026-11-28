@@ -14,7 +14,7 @@
  */
 
 import type { SeoTask } from "../../ai/model-tiers";
-import { MASK_TOKEN, overlap, shingles, words as sharedWords } from "@flowcms/shared";
+import { MASK_TOKEN, shingles, words as sharedWords } from "@flowcms/shared";
 import { SEO_CODES, lookupCode, codesForTask, type Severity } from "./seo-codes";
 
 export interface Finding {
@@ -68,6 +68,8 @@ export interface LiveFacts {
     /** The sample could not tell how the title / description is built. */
     titleUnknown?: boolean;
     descriptionUnknown?: boolean;
+    /** Only ever returned by a fetch, never stored: the run budget ended before the page could be read. */
+    budgetSpent?: boolean;
 }
 
 /** One GSC/GA row (pre-fetched free data) for the analysis task. */
@@ -231,20 +233,40 @@ export function closestDuplicates(
     threshold = 0.25,
 ): { id: string; title: string; url?: string; similarity: number; otherTitle: string }[] {
     const MIN = 12; // too few shingles to judge
-    const sets = pages.map((p) => shingles(sharedWords(p.text)));
+    const sets = pages.map((p) => shingleSet(p.text));
+    // Inverted index: a page only overlaps the pages that share a shingle with it.
+    const index = new Map<string, number[]>();
+    sets.forEach((set, j) => {
+        if (set.size < MIN) return;
+        for (const sh of set) { const l = index.get(sh); if (l) l.push(j); else index.set(sh, [j]); }
+    });
     const out: { id: string; title: string; url?: string; similarity: number; otherTitle: string }[] = [];
     for (let i = 0; i < pages.length; i++) {
         if (skip.has(pages[i].id) || sets[i].size < MIN) continue;
+        const shared = new Map<number, number>();
+        for (const sh of sets[i]) for (const j of index.get(sh) ?? []) if (j !== i) shared.set(j, (shared.get(j) ?? 0) + 1);
+        // Highest overlap, the lowest index on a tie (as the all-pairs scan picked).
         let best = 0;
         let bestJ = -1;
-        for (let j = 0; j < pages.length; j++) {
-            if (i === j || sets[j].size < MIN) continue;
-            const sim = overlap(sets[i], sets[j]);
-            if (sim > best) { best = sim; bestJ = j; }
+        for (const [j, n] of shared) {
+            const sim = n / sets[i].size;
+            if (sim > best || (sim === best && sim > 0 && j < bestJ)) { best = sim; bestJ = j; }
         }
         if (best >= threshold && bestJ >= 0) out.push({ id: pages[i].id, title: pages[i].title, url: pages[i].url, similarity: Math.round(best * 100), otherTitle: pages[bestJ].title });
     }
     return out;
+}
+
+/** A page body's shingles, kept by text so a rebuild does not shingle an unchanged page again. */
+const SHINGLE_MEMO = new Map<string, Set<string>>();
+function shingleSet(text: string): Set<string> {
+    const hit = SHINGLE_MEMO.get(text);
+    if (hit) return hit;
+    const set = shingles(sharedWords(text));
+    // ponytail: oldest-first eviction at 1,000 bodies; the duplicate check compares at most 400 pages.
+    if (SHINGLE_MEMO.size >= 1000) SHINGLE_MEMO.delete(SHINGLE_MEMO.keys().next().value!);
+    SHINGLE_MEMO.set(text, set);
+    return set;
 }
 
 /** Cluster pages whose titles target the same topic (content cannibalization) when
@@ -263,13 +285,25 @@ export function clusterSimilarTitles(
 ): { keyword: string; pages: TitlePage[] }[] {
     const tokens = pages.map((p) => new Set(unmasked(p.title, p.mask).filter((w) => w.length > 2 && !TITLE_STOP.has(w))));
     const sameGroup = (a: TitlePage, b: TitlePage) => !!a.groups?.some((g) => b.groups?.includes(g));
+    // Token index (prefix filter): two titles with Jaccard >= threshold must share one of
+    // their rarest tokens, so only those pairs are compared, not every pair.
+    const freq = new Map<string, number>();
+    for (const t of tokens) for (const w of t) freq.set(w, (freq.get(w) ?? 0) + 1);
+    const rarest = tokens.map((t) => [...t].sort((a, b) => freq.get(a)! - freq.get(b)! || (a < b ? -1 : 1)));
+    const index = new Map<string, number[]>();
+    rarest.forEach((ws, i) => {
+        if (ws.length < 2) return;
+        for (const w of ws.slice(0, ws.length - Math.ceil(threshold * ws.length - 1e-9) + 1)) { const l = index.get(w); if (l) l.push(i); else index.set(w, [i]); }
+    });
     const used = new Array(pages.length).fill(false);
     const clusters: { keyword: string; pages: TitlePage[] }[] = [];
     for (let i = 0; i < pages.length; i++) {
         if (used[i] || tokens[i].size < 2) continue;
+        const near = new Set<number>();
+        for (const w of rarest[i].slice(0, rarest[i].length - Math.ceil(threshold * rarest[i].length - 1e-9) + 1)) for (const j of index.get(w) ?? []) if (j > i) near.add(j);
         const group = [i];
-        for (let j = i + 1; j < pages.length; j++) {
-            if (used[j] || tokens[j].size < 2 || group.some((g) => sameGroup(pages[g], pages[j]))) continue;
+        for (const j of [...near].sort((a, b) => a - b)) {
+            if (used[j] || group.some((g) => sameGroup(pages[g], pages[j]))) continue;
             let shared = 0;
             for (const t of tokens[i]) if (tokens[j].has(t)) shared++;
             const jac = shared / new Set([...tokens[i], ...tokens[j]]).size;

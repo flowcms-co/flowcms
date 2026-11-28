@@ -8,16 +8,16 @@ const urls = (seo: any) => seo.livePage.mock.calls.map((c: any[]) => new URL(c[0
 
 describe("incremental runs", () => {
     it("an unchanged workspace triggers zero fetches on a second run", async () => {
-        const pages = Array.from({ length: 40 }, (_, i) => page(`p${i}`, `/p${i}`));
+        const pages = Array.from({ length: 25 }, (_, i) => page(`p${i}`, `/p${i}`));
         const { audit, seo } = make({ pages, site: "https://x.com" });
         const first = await audit.auditWorkspace("w");
-        expect(first).toMatchObject({ fetched: 40, reused: 0 });
+        expect(first).toMatchObject({ fetched: 25, reused: 0 });
         seo.livePage.mockClear();
         const second = await audit.auditWorkspace("w");
         expect(seo.livePage).not.toHaveBeenCalled();
-        expect(second).toMatchObject({ scanned: 40, fetched: 0, reused: 40, unchanged: 40 });
+        expect(second).toMatchObject({ scanned: 25, fetched: 0, reused: 25, unchanged: 25 });
         expect((await audit.plan("w")).toFetch).toBe(0);
-        expect((await audit.plan("w", "full")).toFetch).toBe(40);
+        expect((await audit.plan("w", "full")).toFetch).toBe(25);
     });
 
     it("changing one parent entry re-fetches exactly its child pages", async () => {
@@ -72,26 +72,26 @@ describe("incremental runs", () => {
 describe("template sampling", () => {
     const cities = (n: number) => Array.from({ length: n }, (_, i) => page(`c${String(i).padStart(4, "0")}`, `/svc/c${i}`, {}, { typeId: "city" }));
 
-    it("verifies a large type by a sample of 50 and labels the rest as inferred, never as clean", async () => {
+    it("verifies a large type by a sample of 20 and labels the rest as inferred, never as clean", async () => {
         const pages = cities(260);
         const title = (url: string) => `Title of c${String(Number(new URL(url).pathname.split("/c")[1])).padStart(4, "0")} | Brand name here`;
         const { audit, seo, ledger } = make({ pages, site: "https://x.com", live: (url) => ({ ...LIVE, title: title(url), canonical: url, ldTypes: ["Service", "FAQPage"] }) });
         const r = await audit.auditWorkspace("w");
         expect(seo.livePage).toHaveBeenCalledTimes(SAMPLE_SIZE);
-        expect(r).toMatchObject({ fetched: 50, inferred: 210, escalatedTypes: [] });
+        expect(r).toMatchObject({ fetched: 20, inferred: 240, escalatedTypes: [] });
         const inferred = ledger.filter((row) => row.live?.inferred);
-        expect(inferred).toHaveLength(210);
-        expect(inferred[0].live).toMatchObject({ inferred: { sample: 50, total: 260 }, ldTypes: ["FAQPage", "Service"] });
+        expect(inferred).toHaveLength(240);
+        expect(inferred[0].live).toMatchObject({ inferred: { sample: 20, total: 260 }, ldTypes: ["FAQPage", "Service"] });
         expect(inferred.every((row) => row.fetchedAt === null)).toBe(true);
         // The inferred title follows the template the sample showed.
         expect(inferred[0].live.title).toBe(`Title of ${inferred[0].target} | Brand name here`);
 
         const issues = await audit.issues("w");
-        expect(issues.counts).toMatchObject({ pages: 260, inferred: 210 });
-        expect(issues.counts.clean).toBeLessThanOrEqual(50); // only fetched pages can be clean
-        expect(issues.freshness!.sampledTypes).toEqual([{ name: "City pages", verified: 50, total: 260 }]);
+        expect(issues.counts).toMatchObject({ pages: 260, inferred: 240 });
+        expect(issues.counts.clean).toBeLessThanOrEqual(20); // only fetched pages can be clean
+        expect(issues.freshness!.sampledTypes).toEqual([{ name: "City pages", verified: 20, total: 260 }]);
 
-        // The template changes: the next run samples 50 different pages (the ones
+        // The template changes: the next run samples 20 different pages (the ones
         // just fetched are no longer the stalest), and pages verified before the
         // change go back to inferred rather than staying "verified".
         const first = new Set(seo.livePage.mock.calls.map((c: any[]) => c[0]));
@@ -104,18 +104,45 @@ describe("template sampling", () => {
         expect(ledger.filter((row) => row.fetchedAt)).toHaveLength(SAMPLE_SIZE);
     });
 
-    it("a sample that disagrees escalates to a full check of that type", async () => {
+    it("a sample that disagrees and that no CMS fact explains is fetched 3 more times at most, then left as mixed for the sweep", async () => {
         const pages = [...cities(260), page("about", "/about")];
         // Every third city page is noindex: the pages of this type are not alike.
         const live = (url: string) => ({ ...LIVE, canonical: url, noindex: Number(new URL(url).pathname.split("/c")[1] ?? 1) % 3 === 0 });
         const { audit, seo, ledger } = make({ pages, site: "https://x.com", live });
         const r = await audit.auditWorkspace("w");
         expect(r.escalatedTypes).toEqual(["city"]);
-        expect(r).toMatchObject({ fetched: 261, inferred: 0 });
-        expect(seo.livePage).toHaveBeenCalledTimes(261);
+        expect(r).toMatchObject({ fetched: 81, inferred: 0, mixedTypes: ["City pages"], unverified: 260 - 80, requests: 81 });
+        expect(seo.livePage).toHaveBeenCalledTimes(81); // 20 + 3 rounds of 20, and the about page
+        expect(ledger).toHaveLength(81); // the rest has no verdict yet: it is not shown as checked or clean
         expect(ledger.every((row) => row.fetchedAt && !row.live.inferred)).toBe(true);
-        // Each page carries its own, fetched, noindex state.
-        expect(ledger.filter((row) => row.live.noindex)).toHaveLength(87);
+    });
+
+    it("a split the CMS knows about is found with one more round and the rest is inferred per part", async () => {
+        // Pages with a robots field are noindex on the live site; the field tells them apart.
+        const pages = Array.from({ length: 200 }, (_, i) => page(`c${String(i).padStart(4, "0")}`, `/svc/c${i}`, i % 3 === 0 ? { robots: "noindex" } : {}, { typeId: "city" }));
+        const live = (url: string) => ({ ...LIVE, canonical: url, noindex: Number(new URL(url).pathname.split("/c")[1]) % 3 === 0 });
+        const { audit, ledger } = make({ pages, site: "https://x.com", live });
+        const r = await audit.auditWorkspace("w");
+        expect(r.mixedTypes).toEqual([]);
+        expect(r.fetched).toBeLessThanOrEqual(60);
+        expect(r.fetched + r.inferred).toBe(200);
+        const inferred = ledger.filter((row) => row.live.inferred);
+        expect(inferred.length).toBeGreaterThan(100);
+        // Each inferred page takes noindex from its own part of the type.
+        expect(inferred.every((row) => row.live.noindex === (Number(row.target.slice(1)) % 3 === 0))).toBe(true);
+    });
+
+    it("stays inside the run budget of 1,500 requests", async () => {
+        // 60 types of 30 pages: all fetched whole (types of 30 or fewer), so 1,800 pages wait on the budget.
+        const pages = Array.from({ length: 1800 }, (_, i) => page(`p${String(i).padStart(4, "0")}`, `/p${i}`, {}, { typeId: `t${i % 60}` }));
+        const { audit, seo } = make({ pages, site: "https://x.com" });
+        const r = await audit.auditWorkspace("w");
+        expect(seo.livePage).toHaveBeenCalledTimes(1500);
+        expect(r).toMatchObject({ requests: 1500, budgetHit: true });
+        // The sweep has no budget.
+        seo.livePage.mockClear();
+        await audit.auditWorkspace("w", undefined, "sweep");
+        expect(seo.livePage).toHaveBeenCalledTimes(1800);
     });
 });
 
@@ -136,6 +163,7 @@ describe("planning", () => {
         const rows = new Map([["a", { fetchedAt: day(2) }], ["b", { fetchedAt: day(2) }]]);
         expect([...planRun(pages, rows, { mode: "changed", hasSite: true }).values()]).toEqual(["reuse", "reuse"]);
         expect([...planRun(pages, rows, { mode: "full", hasSite: true }).values()]).toEqual(["fetch", "fetch"]);
+        expect([...planRun(pages, rows, { mode: "sweep", hasSite: true }).values()]).toEqual(["fetch", "fetch"]);
         expect([...planRun(pages, new Map(), { mode: "full", hasSite: false }).values()]).toEqual(["reuse", "reuse"]);
     });
 
@@ -143,7 +171,7 @@ describe("planning", () => {
         const pages = Array.from({ length: 120 }, (_, i) => p(`c${i}`, "city"));
         const actions = [...planRun(pages, new Map(), { mode: "sample", hasSite: true }).values()];
         expect(actions.filter((a) => a === "fetch")).toHaveLength(SAMPLE_SIZE);
-        expect(actions.filter((a) => a === "infer")).toHaveLength(70);
+        expect(actions.filter((a) => a === "infer")).toHaveLength(100);
     });
 
     it("orders indexable pages by impressions, then the rest, then noindexed pages last", () => {
@@ -172,7 +200,9 @@ describe("run control, estimates and the rolling re-check", () => {
     it("says how many pages a run will fetch and how long that takes before starting", async () => {
         const pages = Array.from({ length: 90 }, (_, i) => page(`p${i}`, `/p${i}`));
         const { audit } = make({ pages, site: "https://x.com", rate: { start: 0.5, max: 10 } });
-        expect(await audit.plan("w")).toMatchObject({ total: 90, toFetch: 90, reuse: 0, rps: 0.5, maxRps: 10, estimatedSeconds: 180 });
+        expect(await audit.plan("w")).toMatchObject({ total: 90, toFetch: 20, reuse: 0, sampled: 70, rps: 0.5, maxRps: 10, estimatedSeconds: 40, worstCaseRequests: 80, budget: 1500, sweep: null });
+        expect(await audit.plan("w", "full")).toMatchObject({ toFetch: 20, sweep: { requests: 90, estimatedSeconds: 180 } });
+        expect(await audit.plan("w", "sweep")).toMatchObject({ toFetch: 90, sampled: 0 });
         await audit.auditWorkspace("w");
         expect(await audit.plan("w")).toMatchObject({ toFetch: 0, reuse: 90, estimatedSeconds: 0 });
     });

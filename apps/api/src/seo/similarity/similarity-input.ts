@@ -55,7 +55,25 @@ export function toScorePage(id: string, path: string, data: Record<string, unkno
     return { id, path, text: entryToCanonicalContent({ data: kept }).ordered.join("\n"), maskTerms: maskTermsOf(data, rule.maskFields, refs) };
 }
 
-export function buildClusters(entries: EntryRow[], refs: Map<string, RefRow>, rule: RuleLike): ClusterInput[] {
+/** Same clusters as buildClusters, awaiting `tick` every 20 pages so a big workspace does not hold the event loop. */
+export async function buildClustersAsync(entries: EntryRow[], refs: Map<string, RefRow>, rule: RuleLike, tick: () => Promise<void>): Promise<ClusterInput[]> {
+    const out: ClusterInput[] = [];
+    let n = 0;
+    for (const c of buildClusters(entries, refs, rule, true)) {
+        const pages: ScorePage[] = [];
+        for (const e of c.rows) {
+            if (++n % 20 === 0) await tick();
+            pages.push(toScorePage(e.id, e.path, workingData(e, rule.includeDrafts), rule, refs));
+        }
+        out.push({ key: c.key, label: c.label, hubId: c.hubId, pages });
+    }
+    return out;
+}
+
+export function buildClusters(entries: EntryRow[], refs: Map<string, RefRow>, rule: RuleLike): ClusterInput[];
+/** Group only: each cluster with its entries, the pages not built yet. */
+export function buildClusters(entries: EntryRow[], refs: Map<string, RefRow>, rule: RuleLike, groupOnly: true): (Omit<ClusterInput, "pages"> & { rows: EntryRow[] })[];
+export function buildClusters(entries: EntryRow[], refs: Map<string, RefRow>, rule: RuleLike, groupOnly = false): (ClusterInput | (Omit<ClusterInput, "pages"> & { rows: EntryRow[] }))[] {
     const groups = new Map<string, EntryRow[]>();
     for (const e of entries) {
         if (rule.pathPrefix && !e.path.startsWith(rule.pathPrefix)) continue;
@@ -64,16 +82,12 @@ export function buildClusters(entries: EntryRow[], refs: Map<string, RefRow>, ru
         if (!key) continue;
         (groups.get(key) ?? groups.set(key, []).get(key)!).push(e);
     }
-    const out: ClusterInput[] = [];
+    const out: (ClusterInput | (Omit<ClusterInput, "pages"> & { rows: EntryRow[] }))[] = [];
     for (const [key, es] of groups) {
         if (es.length < 2) continue;
         const hub = rule.groupByField ? refs.get(key) : undefined;
-        out.push({
-            key,
-            label: tidy(hub?.title ?? String(hub?.data.title ?? "")) || key,
-            hubId: hub ? hub.id : null,
-            pages: es.map((e) => toScorePage(e.id, e.path, workingData(e, rule.includeDrafts), rule, refs)),
-        });
+        const head = { key, label: tidy(hub?.title ?? String(hub?.data.title ?? "")) || key, hubId: hub ? hub.id : null };
+        out.push(groupOnly ? { ...head, rows: es } : { ...head, pages: es.map((e) => toScorePage(e.id, e.path, workingData(e, rule.includeDrafts), rule, refs)) });
     }
     return out;
 }

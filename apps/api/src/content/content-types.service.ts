@@ -25,7 +25,7 @@ export class ContentTypesService {
      *  the end of the next run. */
     private async dropAuditRows(workspaceId: string, typeId: string) {
         await this.prisma.$executeRaw`DELETE FROM "PageAudit" WHERE "workspaceId" = ${workspaceId} AND "task" = 'page' AND "entryId" IN (SELECT "id" FROM "ContentEntry" WHERE "contentTypeId" = ${typeId})`;
-        await this.cache?.del(`seo:issues:${workspaceId}`);
+        await this.cache?.set(`seo:issues-stale:${workspaceId}`, Date.now(), 86_400);
     }
 
     private readonly logger = new Logger(ContentTypesService.name);

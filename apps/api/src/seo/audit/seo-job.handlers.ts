@@ -12,16 +12,20 @@ import type { RunMode } from "./audit-plan";
 import { fixInternalLinks } from "@flowcms/shared";
 import { SimilarityService } from "../similarity/similarity.service";
 
+/** The job types that run the audit: at most one of them is active per workspace. */
+export const AUDIT_JOBS = ["seo.auditPages", "seo.auditSweep"];
 type BatchPayload = { fix: string; key: string; pages: { id: string; url: string | null }[] };
 
 /** Shown on the job while the audit is holding off at the site's request. */
 export const waitingNote = (seconds: number) => `Waiting, the site asked us to slow down (resumes in ${seconds}s)`;
 
 /** The audit job's one-line result: pages checked, skipped (unchanged) and failed. */
-export function auditSummary(r: { scanned: number; checked: number; unchanged: number; notChecked: number; failed: number; fetched?: number; inferred?: number; cancelled?: boolean }): string {
+export function auditSummary(r: { scanned: number; checked: number; unchanged: number; notChecked: number; failed: number; fetched?: number; inferred?: number; unverified?: number; budgetHit?: boolean; cancelled?: boolean }): string {
     const parts = [`Checked ${r.checked} of ${r.scanned} page${r.scanned === 1 ? "" : "s"}`, `${r.unchanged} unchanged`];
     if (r.fetched !== undefined) parts.push(`${r.fetched} fetched from the site`);
     if (r.inferred) parts.push(`${r.inferred} inferred from a sample`);
+    if (r.unverified) parts.push(`${r.unverified} not verified yet (the type is mixed; the background check will reach them)`);
+    if (r.budgetHit) parts.push("stopped at the request limit for one run, the rest will follow");
     if (r.notChecked) parts.push(`${r.notChecked} not checked (rate limited, will retry)`);
     if (r.failed) parts.push(`${r.failed} failed`);
     if (r.cancelled) parts.push("cancelled before finishing");
@@ -67,6 +71,7 @@ export class SeoJobHandlers implements OnModuleInit {
         this.jobs.register("seo.autoApplySafe", (j, h) => this.autoApplySafe(j, h));
         this.jobs.register("seo.batchFix", (j, h) => this.batchFix(j, h));
         this.jobs.register("seo.auditPages", (j, h) => this.auditPages(j, h));
+        this.jobs.register("seo.auditSweep", (j, h) => this.auditPages(j, h, "sweep"));
         this.jobs.register("seo.similarityScan", (j, h) => this.similarity.scan(j.workspaceId, h));
         this.jobs.register("seo.pagespeed", async (j) => {
             await this.seo.refreshVitals(j.workspaceId);
@@ -76,9 +81,9 @@ export class SeoJobHandlers implements OnModuleInit {
 
     /** Re-audit every page in the background (live pages are fetched, so a large
      *  site takes longer than a request should). */
-    private async auditPages(job: JobRow, helpers: JobHelpers) {
+    private async auditPages(job: JobRow, helpers: JobHelpers, force?: RunMode) {
         let total = 0;
-        const mode = (job.payload as { mode?: RunMode } | null)?.mode ?? "changed";
+        const mode = force ?? (job.payload as { mode?: RunMode } | null)?.mode ?? "changed";
         const r = await this.audit.auditWorkspace(job.workspaceId, async ({ done, total: n, failed, waitingSeconds }) => {
             // The total grows if a sampled page type has to be checked in full.
             if (total !== n) await helpers.setTotal((total = n));
@@ -86,6 +91,14 @@ export class SeoJobHandlers implements OnModuleInit {
             if (waitingSeconds) await helpers.progress(done, failed, waitingNote(waitingSeconds));
             else if (done % 5 === 0 || done === n) await helpers.progress(done, failed);
         }, mode);
+        // "Re-check every page" checks by sample now and queues the check of every URL in
+        // the background, at the same pace, behind other jobs. It shows its own progress
+        // and is cancelled like any run.
+        // The same when a run left pages unverified (a mixed type, or the request limit): the sweep reaches them.
+        if (mode !== "sweep" && r.live && !r.cancelled && (mode === "full" || r.unverified > 0 || r.budgetHit)) {
+            // Not while another run or sweep is queued or running (this job itself is finishing).
+            await this.jobs.enqueueExclusive(job.workspaceId, job.userId, "seo.auditSweep", "Check every URL in the background", { mode: "sweep" }, 0, { low: true }, { types: AUDIT_JOBS, except: job.id });
+        }
         return { summary: auditSummary(r), result: r };
     }
 
@@ -97,7 +110,7 @@ export class SeoJobHandlers implements OnModuleInit {
 
     /** Apply every deterministic, free fix across the workspace. */
     private async autoApplySafe(job: JobRow, helpers: JobHelpers) {
-        const issues = await this.audit.issues(job.workspaceId);
+        const issues = await this.audit.issuesReady(job.workspaceId);
         const groups = issues.groups;
         const canon = groups.find((g) => g.key === "TECH_CANONICAL_MISSING");
         const noindex = groups.find((g) => g.key === "TECH_NOINDEX");

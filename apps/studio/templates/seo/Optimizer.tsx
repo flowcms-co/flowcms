@@ -60,6 +60,10 @@ type IssuesResult = {
     score: number | null;
     counts: { total: number; pages: number; aiFixable: number; clean: number; notChecked?: number; noindexed?: number; inferred?: number };
     run?: RunState | null;
+    /** No snapshot yet: the first build is running; ask again shortly. */
+    building?: boolean;
+    /** Something changed since the snapshot was built (an ignore, an applied fix); a newer one is being built. */
+    stale?: boolean;
     freshness?: Freshness;
     coverage?: { duplicates: Coverage; links: Coverage };
     nonPageTypes?: { id: string; name: string; published: number; hasPattern: boolean }[];
@@ -160,6 +164,10 @@ const Optimizer = () => {
     const [loaded, setLoaded] = useState(false);
     const [running, setRunning] = useState(false);
     const [error, setError] = useState("");
+    // Its own flag: another message in `error` (a run that would not start) must not stop the retries, nor be shown for them.
+    const [loadFailed, setLoadFailed] = useState(false);
+    const [gaveUp, setGaveUp] = useState(false);
+    const asks = useRef(0);
     const [sort, setSort] = useState<SortKey>("priority");
     const [cat, setCat] = useState<string>("all");
 
@@ -186,8 +194,14 @@ const Optimizer = () => {
         try {
             const d = await api<IssuesResult>("/seo/scan/issues");
             setData(d);
-            const snap = readSnap();
-            if (snap) {
+            setLoadFailed(false);
+            setError("");
+            if (!d.building && !d.stale) { asks.current = 0; setGaveUp(false); }
+            // A snapshot that is still being built has no counts to compare with or remember.
+            const snap = d.building ? null : readSnap();
+            if (d.building) {
+                // nothing to seed yet
+            } else if (snap) {
                 setDeltas({
                     pages: d.counts.pages - snap.counts.pages,
                     total: d.counts.total - snap.counts.total,
@@ -205,6 +219,7 @@ const Optimizer = () => {
             return d;
         } catch {
             setError("Couldn't load the audit.");
+            setLoadFailed(true);
             return null;
         } finally {
             setLoaded(true);
@@ -220,14 +235,45 @@ const Optimizer = () => {
         void api<AutoConfig>("/ee/seo-automation").then(setAuto).catch(() => {});
     }, [autoUnlocked]);
 
-    // While a run is in progress (started here, by a teammate or by a site deploy
-    // signal), refresh so results appear as pages are checked.
-    const runActive = !!data?.run;
+    // Progress of a run comes from the job's socket updates, not from asking for the
+    // issue set again: the set is a snapshot built when the run ends. When the run's
+    // job finishes, load the new snapshot.
+    const runJob = jobs.find((j) => (j.type === "seo.auditPages" || j.type === "seo.auditSweep") && (j.status === "QUEUED" || j.status === "RUNNING"));
+    const runJobActive = !!runJob;
+    const wasActive = useRef(false);
     useEffect(() => {
-        if (!runActive) return;
-        const t = setInterval(() => void load(), 10_000);
+        if (wasActive.current && !runJobActive) void load();
+        wasActive.current = runJobActive;
+    }, [runJobActive]);
+
+    // No snapshot yet (a fresh workspace, or it expired), or one that an ignore or a fix
+    // made stale: the API is building the next. Ask again shortly; this is not a poll
+    // during a run.
+    // It backs off (3 s, 4.5 s, ... up to 30 s) and gives up after 20 asks; a load that fails stops it
+    // at once and says so, instead of "Building..." for ever.
+    const building = !!data?.building;
+    const stale = !!data?.stale;
+    useEffect(() => {
+        if (!building && !stale) return;
+        if (loadFailed) return;
+        if (asks.current >= 20) { setGaveUp(true); return; }
+        const t = setTimeout(() => { asks.current++; void load(); }, Math.min(30_000, 3000 * 1.5 ** asks.current));
+        return () => clearTimeout(t);
+    }, [building, stale, data, loadFailed, gaveUp]);
+
+    // A run this browser did not start (a teammate, a deploy signal) sends no job updates
+    // here: watch its one cache entry, not the issue set, and reload when it ends.
+    const foreignRun = !!data?.run && !runJob;
+    useEffect(() => {
+        if (!foreignRun) return;
+        const t = setInterval(() => {
+            void api<{ run: RunState | null }>("/seo/scan/run").then(({ run }) => {
+                if (!run) void load();
+                else setData((d) => (d ? { ...d, run } : d));
+            }).catch(() => undefined);
+        }, 10_000);
         return () => clearInterval(t);
-    }, [runActive]);
+    }, [foreignRun]);
 
     // Pause, resume or cancel the run in progress, then show its new state.
     const controlRun = async (action: "pause" | "resume" | "cancel") => {
@@ -288,7 +334,10 @@ const Optimizer = () => {
     const aiFixableCount = data?.counts.aiFixable ?? 0;
     const cleanPages = data?.counts.clean ?? 0;
     const auditNotes = buildAuditNotes(data);
-    const banner = runBanner(data?.run);
+    // A run counts as active from its job (this browser started it) or from the run state (anyone did), so the
+    // sweep too can be paused and cancelled, and a second one cannot be started, without a reload.
+    const runActive = !!runJob || !!data?.run;
+    const banner = runBanner(runJob ? { done: runJob.completed, total: runJob.total, startedAt: data?.run?.startedAt ?? "", mode: data?.run?.mode, paused: data?.run?.paused, waitingUntil: data?.run?.waitingUntil } : data?.run);
     const lastRunLabel = relTime(lastRunAt ?? auto?.lastFullScanAt ?? auto?.lastIncrementalScanAt ?? null);
 
     // Count of deterministic "safe" fixes pending (drives the auto-apply button label).
@@ -420,9 +469,9 @@ const Optimizer = () => {
                     <h2 className="font-poppins text-h5 font-semibold text-black dark:text-white">Audit overview</h2>
                     <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                         {lastRunLabel && <span className="hidden text-caption-2 text-grey sm:block">Last run: {lastRunLabel}</span>}
-                        {data?.run ? (
+                        {runActive ? (
                             <>
-                                <button type="button" onClick={() => void controlRun(data.run?.paused ? "resume" : "pause")} className="btn-secondary btn-md">{data.run.paused ? "Resume" : "Pause"}</button>
+                                <button type="button" onClick={() => void controlRun(data?.run?.paused ? "resume" : "pause")} className="btn-secondary btn-md">{data?.run?.paused ? "Resume" : "Pause"}</button>
                                 <button type="button" onClick={() => void controlRun("cancel")} className="btn-secondary btn-md">Cancel</button>
                             </>
                         ) : (
@@ -430,9 +479,9 @@ const Optimizer = () => {
                                 Re-check every page
                             </button>
                         )}
-                        <button type="button" onClick={() => void runAudit()} disabled={running || !!data?.run} data-tour="opt-run" className="btn-primary btn-md gap-2 disabled:opacity-60" title="Fetches only pages whose content changed since their last check.">
+                        <button type="button" onClick={() => void runAudit()} disabled={running || runActive} data-tour="opt-run" className="btn-primary btn-md gap-2 disabled:opacity-60" title="Fetches only pages whose content changed since their last check.">
                             <Icon name="search" className="h-4 w-4 fill-white" />
-                            {running || data?.run ? "Auditing…" : "Run audit"}
+                            {running || runActive ? "Auditing…" : "Run audit"}
                         </button>
                     </div>
                 </div>
@@ -594,8 +643,10 @@ const Optimizer = () => {
             </div>
 
             {/* ---------- grouped issues ---------- */}
-            {!loaded ? (
-                <Card className="text-body-sm text-grey">Loading audit…</Card>
+            {building && (loadFailed || gaveUp) ? (
+                <Card className="text-body-sm text-grey">{loadFailed ? "Couldn't load the audit. Reload the page to try again." : "The audit summary is taking longer than expected to build. Reload the page in a few minutes."}</Card>
+            ) : !loaded || building ? (
+                <Card className="text-body-sm text-grey">{building ? "Building the audit summary. This takes a moment on a large site." : "Loading audit…"}</Card>
             ) : !data || data.groups.length === 0 ? (
                 <Card className="flex flex-col items-center gap-2 py-10 text-center">
                     <Icon name="check" className="h-8 w-8 fill-success" />

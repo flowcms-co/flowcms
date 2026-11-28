@@ -1,13 +1,13 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@flowcms/db";
-import { mergeBands, scoreCluster, type Band, type Bands } from "@flowcms/shared";
+import { mergeBands, scoreCluster, type Band, type Bands, type ClusterScore, type ScorePage } from "@flowcms/shared";
 import { PrismaService } from "../../prisma/prisma.service";
 import { fieldsOf } from "../../content/entry-validation";
 import { entryPath } from "../../content/route-path";
 import { placeholdersIn, resolvePlaceholders } from "../../content/slug-pattern";
 import { SeoService } from "../seo.service";
 import { isNoindex } from "../link-targets";
-import { buildClusters, suggestRules, toScorePage, workingData, type ClusterInput, type EntryRow, type RefRow, type RuleLike, type TypeRow } from "./similarity-input";
+import { buildClusters, buildClustersAsync, suggestRules, toScorePage, workingData, type ClusterInput, type EntryRow, type RefRow, type RuleLike, type TypeRow } from "./similarity-input";
 import { checkPage, gatePage } from "./similarity-page";
 import type { JobHelpers } from "../../jobs/jobs.service";
 
@@ -150,7 +150,7 @@ export class SimilarityService {
 
     /** The audit's view: every rule's clusters over the given published pages (live
      *  copy), scored with the rule's bands. Stored rules, else the suggested ones. */
-    async forAudit(workspaceId: string, pages: AuditPage[]): Promise<AuditCluster[]> {
+    async forAudit(workspaceId: string, pages: AuditPage[], opts: { score?: (pages: ScorePage[], bands: Bands) => Promise<Pick<ClusterScore, "band" | "meanPairwise" | "uniqueWords8">> } = {}): Promise<AuditCluster[]> {
         const { rules } = await this.rules(workspaceId);
         const types = await this.types(workspaceId);
         const out: AuditCluster[] = [];
@@ -163,8 +163,11 @@ export class SimilarityService {
             if (!type || mine.length < 2) continue;
             const refs = await this.refsOf(workspaceId, mine, this.refNames(type, rule));
             const entries: EntryRow[] = mine.map((p) => ({ id: p.id, path: p.path, data: p.data }));
-            for (const c of buildClusters(entries, refs, rule)) {
-                const s = await scoreCluster(c.pages, { bands: mergeBands(rule.bands as Partial<Bands> | null), yield: yieldLoop });
+            for (const c of await buildClustersAsync(entries, refs, rule, yieldLoop)) {
+                const bands = mergeBands(rule.bands as Partial<Bands> | null);
+                // The scoring is the heavy part: the audit hands in a scorer that runs in a worker thread.
+                const s = await (opts.score ? opts.score(c.pages, bands) : scoreCluster(c.pages, { bands, yield: yieldLoop }));
+                await yieldLoop();
                 out.push({ id: `${rule.key}:${c.key}`, label: c.label, hubId: c.hubId, band: s.band, meanPairwise: s.meanPairwise, uniqueWords: s.uniqueWords8, pages: c.pages.map((p) => ({ id: p.id, path: p.path, maskTerms: p.maskTerms })) });
             }
         }

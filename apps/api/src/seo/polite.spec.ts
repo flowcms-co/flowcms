@@ -71,7 +71,7 @@ const codesIn = (ledger: any[]) => new Set(ledger.flatMap((row) => (row.l1Findin
 describe("polite crawling against a site that 429s above 120 requests per minute", () => {
     it("held to 1 request per second it is never rate limited", async () => {
         const { audit, clock, server, ledger } = auditAgainst(300, { start: 1, max: 1 });
-        const r = await clock.run(audit.auditWorkspace("w"));
+        const r = await clock.run(audit.auditWorkspace("w", undefined, "sweep"));
         expect(server.stats.refused).toBe(0);
         expect(server.stats.peakPerMinute).toBeLessThanOrEqual(60);
         expect(clock.t).toBeGreaterThanOrEqual(299_000); // 300 pages took about 300 seconds
@@ -86,7 +86,7 @@ describe("polite crawling against a site that 429s above 120 requests per minute
         const learned: Record<string, number> = {};
         const rate: Rate = { start: 1, max: 10, onLearn: (host, rps) => void (learned[host] = rps) };
         const { audit, server, ledger, gate, clock } = auditAgainst(1500, rate);
-        const r = await clock.run(audit.auditWorkspace("w"));
+        const r = await clock.run(audit.auditWorkspace("w", undefined, "sweep"));
         expect(events(server.stats.refusedTimes)).toBe(1); // it found the limit once, and did not probe again
         expect(server.stats.peakPerMinute).toBeLessThanOrEqual(120);
         // The ceiling it learned is below what the site allows (2 a second), and was reported for storing.
@@ -104,7 +104,7 @@ describe("polite crawling against a site that 429s above 120 requests per minute
 
     it("a later run starts below the stored ceiling and is not refused at all", async () => {
         const { audit, server, clock } = auditAgainst(600, { start: 1, max: 10, learned: { "x.com": 1.4 } });
-        const r = await clock.run(audit.auditWorkspace("w"));
+        const r = await clock.run(audit.auditWorkspace("w", undefined, "sweep"));
         expect(server.stats.refused).toBe(0);
         expect(r).toMatchObject({ fetched: 600, failed: 0 });
     });
@@ -112,7 +112,7 @@ describe("polite crawling against a site that 429s above 120 requests per minute
     it("when the site tightens its limit mid-run, the rate drops and no page is misreported", async () => {
         // 300 a minute for the first 400 pages, then 30 a minute.
         const { audit, server, ledger, clock } = auditAgainst(900, { start: 1, max: 10 }, (served) => (served < 400 ? 300 : 30));
-        const r = await clock.run(audit.auditWorkspace("w"));
+        const r = await clock.run(audit.auditWorkspace("w", undefined, "sweep"));
         const perMinute = (from: number, to: number) => {
             const t = server.stats.okTimes.slice(from, to);
             return (t.length - 1) / ((t[t.length - 1] - t[0]) / 60_000);
@@ -249,7 +249,7 @@ describe("HostGate", () => {
         expect(rateLimitOf(headers({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1700000060" }), 1_700_000_000_000)).toEqual({ remaining: 0, resetMs: 60_000 });
         expect(rateLimitOf(headers({ ratelimit: "limit=100, remaining=40, reset=10" }), 0)).toEqual({ remaining: 40, resetMs: 10_000 });
         expect(rateLimitOf(headers({}), 0)).toBeUndefined();
-        expect([clampRps(undefined), clampRps(50), clampRps(0.01), clampRps(2)]).toEqual([1, 10, 0.1, 2]);
+        expect([clampRps(undefined), clampRps(50), clampRps(0.01), clampRps(2)]).toEqual([2, 10, 0.1, 2]);
         expect([429, 500, 503, 0].every(isTransient)).toBe(true);
         expect([200, 304, 403, 404].some(isTransient)).toBe(false);
     });

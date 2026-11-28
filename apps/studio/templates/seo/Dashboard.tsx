@@ -32,6 +32,7 @@ type Summary = {
 };
 type ScoreResp = { hasData: boolean; score: number | null; pillars: ScorePillar[] };
 type IssuesResp = {
+    building?: boolean;
     score: number | null;
     counts: { total: number; pages: number; aiFixable: number; clean: number; noindexed?: number };
     run?: RunState | null;
@@ -148,7 +149,7 @@ const SeoDashboard = () => {
         api<{ hasData: boolean; keywords: LiveKeyword[] }>("/seo/keywords").then((d) => setTopKw(d.hasData ? d.keywords : null)).catch(() => {});
         api<TopPagesResp>("/seo/top-pages").then((d) => setTopPagesData(d.hasData ? d : null)).catch(() => {});
         api<BacklinksResp>("/seo/backlinks").then((d) => setBacklinks(d.hasData ? d : null)).catch(() => {});
-        api<IssuesResp>("/seo/scan/issues").then(setIssues).catch(() => {}).finally(() => setIssuesLoaded(true));
+        api<IssuesResp>("/seo/scan/issues").then((d) => setIssues(d.building ? null : d)).catch(() => {}).finally(() => setIssuesLoaded(true));
         api<AeoResp>("/seo/aeo").then(setAeo).catch(() => {});
         api<AnalyticsStatus>("/analytics/status").then(setAnalytics).catch(() => {});
         api<ConnectorsStatus>("/seo/connectors").then(setConnectors).catch(() => {});

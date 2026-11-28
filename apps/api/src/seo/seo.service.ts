@@ -4,7 +4,7 @@ import { decryptSecret, encryptSecret } from "@flowcms/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AiService } from "../ai/ai.service";
 import { KnowledgeService, SEO_LEARN_START, SEO_LEARN_END } from "../knowledge/knowledge.service";
-import { safeFetch } from "../common/ssrf";
+import { FetchSession, safeFetch } from "../common/ssrf";
 import { CacheService } from "../cache/cache.service";
 import { ContentEntriesService } from "../content/content-entries.service";
 import { SitePagesService, absoluteUrl } from "./site-pages.service";
@@ -16,7 +16,7 @@ import { linkMany, linkableHtml, type LinkRequest } from "./link-edit";
 import type { RoleRules } from "../content/rbac.port";
 import { buildLinkTargets, type LinkTarget } from "./link-targets";
 import { dismissKey, neverOf, parseLinkSettings, withDismissed, type LinkSettings } from "./link-settings";
-import { HostGate, DEFAULT_RATE, fetchTarget, politeRequest, rateLimitOf, realUrl, retryAfterMs, type Rate, type RateLimit } from "./polite";
+import { HostGate, DEFAULT_RATE, Stopped, fetchTarget, politeRequest, rateLimitOf, realUrl, retryAfterMs, type Rate, type RateLimit } from "./polite";
 import { navHrefs, rankSignal, toPaths } from "./audit/indexing";
 
 /** The crawler identifies itself with this user agent. Sites with bot or geo rules
@@ -44,7 +44,10 @@ const round = (n: number, d = 1) => {
  *  object type (not bare `any`) so callers' Promise.all tuples stay intact, while
  *  member access stays permissive (matching the pre-cache-refactor behaviour). */
 type SeoCacheResult = Record<string, any>;
-type FetchedHtml = { url: string; ok: boolean; status: number; html: string; retryAfter?: number; rateLimit?: RateLimit; etag?: string; lastModified?: string; xRobots?: string };
+/** Largest sitemap file read whole, and how many child sitemaps of an index. */
+const SITEMAP_MAX_BYTES = 50_000_000;
+const SITEMAP_CHILDREN = 20;
+type FetchedHtml = { url: string; ok: boolean; status: number; html: string; retryAfter?: number; rateLimit?: RateLimit; etag?: string; lastModified?: string; xRobots?: string; /** The run budget ran out before a redirect could be followed. */ budgetSpent?: boolean };
 
 @Injectable()
 export class SeoService {
@@ -819,6 +822,7 @@ export class SeoService {
         const f = await this.fetchHtml(url, rate, validators);
         const blank = { title: "", description: "", canonical: "", noindex: false, ldTypes: [] };
         // 304: the page has not changed since the stored copy; the caller keeps its facts.
+        if (f.budgetSpent) return { status: 0, ...blank, budgetSpent: true };
         if (f.status === 304) return { status: 304, ...blank };
         if (!f.ok || !f.html) return { status: f.ok ? 204 : f.status, ...blank };
         const p = this.parsePage(url, f.html, f.xRobots);
@@ -830,12 +834,11 @@ export class SeoService {
         try { return this.gate.rateOf(new URL(site).host, rate); } catch { return rate.start; }
     }
 
-    /** <lastmod> by site path from the sitemap (and up to 3 child sitemaps): the
-     *  site's own signal that a page changed. Empty when it publishes none. */
-    async sitemapLastmod(site: string): Promise<Map<string, Date>> {
-        const root = await this.fetchText(`${site.replace(/\/+$/, "")}/sitemap.xml`);
-        let xmls = [root.text];
-        if (/<sitemapindex/i.test(root.text)) xmls = (await Promise.all(sitemapLocs(root.text).slice(0, 3).map((u) => this.fetchText(u)))).map((c) => c.text);
+    /** <lastmod> by site path from the sitemap (and its child sitemaps): the site's own
+     *  signal that a page changed. Empty when it publishes none. Whole files, one at a
+     *  time, through the same gate as page requests. */
+    async sitemapLastmod(site: string, rate: Rate = DEFAULT_RATE): Promise<Map<string, Date>> {
+        const xmls = await this.sitemapTexts(`${site.replace(/\/+$/, "")}/sitemap.xml`, rate);
         const out = new Map<string, Date>();
         for (const { loc, lastmod } of xmls.flatMap(sitemapLastmods)) for (const path of toPaths([loc])) out.set(path, lastmod);
         return out;
@@ -844,7 +847,7 @@ export class SeoService {
     private fetchHtml(url: string, rate: Rate = DEFAULT_RATE, validators?: { etag?: string; lastModified?: string }): Promise<FetchedHtml> {
         let host = url;
         try { host = new URL(url).host; } catch { /* fetched and reported as unreachable below */ }
-        return politeRequest(this.gate, host, rate, () => this.fetchHtmlNow(url, validators, rate.prefix));
+        return politeRequest(this.gate, host, rate, () => this.fetchHtmlNow(url, validators, rate.prefix, rate.session, rate));
     }
 
     /** When requests to a site resume, while it is held after the site refused. */
@@ -905,7 +908,7 @@ export class SeoService {
      *  understood as the real URL it stands for (and requested through the prefix
      *  again), while a redirect that leaves the prefix is followed as it is. The
      *  prefix never reaches the returned HTML, the result, or a log line. */
-    private async fetchHtmlNow(url: string, validators?: { etag?: string; lastModified?: string }, prefix?: string): Promise<FetchedHtml> {
+    private async fetchHtmlNow(url: string, validators?: { etag?: string; lastModified?: string }, prefix?: string, session?: FetchSession, rate?: Rate): Promise<FetchedHtml> {
         try {
             // Conditional request: a 304 costs the site almost nothing and us no parsing.
             const conditional: Record<string, string> = {};
@@ -917,7 +920,9 @@ export class SeoService {
                 // SSRF-guarded: each hop is validated against private ranges. 8s timeout.
                 // The prefix only ever applies on the site's own origin.
                 const target = new URL(real).origin === origin ? fetchTarget(real, prefix) : real;
-                const res = await safeFetch(target, { headers: { "User-Agent": CRAWLER_UA, ...conditional } }, { timeoutMs: 8000, maxRedirects: 0 });
+                // A hop is a request like any other: it waits for the gate and counts against the run's budget.
+                if (hop > 0 && rate && !(await this.hop(target, rate))) return { url, ok: false, status: 0, html: "", budgetSpent: true };
+                const res = await safeFetch(target, { headers: { "User-Agent": CRAWLER_UA, ...conditional } }, { timeoutMs: 8000, maxRedirects: 0, session });
                 const location = res.status >= 300 && res.status < 400 && res.status !== 304 ? res.headers.get("location") : null;
                 if (location && hop < 3) {
                     real = realUrl(new URL(location, target).toString(), prefix);
@@ -937,43 +942,108 @@ export class SeoService {
                     xRobots: res.headers.get("x-robots-tag") ?? undefined,
                 };
             }
-        } catch {
+        } catch (e) {
+            if (e instanceof Stopped) throw e; // a cancelled run, not a page that did not answer
             return { url, ok: false, status: 0, html: "" };
         }
     }
 
-    /** Fetch a small text file (robots/sitemap/llms) from a URL. */
-    private async fetchText(url: string): Promise<{ ok: boolean; status: number; text: string }> {
-        try {
-            const res = await safeFetch(
-                url,
-                { headers: { "User-Agent": CRAWLER_UA } },
-                { timeoutMs: 8000, maxRedirects: 3 },
-            );
-            const text = res.ok ? (await res.text()).slice(0, 200_000) : "";
-            return { ok: res.ok, status: res.status, text };
-        } catch {
-            return { ok: false, status: 0, text: "" };
+    /** Before a redirect hop or an extra file: wait for the host's gate and count the request.
+     *  False when the run's request budget is spent. */
+    private async hop(url: string, rate: Rate): Promise<boolean> {
+        if (rate.requests) {
+            if (rate.requests.n >= rate.requests.max) return false;
+            rate.requests.n++;
+        }
+        let host = url;
+        try { host = new URL(url).host; } catch { /* the fetch reports it */ }
+        await this.gate.take(host, rate);
+        return true;
+    }
+
+    /** GET with redirects followed by hand (up to 3), each hop through the gate and the budget. */
+    private async getFollowing(url: string, rate: Rate, o: { timeoutMs: number; maxBytes?: number }): Promise<Response> {
+        let target = url;
+        for (let hop = 0; ; hop++) {
+            const res = await safeFetch(target, { headers: { "User-Agent": CRAWLER_UA } }, { ...o, maxRedirects: 0, session: rate.session });
+            const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+            if (!location || hop >= 3) return res;
+            target = new URL(location, target).toString();
+            if (!(await this.hop(target, rate))) throw new Error("request budget spent");
         }
     }
 
+    /** Fetch a small text file (robots/llms) through the host gate; counts against the run's budget. */
+    private async fetchText(url: string, rate: Rate): Promise<{ ok: boolean; status: number; text: string }> {
+        if (rate.requests) {
+            if (rate.requests.n >= rate.requests.max) return { ok: false, status: 0, text: "" };
+            rate.requests.n++;
+        }
+        let host = url;
+        try { host = new URL(url).host; } catch { /* reported as unreachable below */ }
+        return politeRequest(this.gate, host, rate, async () => {
+            try {
+                const res = await this.getFollowing(url, rate, { timeoutMs: 8000 });
+                return {
+                    ok: res.ok, status: res.status, text: res.ok ? (await res.text()).slice(0, 200_000) : "",
+                    retryAfter: retryAfterMs(res.headers.get("retry-after"), Date.now()),
+                    rateLimit: rateLimitOf((n) => res.headers.get(n), Date.now()),
+                };
+            } catch {
+                return { ok: false, status: 0, text: "" };
+            }
+        });
+    }
+
+    /** One sitemap file, read whole (up to `maxBytes`) through the host gate; counts against the budget. */
+    private fetchSitemap(url: string, rate: Rate, maxBytes = SITEMAP_MAX_BYTES): Promise<{ ok: boolean; status: number; text: string; retryAfter?: number; rateLimit?: RateLimit }> {
+        if (rate.requests) {
+            if (rate.requests.n >= rate.requests.max) return Promise.resolve({ ok: false, status: 0, text: "" });
+            rate.requests.n++;
+        }
+        let host = url;
+        try { host = new URL(url).host; } catch { /* fetched and reported as unreachable below */ }
+        return politeRequest(this.gate, host, rate, async () => {
+            try {
+                const res = await this.getFollowing(url, rate, { timeoutMs: 20_000, maxBytes });
+                return {
+                    ok: res.ok, status: res.status, text: res.ok ? await res.text() : "",
+                    retryAfter: retryAfterMs(res.headers.get("retry-after"), Date.now()),
+                    rateLimit: rateLimitOf((n) => res.headers.get(n), Date.now()),
+                };
+            } catch {
+                return { ok: false, status: 0, text: "" };
+            }
+        });
+    }
+
+    /** The sitemap's text, or for an index the text of each child file, fetched one at a time. */
+    private async sitemapTexts(url: string, rate: Rate): Promise<string[]> {
+        // 50 MB in all across the index and its files, not per file.
+        let left = SITEMAP_MAX_BYTES;
+        const root = await this.fetchSitemap(url, rate, left);
+        left -= Buffer.byteLength(root.text);
+        if (!/<sitemapindex/i.test(root.text)) return [root.text];
+        const out: string[] = [];
+        for (const u of sitemapLocs(root.text).slice(0, SITEMAP_CHILDREN)) {
+            if (left <= 0) break;
+            const t = (await this.fetchSitemap(u, rate, left)).text;
+            left -= Buffer.byteLength(t);
+            out.push(t);
+        }
+        return out;
+    }
+
     /** Check the site-root SEO/AEO files: robots.txt, sitemap.xml, llms.txt. */
-    private async rootFiles(site: string) {
+    private async rootFiles(site: string, rate: Rate = DEFAULT_RATE) {
         const root = site.endsWith("/") ? site : `${site}/`;
-        const [robots, sitemap, llms] = await Promise.all([
-            this.fetchText(`${root}robots.txt`),
-            this.fetchText(`${root}sitemap.xml`),
-            this.fetchText(`${root}llms.txt`),
-        ]);
+        const [robots, llms] = await Promise.all([this.fetchText(`${root}robots.txt`, rate), this.fetchText(`${root}llms.txt`, rate)]);
+        const sitemapFiles = await this.sitemapTexts(`${root}sitemap.xml`, rate);
+        const sitemap = { ok: sitemapFiles.some((t) => t), text: sitemapFiles.join("\n") };
         const aiBots = ["gptbot", "perplexitybot", "claudebot", "google-extended", "ccbot", "oai-searchbot"];
         // "blocked" = an AI bot is explicitly disallowed everywhere.
         const blocksAiBots = aiBots.some((b) => new RegExp(`user-agent:\\s*${b}[\\s\\S]*?disallow:\\s*/\\s`, "i").test(robots.text + "\n"));
-        // A sitemap index lists child sitemaps: read the first few for page URLs.
-        let locs = sitemapLocs(sitemap.text);
-        if (/<sitemapindex/i.test(sitemap.text)) {
-            const children = await Promise.all(locs.slice(0, 3).map((u) => this.fetchText(u)));
-            locs = children.flatMap((c) => sitemapLocs(c.text));
-        }
+        const locs = sitemapFiles.flatMap(sitemapLocs);
         return {
             robots: { present: robots.ok, hasSitemapRef: /sitemap:\s*http/i.test(robots.text), blocksAiBots },
             sitemap: { present: sitemap.ok, urls: locs.length },
@@ -1064,7 +1134,7 @@ export class SeoService {
         if (!site) return { hasData: false, reason: "no-site" };
 
         const [{ locs, ...files }, pageMap, mapped] = await Promise.all([
-            this.rootFiles(site),
+            this.rootFiles(site, await this.sitePages.crawlRate(workspaceId)),
             this.gscDimension(workspaceId, "page"),
             this.sitePages.pages(workspaceId).catch(() => []),
         ]);
@@ -1082,7 +1152,7 @@ export class SeoService {
 
         // Two in flight at most; the gate spaces them to the workspace's crawl rate.
         const rate = await this.sitePages.crawlRate(workspaceId);
-        const fetched = await mapLimit(urls, 4, (u) => this.fetchHtml(u, rate));
+        const fetched = await mapLimit(urls, 2, (u) => this.fetchHtml(u, rate));
         // Non-200 responses are reported, never audited: a 403 or 404 page would
         // otherwise show up as "missing canonical, missing H1".
         // Where the site itself says a page should be found: its sitemap, its

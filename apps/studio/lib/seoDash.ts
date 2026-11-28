@@ -82,7 +82,13 @@ export const storedPageFlag = (t: { isPage?: boolean; isPageSet?: boolean }): bo
 // ─── Audit runs, freshness and what was not verified ────────────────────────
 
 export type RunState = { done: number; total: number; startedAt: string; mode?: string; paused?: boolean; waitingUntil?: string | null };
-export type AuditPlan = { mode: string; total: number; toFetch: number; reuse: number; sampled: number; rps: number; maxRps: number; estimatedSeconds: number; live: boolean };
+export type AuditPlan = {
+    mode: string; total: number; toFetch: number; reuse: number; sampled: number; rps: number; maxRps: number; estimatedSeconds: number; live: boolean;
+    /** Most requests (and their time) the run can send if samples disagree; the most one run may send. */
+    worstCaseRequests?: number; worstCaseSeconds?: number; budget?: number;
+    /** "Re-check every page": the background check of every URL that follows. */
+    sweep?: { requests: number; estimatedSeconds: number } | null;
+};
 export type Freshness = { live: boolean; oldestFetchedAt: string | null; neverFetched: number; recheckDays: number; sampledTypes: { name: string; verified: number; total: number }[] };
 
 const n = (v: number) => v.toLocaleString("en-US");
@@ -101,8 +107,11 @@ export function duration(seconds: number): string {
 export function planSummary(p: AuditPlan): string {
     if (!p.live) return `${plural(p.total, "page")} will be audited from their content. Set the site URL in Settings to check the live pages too.`;
     if (p.toFetch === 0) return `Nothing has changed since the last check, so no pages will be fetched from your site. ${plural(p.total, "page")} will be re-checked from what was last fetched.`;
-    const sampled = p.sampled ? ` ${plural(p.sampled, "page")} of large page types will be filled in from a sample, and fetched if the sample disagrees.` : "";
-    return `${plural(p.toFetch, "page")} of ${n(p.total)} will be fetched from your site, ${duration(p.estimatedSeconds)} at the current ${p.rps} per second (it speeds up to ${p.maxRps} per second if the site allows, and slows down if it objects).${sampled} You can pause or cancel at any time.`;
+    const worst = p.worstCaseRequests && p.worstCaseRequests > p.toFetch ? `, up to ${plural(p.worstCaseRequests, "request")} (${duration(p.worstCaseSeconds ?? 0)}) in all` : "";
+    const sampled = p.sampled ? ` ${plural(p.sampled, "page")} of large page types will be filled in from a sample of 20 per type, marked as inferred and never counted as clean; if a sample disagrees, more pages are fetched${worst}.` : "";
+    const sweep = p.sweep ? ` After that, every URL is fetched in the background at the same pace (${plural(p.sweep.requests, "request")}, ${duration(p.sweep.estimatedSeconds)}); you can watch it and cancel it.` : "";
+    const cap = p.budget ? ` One run sends at most ${n(p.budget)} requests.` : "";
+    return `${plural(p.toFetch, "page")} of ${n(p.total)} will be fetched from your site, ${duration(p.estimatedSeconds)} at the current ${p.rps} per second (it speeds up to ${p.maxRps} per second if the site allows, and slows down if it objects).${sampled}${sweep}${cap} You can pause or cancel at any time.`;
 }
 
 /** The short in-progress line every issue card shows: "Audit in progress, N of M". */
@@ -119,7 +128,7 @@ export function runBanner(r: RunState | null | undefined, now = Date.now()): str
     if (!r) return null;
     const wait = waitingSeconds(r, now);
     const status = wait && !r.paused ? `Waiting, the site asked us to slow down (resumes in ${wait}s). ${n(r.done)} of ${n(r.total)} pages fetched.` : `${runProgress(r)} pages fetched.`;
-    return `${status} Results appear as pages are checked; pages not reached yet are left out.`;
+    return `${status} Results appear when the run finishes and the check completes. A check of every URL may keep going in the background after that; you can cancel it at any time.`;
 }
 
 /** "today", "3 days ago". */
