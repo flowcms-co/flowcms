@@ -83,10 +83,16 @@ export async function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOpt
     const layout = new Set([...(opts.layoutPaths ?? [])].map(norm));
 
     // What each page links to now, and how many CMS pages link to each page.
-    const htmlOf = new Map(pages.map((p) => [p.id, linkableHtml(p.data)]));
     const rendered = new Map([...(opts.renderedLinks ?? [])].map(([k, v]) => [norm(k), v]));
+    const htmlOf = new Map<string, string[]>();
     // A page's known outbound links: its CMS text plus what its crawled HTML really links to.
-    const linksOf = new Map(pages.map((p) => [p.id, new Set([...linkedPaths(htmlOf.get(p.id)!, opts.siteHost), ...(rendered.get(norm(p.path)) ?? [])])]));
+    const linksOf = new Map<string, Set<string>>();
+    for (const [i, p] of pages.entries()) {
+        if (i % YIELD_EVERY === YIELD_EVERY - 1) await tick();
+        const h = linkableHtml(p.data);
+        htmlOf.set(p.id, h);
+        linksOf.set(p.id, new Set([...linkedPaths(h, opts.siteHost), ...(rendered.get(norm(p.path)) ?? [])]));
+    }
     const crawled = (id: string) => !!byPath(id) && rendered.has(norm(byPath(id)));
     const pathOf = new Map(pages.map((p) => [norm(p.path), p.id]));
     const pathById = new Map(pages.map((p) => [p.id, p.path]));
