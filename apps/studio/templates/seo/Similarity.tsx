@@ -108,12 +108,18 @@ const Similarity = () => {
             setReports((r) => r ?? []);
         }
     }, []);
-    useEffect(() => { void load(); }, [load]);
+    useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time fetch on mount
+        void load();
+    }, [load]);
 
     // The job toast shows progress; the table reloads when this job ends.
     const status = jobs.find((j) => j.id === job)?.status;
     useEffect(() => {
-        if (job && (status === "SUCCEEDED" || status === "PARTIAL" || status === "FAILED")) { setJob(null); void load(); }
+        if (!job || !(status === "SUCCEEDED" || status === "PARTIAL" || status === "FAILED")) return;
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- follows the job store: clear the finished job, then reload once
+        setJob(null);
+        void load();
     }, [job, status, load]);
 
     const scan = async () => {

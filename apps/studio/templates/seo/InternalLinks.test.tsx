@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-const { api, state, confirm, runAi, extractJson } = vi.hoisted(() => ({ api: vi.fn(), state: { bulk: true, from: null as string | null, ai: false }, confirm: vi.fn(async (_o?: unknown) => true), runAi: vi.fn(), extractJson: vi.fn() }));
+const { api, state, confirm, runAi, extractJson } = vi.hoisted(() => ({ api: vi.fn(), state: { bulk: true, from: null as string | null, ai: false }, confirm: vi.fn<(o?: unknown) => Promise<boolean>>(async () => true), runAi: vi.fn(), extractJson: vi.fn() }));
 vi.mock("@/components/providers/ConfirmProvider", () => ({ confirm }));
 vi.mock("@/lib/api", () => ({ api }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => ({ get: (k: string) => (k === "from" ? state.from : null) }) }));

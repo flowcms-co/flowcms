@@ -84,6 +84,7 @@ const SimilarityRules = ({ onChanged }: { onChanged?: () => void }) => {
         setOff(!!r.off);
     }, []);
     useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time fetch on mount
         void load();
         api<CType[]>("/content-types").then(setTypes).catch(() => setTypes([]));
     }, [load]);
