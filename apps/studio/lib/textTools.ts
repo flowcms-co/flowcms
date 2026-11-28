@@ -254,7 +254,8 @@ export function findDuplicatePassages(pages: CorpusPage[]): OriginalityNote[][] 
 }
 
 /* ── Internal link suggestions (phrase matching) ── */
-export type LinkPage = { title: string; slug: string };
+/** `path` is the page's routed site path (e.g. /water-damage/lodi); without it the link falls back to /slug. */
+export type LinkPage = { title: string; slug: string; path?: string };
 export type LinkSuggestion = { anchor: string; target: string; relevance: number };
 
 const contentWords = (title: string) => title.split(/\s+/).map((w) => w.replace(/[^A-Za-z0-9]/g, "")).filter((w) => w.length >= 4 && !STOPWORDS.has(w.toLowerCase()));
@@ -267,14 +268,13 @@ export function suggestLinks(text: string, pages: LinkPage[]): LinkSuggestion[] 
     const out: LinkSuggestion[] = [];
     const usedTargets = new Set<string>();
 
-    // Try the most specific candidates first: bigrams, then strong unigrams.
+    // Try the most specific candidates first: bigrams, phrases of 2+ words only.
     for (const page of pages) {
         const words = contentWords(page.title);
-        const target = `/${page.slug}`;
+        const target = page.path ?? `/${page.slug}`;
         if (usedTargets.has(target)) continue;
         const candidates: { phrase: string; relevance: number }[] = [];
         for (let i = 0; i + 1 < words.length; i++) candidates.push({ phrase: `${words[i]} ${words[i + 1]}`, relevance: 85 });
-        for (const w of words) candidates.push({ phrase: w, relevance: w.length >= 7 ? 70 : 60 });
 
         for (const c of candidates.sort((a, b) => b.relevance - a.relevance)) {
             const re = new RegExp(`\\b${escapeRe(c.phrase)}\\b`, "i");
