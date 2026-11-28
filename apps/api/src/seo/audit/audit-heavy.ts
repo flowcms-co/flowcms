@@ -10,6 +10,7 @@ import { Worker } from "node:worker_threads";
 import { join } from "node:path";
 import { scoreCluster, type Bands, type ClusterScore, type ScorePage } from "@flowcms/shared";
 import { clusterSimilarTitles, closestDuplicates } from "./audit-engine";
+import { findLinkOpportunities, type LinkPage, type LinkScanOptions } from "../link-opportunities";
 
 export type HeavyInput = {
     titles: { id: string; title: string; url?: string; mask?: string[]; groups?: string[] }[];
@@ -24,7 +25,17 @@ export type HeavyOutput = {
 export type ScoreInput = { pages: ScorePage[]; bands: Bands };
 export type ScoreOutput = Pick<ClusterScore, "band" | "meanPairwise" | "uniqueWords8">;
 
-type Jobs = { titlesAndDups: [HeavyInput, HeavyOutput]; score: [ScoreInput, ScoreOutput] };
+export type LinksResult = Awaited<ReturnType<typeof findLinkOpportunities>>;
+type Jobs = {
+    titlesAndDups: [HeavyInput, HeavyOutput];
+    score: [ScoreInput, ScoreOutput];
+    /** Pages for the link finder, sent in chunks so no single message is a long clone. */
+    linksPages: [{ pages: LinkPage[] }, number];
+    /** Run the link finder over the pages sent so far. */
+    links: [{ opts: LinkScanOptions }, LinksResult];
+};
+/** What a worker (or an in-place session) remembers between messages. */
+export type HeavyState = { linkPages: LinkPage[] };
 
 /** What the worker computes. Also what runs in place when no worker can start. */
 export const compute = {
@@ -38,6 +49,15 @@ export const compute = {
         const s = await scoreCluster(pages, { bands });
         return { band: s.band, meanPairwise: s.meanPairwise, uniqueWords8: s.uniqueWords8 };
     },
+    linksPages({ pages }: { pages: LinkPage[] }, state: HeavyState): number {
+        for (const p of pages) state.linkPages.push(p);
+        return state.linkPages.length;
+    },
+    async links({ opts }: { opts: LinkScanOptions }, state: HeavyState): Promise<LinksResult> {
+        const pages = state.linkPages;
+        state.linkPages = [];
+        return findLinkOpportunities(pages, opts);
+    },
 };
 
 const isTs = __filename.endsWith(".ts");
@@ -50,8 +70,9 @@ const CALL_TIMEOUT_MS = 10 * 60_000;
 
 export function openHeavy(timeoutMs = CALL_TIMEOUT_MS): Heavy {
     if (!canSpawn) {
+        const state: HeavyState = { linkPages: [] };
         return {
-            call: (kind, input) => new Promise((resolve, reject) => setImmediate(() => Promise.resolve((compute[kind] as (i: unknown) => unknown)(input)).then(resolve as (v: unknown) => void, reject))),
+            call: (kind, input) => new Promise((resolve, reject) => setImmediate(() => Promise.resolve((compute[kind] as (i: unknown, s: HeavyState) => unknown)(input, state)).then(resolve as (v: unknown) => void, reject))),
             close: () => undefined,
         };
     }
@@ -79,4 +100,19 @@ export function openHeavy(timeoutMs = CALL_TIMEOUT_MS): Heavy {
         }),
         close: () => void worker.terminate(),
     };
+}
+
+/** Pages per message to the worker: a few MB, so posting them never holds the event loop for long. */
+const LINK_CHUNK = 200;
+
+/**
+ * The link finder on the worker thread: the pages go over in chunks, then the options and the run,
+ * so the main thread only posts input and receives the result. The same answer as calling
+ * findLinkOpportunities in place.
+ */
+export async function findLinksInWorker(heavy: Heavy, pages: LinkPage[], opts: LinkScanOptions): Promise<LinksResult> {
+    for (let i = 0; i < pages.length; i += LINK_CHUNK) await heavy.call("linksPages", { pages: pages.slice(i, i + LINK_CHUNK) });
+    // Options go as plain data (a Set or Map clones as itself; an Iterable that is neither is listed first).
+    const never = opts.never ? { ids: [...(opts.never.ids ?? [])], paths: [...(opts.never.paths ?? [])] } : undefined;
+    return heavy.call("links", { opts: { ...opts, never, layoutPaths: opts.layoutPaths ? [...opts.layoutPaths] : undefined } });
 }

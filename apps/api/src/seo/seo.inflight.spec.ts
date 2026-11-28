@@ -13,7 +13,7 @@ describe("at most 2 requests in flight per host", () => {
     it("the gate lets 2 through at once however many callers ask", async () => {
         const gate = new HostGate();
         let now = 0, peak = 0;
-        await Promise.all(Array.from({ length: 20 }, () => politeRequest(gate, "x.com", fast, async () => { peak = Math.max(peak, ++now); await nap(3); now--; return { status: 200 }; })));
+        await Promise.all(Array.from({ length: 20 }, () => politeRequest(gate, "x.com", fast, async () => { peak = Math.max(peak, ++now); await nap(3); now--; return { status: 200 }; }) as Promise<{ status: number }>));
         expect(peak).toBe(MAX_IN_FLIGHT);
     });
 
@@ -29,7 +29,7 @@ describe("at most 2 requests in flight per host", () => {
         const gate = new HostGate();
         for (let i = 0; i < 6; i++) await expect(politeRequest(gate, "x.com", fast, async () => { throw new Error("boom"); })).rejects.toThrow("boom");
         // A timed out request rejects from its own timer, which is what an aborted fetch does.
-        for (let i = 0; i < 4; i++) await expect(politeRequest(gate, "x.com", fast, () => new Promise((_, rej) => setTimeout(() => rej(new Error("aborted")), 5)))).rejects.toThrow("aborted");
+        for (let i = 0; i < 4; i++) await expect(politeRequest(gate, "x.com", fast, () => new Promise<{ status: number }>((_, rej) => setTimeout(() => rej(new Error("aborted")), 5)))).rejects.toThrow("aborted");
         expect(await politeRequest(gate, "x.com", fast, async () => ({ status: 200 }))).toEqual({ status: 200 });
         const r = [await gate.acquire("x.com"), await gate.acquire("x.com")]; // both free again
         r.forEach((f) => f());

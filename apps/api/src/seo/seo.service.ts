@@ -10,7 +10,8 @@ import { ContentEntriesService } from "../content/content-entries.service";
 import { SitePagesService, absoluteUrl } from "./site-pages.service";
 import { sitemapLastmods, crawlSeeds, mapLimit, parsePsi, pctChange, periods, psiReason, psiUrl, singleFlight, sitemapLocs, speedScore, weightedCtr, weightedPosition, type PsiResult } from "./seo-math";
 import type { LiveFacts } from "./audit/audit-engine";
-import { findLinkOpportunities, linkedPaths, norm } from "./link-opportunities";
+import { linkedPaths, norm } from "./link-opportunities";
+import { findLinksInWorker, openHeavy } from "./audit/audit-heavy";
 import { entitySignals, isListingPath, ldNodes, readiness, spreadByType, type LdNode } from "./readiness";
 import { linkMany, linkableHtml, type LinkRequest } from "./link-edit";
 import type { RoleRules } from "../content/rbac.port";
@@ -181,7 +182,14 @@ export class SeoService {
         const layoutPaths = (crawl as { navPaths?: string[] } | null)?.navPaths ?? [];
         const byPath = (crawl as { linksByPath?: Record<string, string[]> } | null)?.linksByPath ?? {};
         const renderedLinks = new Map(Object.entries(byPath).map(([k, v]) => [k, new Set(v)]));
-        const found = await findLinkOpportunities(pages, { impressions, layoutPaths, siteHost, headless: !!siteUrl, renderedLinks, ...(cfg ? { never: neverOf(cfg), maxLinks: cfg.maxLinks, dismissed: new Set(cfg.dismissed) } : {}) });
+        // On a worker thread: the scan is seconds of CPU at thousands of pages, which must not hold the API.
+        const heavy = openHeavy();
+        let found;
+        try {
+            found = await findLinksInWorker(heavy, pages, { impressions, layoutPaths, siteHost, headless: !!siteUrl, renderedLinks, ...(cfg ? { never: neverOf(cfg), maxLinks: cfg.maxLinks, dismissed: new Set(cfg.dismissed) } : {}) });
+        } finally {
+            heavy.close();
+        }
         return { ...found, siteUrl, scannedAt: new Date().toISOString() };
     }
 
