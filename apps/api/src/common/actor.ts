@@ -1,3 +1,5 @@
+import { BadRequestException } from "@nestjs/common";
+
 /**
  * Who did something, as it is shown. The one home for how an API token (agent)
  * appears. What is stored stays "<token name> (API token)"; the friendly name is
@@ -13,14 +15,41 @@ export const agentName = (tokenName?: string | null): string => (tokenName ? `${
 /** The text saved on a row a token wrote. Rows are compared on it: don't change it. */
 export const storedTokenName = (tokenName: string): string => `${tokenName}${TOKEN_SUFFIX}`;
 
+const isTokenText = (stored: string | null | undefined): boolean => !!stored && (stored.endsWith(TOKEN_SUFFIX) || stored === UNKNOWN_AGENT);
+
+/** Names a person can't take: each reads as a token where a row keeps only the text. */
+function isReservedName(name: string): boolean {
+    const n = name.trim().toLowerCase();
+    return n.endsWith(TOKEN_SUFFIX.trim().toLowerCase()) || n === UNKNOWN_AGENT.toLowerCase() || n.startsWith(AGENT_NAME.toLowerCase());
+}
+
+/** For a name typed into Studio: refuse a reserved one. */
+export function assertPersonName(name: string | null | undefined): void {
+    if (name && isReservedName(name)) throw new BadRequestException("That name is reserved for API tokens. Choose another one.");
+}
+
+/** For a name an identity provider sends: drop the reserved part, so sign-in and
+ *  sync don't fail. Null when nothing is left. */
+export function stripReservedName(name: string | null | undefined): string | null {
+    let n = name?.trim() ?? "";
+    while (n && isReservedName(n)) {
+        const low = n.toLowerCase();
+        if (low.endsWith(TOKEN_SUFFIX.trim().toLowerCase())) n = n.slice(0, -TOKEN_SUFFIX.trim().length);
+        else if (low === UNKNOWN_AGENT.toLowerCase()) n = "";
+        else n = n.slice(AGENT_NAME.length).replace(/^[\s·:|-]+/, "");
+        n = n.trim();
+    }
+    return n || null;
+}
+
 export type ActorKind = "user" | "agent" | "system";
 export type PresentedActor = { kind: ActorKind; id: string | null; name: string; role: string | null; tokenName: string | null };
 
 /**
  * A token id wins over a user (a token's review is stored against the person who
- * created the token), then the stored token text, then the user, then the system.
- * Tables without a token id rely on the text, so a person whose name ends in
- * "(API token)" reads as an agent there.
+ * created the token). Without one, a row with a person is that person whatever the
+ * name says; only a row with no person is read from the stored token text. Then
+ * the system.
  */
 export function presentActor(a: {
     tokenId?: string | null;
@@ -31,7 +60,7 @@ export function presentActor(a: {
 }): PresentedActor {
     const stored = a.storedName || null;
     const tokenName = stored?.endsWith(TOKEN_SUFFIX) ? stored.slice(0, -TOKEN_SUFFIX.length) : null;
-    if (a.tokenId || tokenName !== null || stored === UNKNOWN_AGENT) {
+    if (a.tokenId || (isTokenText(stored) && !a.user && !a.userId)) {
         return { kind: "agent", id: a.tokenId ?? null, name: agentName(tokenName), role: "Agent", tokenName };
     }
     const userId = a.user?.id ?? a.userId ?? null;
@@ -40,6 +69,10 @@ export function presentActor(a: {
     }
     return { kind: "system", id: null, name: stored ?? "System", role: a.role ?? null, tokenName: null };
 }
+
+/** A version made by a token's review is stored with the creator's id and the
+ *  token's text, and has no token id. There the text decides, so no id is passed. */
+export const versionUserId = (actorName: string | null, createdById: string | null): string | null => (isTokenText(actorName) ? null : createdById);
 
 /** For tables that keep only the actor's name (media, deleted items, backups). */
 export function presentStored(storedName: string | null | undefined, userId?: string | null): { name: string | null; kind: ActorKind | null } {

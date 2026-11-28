@@ -5,6 +5,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { LicenseService } from "../../license/license.service";
 import { SESSION_TTL_MS } from "../../auth/constants";
 import { safeFetch } from "../../common/ssrf";
+import { stripReservedName } from "../../common/actor";
 
 const b64urlJson = (s: string): Record<string, unknown> =>
     JSON.parse(Buffer.from(s.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8"));
@@ -143,7 +144,7 @@ export class SsoService {
         const payload = await this.verifyIdToken(tokens.id_token, { issuer: c.issuer, jwksUri: c.jwksUri, clientId: c.clientId });
         const email = String(payload.email ?? "").toLowerCase().trim();
         if (!email) throw new UnauthorizedException("The identity provider didn't return an email.");
-        const name = (payload.name as string) || (payload.given_name ? `${payload.given_name} ${payload.family_name ?? ""}`.trim() : null);
+        const name = stripReservedName((payload.name as string) || (payload.given_name ? `${payload.given_name} ${payload.family_name ?? ""}` : null));
 
         // 3. Find the user (must be a member) or auto-provision (if allowed for the domain).
         let user = await this.prisma.user.findUnique({ where: { email } });

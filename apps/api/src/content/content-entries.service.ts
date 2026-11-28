@@ -23,7 +23,7 @@ import { draftDiff, getPath, pickPaths, setPaths, type FieldChange } from "./dra
 import { eventForStatusChange, type ContentEvent } from "./content-events";
 import { AuditService } from "../audit/audit.service";
 import { currentActor, currentAgentName } from "../common/request-context";
-import { AGENT_NAME, agentAuthor, apiActorAt, presentActor, presentStored } from "../common/actor";
+import { AGENT_NAME, agentAuthor, apiActorAt, presentActor, presentStored, versionUserId } from "../common/actor";
 
 /** The content-type columns every entry read needs: identity + the schema JSON,
  *  which carries the page type that `entryPath` uses to build the public path
@@ -300,7 +300,7 @@ export class ContentEntriesService {
             ? await this.prisma.apiToken.findMany({ where: { workspaceId, type: { in: ["AGENT", "ADMIN"] } }, select: { name: true, createdAt: true, revokedAt: true } })
             : [];
         const authorOf = (v: (typeof rows)[number]) =>
-            presentActor({ storedName: v.actorName ?? (v.createdById ? nameOf(v.createdById) : apiActorAt(tokens, v.createdAt)), userId: v.createdById });
+            presentActor({ storedName: v.actorName ?? (v.createdById ? nameOf(v.createdById) : apiActorAt(tokens, v.createdAt)), userId: versionUserId(v.actorName, v.createdById) });
         return rows.map((v) => {
             const author = authorOf(v);
             return {
@@ -319,7 +319,7 @@ export class ContentEntriesService {
     }
 
     private versionAuthor(v: { actorName: string | null; createdById: string | null }) {
-        const { name, kind } = presentStored(v.actorName, v.createdById);
+        const { name, kind } = presentStored(v.actorName, versionUserId(v.actorName, v.createdById));
         return { author: name, authorKind: kind };
     }
 

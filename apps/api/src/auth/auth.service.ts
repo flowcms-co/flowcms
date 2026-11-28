@@ -20,6 +20,7 @@ import { SigninDto, UpdateAvatarDto } from "./dto";
 import { SESSION_POLICY_PORT, type SessionPolicyPort } from "./session-policy.port";
 import type { AuthUser } from "./types";
 import { resetFingerprint, resetLink, verifyResetToken } from "./reset-token";
+import { assertPersonName } from "../common/actor";
 
 const STUDIO = process.env.STUDIO_URL ?? "http://localhost:3000";
 
@@ -90,6 +91,7 @@ export class AuthService {
 
     /** Update the signed-in user's display name + job title. */
     async updateProfile(userId: string, dto: { name?: string; title?: string }) {
+        assertPersonName(dto.name);
         await this.prisma.user.update({
             where: { id: userId },
             data: {
