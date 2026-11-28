@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PrismaClient } from "@flowcms/db";
+import { poolSize } from "../common/db-gate";
 import { ContentEntriesService } from "./content-entries.service";
 
 /** Parallel writes against a live Postgres (gated on RUN_DB_TESTS): no lost keys, no duplicate slugs. */
@@ -56,4 +57,20 @@ describe.skipIf(!RUN)("entry write locks (integration)", () => {
         expect(out.filter((r) => r.status === "fulfilled")).toHaveLength(1);
         expect(await prisma.contentEntry.count({ where: { workspaceId, slug: target } })).toBe(1);
     });
+
+    it("3x the pool of parallel PATCHes on different entries plus 10 on one entry all succeed, no keys lost", async () => {
+        const n = poolSize() * 3;
+        const many = await Promise.all(Array.from({ length: n }, (_, i) => entries.create(workspaceId, null, { contentTypeId: typeId, title: `P${i}`, slug: `p-${uniq()}-${i}` } as never)));
+        const one = await entries.create(workspaceId, null, { contentTypeId: typeId, title: "One", slug: `one-${uniq()}` } as never);
+        const t0 = Date.now();
+        await Promise.all([
+            ...many.map((e, i) => entries.update(workspaceId, e.id, { data: { [`k${i}`]: i } } as never)),
+            ...Array.from({ length: 10 }, (_, i) => entries.update(workspaceId, one.id, { data: { [`j${i}`]: i } } as never)),
+        ]);
+        expect(Date.now() - t0).toBeLessThan(15_000);
+        const row = await prisma.contentEntry.findUniqueOrThrow({ where: { id: one.id } });
+        for (let i = 0; i < 10; i++) expect((row.data as Record<string, unknown>)[`j${i}`]).toBe(i);
+        const first = await prisma.contentEntry.findUniqueOrThrow({ where: { id: many[0].id } });
+        expect((first.data as Record<string, unknown>).k0).toBe(0);
+    }, 30_000);
 });

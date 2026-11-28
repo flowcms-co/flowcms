@@ -16,6 +16,7 @@ import { contentWarnings, fieldsOf, validateEntryData, type ComponentMap, type S
 import { RelationSyncService, refIds, reverseDelta, applyForwardValue } from "./relation-sync.service";
 import { entryPath } from "./route-path";
 import { authorWhere, autoAuthorId, effectiveAuthorId } from "./author";
+import { lockedWrites } from "../common/db-gate";
 import { keepStoredShape } from "./component-shape";
 import { assertLocale, assertValidSlug, parseScheduledAt } from "./slug-rules";
 import { mintPreviewToken, previewSecretFor } from "./preview-token";
@@ -1057,7 +1058,7 @@ export class ContentEntriesService {
             // Two editors creating the same name at once: serialize on type + name and
             // re-check under the lock, so the second one gets the first one's entry.
             const key = `${type.id}:${locale}:${slugify(dto.title!) || dto.title!.trim().toLowerCase()}`;
-            const r = await this.prisma.$transaction(async (tx) => {
+            const r = await lockedWrites.run(() => this.prisma.$transaction(async (tx) => {
                 await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
                 const hit = await this.exactMatch(workspaceId, type.id, dto.title!, locale, tx);
                 if (hit) return { hit };
@@ -1066,16 +1067,21 @@ export class ContentEntriesService {
                     await this.assertSlugFree(workspaceId, type.id, dto.slug, locale);
                 }
                 return { created: await insert(tx) };
-            });
+            }, { timeout: 60_000, maxWait: 10_000 }));
             if (r.hit) return { ...this.shape(r.hit), existing: true };
             e = r.created!;
         } else if (slug && !patterned) {
             // Check and insert under one per-slug lock so two parallel creates can't both pass.
-            e = await this.prisma.$transaction(async (tx) => {
-                await this.lockSlug(tx, workspaceId, type.id, locale, slug);
-                await this.assertSlugFree(workspaceId, type.id, slug, locale);
-                return insert(tx);
-            });
+            e = await lockedWrites.run(() =>
+                this.prisma.$transaction(
+                    async (tx) => {
+                        await this.lockSlug(tx, workspaceId, type.id, locale, slug);
+                        await this.assertSlugFree(workspaceId, type.id, slug, locale);
+                        return insert(tx);
+                    },
+                    { timeout: 60_000, maxWait: 10_000 },
+                ),
+            );
         } else {
             e = await insert(this.prisma);
         }
@@ -1090,18 +1096,25 @@ export class ContentEntriesService {
 
     /** Read-merge-write of one entry runs under a per-entry advisory lock, so two
      *  parallel PATCHes of different keys both survive.
-     *  ponytail: the waiting PATCHes each hold a pool connection; a burst bigger than the pool on one entry waits out the timeout. */
+     *  ponytail: a lock holder uses two pool connections, so lockedWrites caps holders at about half the pool. */
     async update(workspaceId: string, id: string, dto: UpdateEntryDto, actorId?: string, role?: RoleRules, actorPermissions?: string[]) {
-        return this.prisma.$transaction(
-            async (tx) => {
-                await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"entry:" + id}))`;
-                return this.updateLocked(tx, workspaceId, id, dto, actorId, role, actorPermissions);
-            },
-            { timeout: 60_000, maxWait: 60_000 },
+        // Work that may update other entries (reverse relations) runs after the lock is released,
+        // so it can never wait on a second entry's lock while holding this one.
+        const after: (() => Promise<void>)[] = [];
+        const out = await lockedWrites.run(() =>
+            this.prisma.$transaction(
+                async (tx) => {
+                    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"entry:" + id}))`;
+                    return this.updateLocked(tx, after, workspaceId, id, dto, actorId, role, actorPermissions);
+                },
+                { timeout: 60_000, maxWait: 10_000 },
+            ),
         );
+        for (const f of after) await f();
+        return out;
     }
 
-    private async updateLocked(tx: Prisma.TransactionClient, workspaceId: string, id: string, dto: UpdateEntryDto, actorId?: string, role?: RoleRules, actorPermissions?: string[]) {
+    private async updateLocked(tx: Prisma.TransactionClient, after: (() => Promise<void>)[], workspaceId: string, id: string, dto: UpdateEntryDto, actorId?: string, role?: RoleRules, actorPermissions?: string[]) {
         const existing = await this.prisma.contentEntry.findFirst({
             where: { id, workspaceId },
             include: { contentType: { select: { schema: true } } },
@@ -1203,7 +1216,7 @@ export class ContentEntriesService {
             const versions = await this.snapshot(updated.id, draft, existing.status, actorId, { label: "draft" });
             if (this.changed(base, draft)) await this.logEvent(workspaceId, actorId, "content.edit", id, { changes: draftDiff(base, draft), versions, metadata: { draft: true } });
             if (updated.slug !== existing.slug) await this.logEvent(workspaceId, actorId, "content.slug_change", id, { changes: [{ path: "slug", before: existing.slug, after: updated.slug, formattingOnly: false }], versions });
-            await this.propagateReverse(workspaceId, updated.id, existing.contentType.schema, submittedReverse, { actorId, role, actorPermissions });
+            after.push(() => this.propagateReverse(workspaceId, updated.id, existing.contentType.schema, submittedReverse, { actorId, role, actorPermissions }));
             const shaped = { ...this.shape(updated), data: updated.draftData, title: String(draft.title ?? "Untitled") };
             this.fire(workspaceId, "content.updated", shaped);
             return { ...shaped, ...(await this.ruleExtras(workspaceId, existing.contentType.schema, draft, tidy.note)) };
@@ -1266,7 +1279,7 @@ export class ContentEntriesService {
         if (dataChanged) {
             await this.relations.syncEntry(workspaceId, e.id, e.contentTypeId, e.contentType.schema, merged);
         }
-        await this.propagateReverse(workspaceId, e.id, e.contentType.schema, submittedReverse, { actorId, role, actorPermissions });
+        after.push(() => this.propagateReverse(workspaceId, e.id, e.contentType.schema, submittedReverse, { actorId, role, actorPermissions }));
         if (actorId && targetStatus !== existing.status) {
             await this.notifyTransition(workspaceId, actorId, existing, this.title(e), existing.status, targetStatus);
         }
