@@ -60,7 +60,7 @@ const ModelRoutingCard = () => {
                                 {t.model ? (
                                     <>
                                         <code className="rounded bg-lavender-mist px-1 text-purple-700 dark:bg-dark-3 dark:text-lilac">{t.model}</code>
-                                        {t.free && <span className="rounded bg-success/15 px-1 text-[0.625rem] font-semibold text-success">FREE</span>}
+                                        {t.free && <span className="rounded bg-success/15 px-1 text-[0.625rem] font-semibold text-success-ink">FREE</span>}
                                     </>
                                 ) : (
                                     <span>Connect a provider</span>

@@ -156,7 +156,7 @@ const Badge = ({ ok, okLabel, badLabel }: { ok: boolean; okLabel: string; badLab
     <span
         className={cn(
             "inline-flex w-fit items-center gap-1 px-2 py-0.5 rounded-md text-[0.6875rem] font-semibold",
-            ok ? "bg-success/15 text-success" : "bg-error/10 text-error",
+            ok ? "bg-success/15 text-success-ink" : "bg-error/10 text-error",
         )}
     >
         <Icon className={cn("w-3 h-3", ok ? "fill-success" : "fill-error")} name={ok ? "check" : "close"} />

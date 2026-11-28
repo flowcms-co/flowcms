@@ -783,7 +783,7 @@ const PreviewClient = () => {
                 </span>
                 {entry && <StatusPill status={STATUS_PILL[entry.status] ?? "draft"} />}
                 {entry?.hasDraft && (
-                    <span className="inline-flex items-center rounded-md bg-warning/15 px-1.5 py-0.5 text-[0.625rem] font-bold uppercase tracking-wide text-warning" title="Showing unpublished draft changes; the live page still shows the published version">
+                    <span className="inline-flex items-center rounded-md bg-warning/15 px-1.5 py-0.5 text-[0.625rem] font-bold uppercase tracking-wide text-warning-ink" title="Showing unpublished draft changes; the live page still shows the published version">
                         Draft changes
                     </span>
                 )}
@@ -1035,7 +1035,7 @@ const PreviewClient = () => {
                         {saveErr ? (
                             <span className="text-error">{saveErr}</span>
                         ) : editNote ? (
-                            <span className="text-warning">{editNote}</span>
+                            <span className="text-warning-ink">{editNote}</span>
                         ) : (
                             <span className="text-grey">{dirty ? "Unsaved changes" : savedTick ? "Saved" : sectionEditing ? "Add, edit, and reorder sections below." : "Click the title, summary or body to edit it directly."}</span>
                         )}

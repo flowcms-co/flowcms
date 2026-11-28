@@ -389,7 +389,7 @@ const TourOverlay = () => {
                 <Icon name={met ? "check" : "info"} className={cn("h-5 w-5", met ? "fill-success" : "fill-warning")} />
             </span>
             <span className="min-w-0 pt-0.5">
-                <span className={cn("block text-caption-1 font-bold", met ? "text-success" : "text-black dark:text-white")}>
+                <span className={cn("block text-caption-1 font-bold", met ? "text-success-ink" : "text-black dark:text-white")}>
                     {met ? `${step.requires.label} connected` : `Needs ${step.requires.label}`}
                 </span>
                 {!met && (

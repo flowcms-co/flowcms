@@ -10,7 +10,7 @@ const Value = ({ v, tone }: { v: unknown; tone: "before" | "after" }) =>
         // eslint-disable-next-line @next/next/no-img-element
         <img src={mediaUrl(v)} alt={tone === "before" ? "Before" : "After"} className="h-20 max-w-[10rem] rounded-lg border border-grey-light object-cover dark:border-grey-light/10" />
     ) : (
-        <span className={cn("break-words", tone === "before" ? "text-error line-through decoration-error/50" : "text-success")}>{preview(v, 400)}</span>
+        <span className={cn("break-words", tone === "before" ? "text-error line-through decoration-error/50" : "text-success-ink")}>{preview(v, 400)}</span>
     );
 
 /**
@@ -36,7 +36,7 @@ const ChangeList = ({ changes, max }: { changes: FieldChange[]; max?: number }) 
                                 ) : p.kind === "del" ? (
                                     <del key={j} className="rounded bg-error/10 text-error decoration-error/50">{p.text}</del>
                                 ) : (
-                                    <ins key={j} className="rounded bg-success/15 text-success no-underline">{p.text}</ins>
+                                    <ins key={j} className="rounded bg-success/15 text-success-ink no-underline">{p.text}</ins>
                                 ),
                             )}
                         </p>

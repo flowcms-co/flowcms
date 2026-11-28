@@ -125,10 +125,10 @@ const CollapsibleCard = ({
                     />
                     <span className="shrink-0 text-caption-1 font-semibold text-dark-1 dark:text-white">
                         {title}
-                        {typeof index === "number" && <span className="ml-1 font-normal text-grey/60">#{index + 1}</span>}
+                        {typeof index === "number" && <span className="ml-1 font-normal text-grey">#{index + 1}</span>}
                     </span>
                     {!open && preview && (
-                        <span className="min-w-0 truncate text-caption-2 font-normal text-grey/70">— {preview}</span>
+                        <span className="min-w-0 truncate text-caption-2 font-normal text-grey">— {preview}</span>
                     )}
                 </button>
                 {onRemove && (
@@ -143,7 +143,7 @@ const CollapsibleCard = ({
                 )}
             </div>
             {error && <p role="alert" className="px-3 pb-2.5 text-caption-2 text-error">{error}</p>}
-            {!error && warning && <p className="px-3 pb-2.5 text-caption-2 text-warning">{warning}</p>}
+            {!error && warning && <p className="px-3 pb-2.5 text-caption-2 text-warning-ink">{warning}</p>}
             <AnimatePresence initial={false}>
                 {open && (
                     <motion.div
@@ -434,7 +434,7 @@ const ReferenceField = ({
                             )}
                             {titleFor(id)}
                             {entryFor(id)?.status && entryFor(id)!.status !== "PUBLISHED" && (
-                                <span className="rounded bg-warning/15 px-1 text-[0.625rem] font-medium uppercase tracking-wide text-warning">Draft</span>
+                                <span className="rounded bg-warning/15 px-1 text-[0.625rem] font-medium uppercase tracking-wide text-warning-ink">Draft</span>
                             )}
                             <button
                                 type="button"
@@ -504,7 +504,7 @@ const ReferenceField = ({
                                                 {poly && e.typeName && <TypeBadge name={e.typeName} />}
                                                 {labelOf(e) || e.id}
                                             </span>
-                                            {showSlugLine(labelOf(e), e.slug, labels) && <span className="text-caption-2 text-grey/70">/{e.slug}</span>}
+                                            {showSlugLine(labelOf(e), e.slug, labels) && <span className="text-caption-2 text-grey">/{e.slug}</span>}
                                         </button>
                                     </li>
                                 ))}
@@ -693,12 +693,12 @@ const FieldGroup = ({
                             {fieldLabel(f)}
                             {f.required && <span className="text-error">*</span>}
                             {f.type === "Component" && (
-                                <span className="text-caption-2 text-grey/70">
+                                <span className="text-caption-2 text-grey">
                                     {f.componentApiId ? "reusable component" : "component"}{f.repeatable ? " · repeatable" : ""}
                                 </span>
                             )}
                         </span>
-                        <span className="-mt-0.5 text-caption-2 text-grey/80">
+                        <span className="-mt-0.5 text-caption-2 text-grey">
                             {fieldDescription(f)}
                             {guide && (
                                 <>
@@ -719,7 +719,7 @@ const FieldGroup = ({
                             depth={depth}
                         />
                         {error && <span role="alert" className="text-caption-2 text-error">{error}{guide && <GuideSee guide={guide} />}</span>}
-                        {!error && warning && <span className="text-caption-2 text-warning">{warning}{guide && <GuideSee guide={guide} />}</span>}
+                        {!error && warning && <span className="text-caption-2 text-warning-ink">{warning}{guide && <GuideSee guide={guide} />}</span>}
                     </Wrap>
                 );
             })}
@@ -798,7 +798,7 @@ const RepeatableComponent = ({
         <div className="flex flex-col gap-3">
             {items.length > 1 && (
                 <div className="flex items-center justify-between px-0.5">
-                    <span className="text-caption-2 text-grey/70">{items.length} items</span>
+                    <span className="text-caption-2 text-grey">{items.length} items</span>
                     <button
                         type="button"
                         onClick={toggleAll}
@@ -869,7 +869,7 @@ const ComponentControl = ({
         return (
             <div className="flex flex-col gap-2">
                 {mismatch && (
-                    <p className="rounded-xl bg-warning/10 px-3 py-2 text-caption-2 text-warning">
+                    <p className="rounded-xl bg-warning/10 px-3 py-2 text-caption-2 text-warning-ink">
                         This field is set up as a single block, but {(value as unknown[]).length} blocks are stored. They are kept as a list; make the
                         field repeatable in the Schema Builder to match.
                     </p>

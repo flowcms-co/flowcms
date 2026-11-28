@@ -137,7 +137,7 @@ const SsoCard = () => {
                         placeholder="example.com"
                     />
                     <label className="flex flex-col gap-1.5 sm:col-span-2">
-                        <span className="text-caption-1 text-grey">Client secret {cfg.clientSecretSet && <span className="text-success">(set, leave blank to keep)</span>}</span>
+                        <span className="text-caption-1 text-grey">Client secret {cfg.clientSecretSet && <span className="text-success-ink">(set, leave blank to keep)</span>}</span>
                         <input
                             type="password"
                             value={secret}
@@ -158,7 +158,7 @@ const SsoCard = () => {
                 </label>
 
                 <div className="mt-5 flex items-center justify-end gap-3">
-                    {msg && <span className={`text-body-sm ${msg.ok ? "text-success" : "text-error"}`}>{msg.text}</span>}
+                    {msg && <span className={`text-body-sm ${msg.ok ? "text-success-ink" : "text-error"}`}>{msg.text}</span>}
                     <button type="button" onClick={save} disabled={saving} className="btn-primary disabled:opacity-60">
                         {saving ? "Saving…" : "Save SSO settings"}
                     </button>

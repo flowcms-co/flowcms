@@ -5,7 +5,7 @@ const LiveBadge = ({ live, source = "Search Console", reason = "No data yet" }: 
     <span
         className={
             live
-                ? "inline-flex items-center gap-1.5 rounded-md bg-success/10 px-2 py-0.5 text-[0.6875rem] font-bold text-success"
+                ? "inline-flex items-center gap-1.5 rounded-md bg-success/10 px-2 py-0.5 text-[0.6875rem] font-bold text-success-ink"
                 : "inline-flex items-center gap-1.5 rounded-md bg-grey-light/60 px-2 py-0.5 text-[0.6875rem] font-bold text-grey dark:bg-dark-3"
         }
     >

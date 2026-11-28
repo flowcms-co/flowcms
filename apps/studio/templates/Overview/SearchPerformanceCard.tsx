@@ -212,7 +212,7 @@ const SearchPerformanceCard = () => {
                     <div className="text-caption-1 text-grey">{d.bigLabel}</div>
                     <StatNumber value={d.big} className="mt-1 font-poppins text-[clamp(2rem,1.7rem_+_1.1vw,2.75rem)] leading-none font-bold text-black dark:text-white" />
                     {d.bigDelta != null ? (
-                        <span className={cn("mt-1.5 inline-flex items-center gap-1 text-caption-1 font-semibold", up ? "text-[#0a7a5f] dark:text-success" : "text-[#c0453f] dark:text-[#E17055]")}>
+                        <span className={cn("mt-1.5 inline-flex items-center gap-1 text-caption-1 font-semibold", up ? "text-[#0a7a5f] dark:text-success-ink" : "text-[#c0453f] dark:text-[#E17055]")}>
                             <Stroke d={up ? PATHS.arrowUp : PATHS.arrowDown} className="h-3.5 w-3.5" />
                             {Math.abs(d.bigDelta)}% vs previous {period.days} days
                         </span>
@@ -247,7 +247,7 @@ const SearchPerformanceCard = () => {
                                 </div>
                                 {/* Only render a trend arrow when there is a previous period to compare with. */}
                                 {m.delta != null && (
-                                    <span className={cn("inline-flex shrink-0 items-center gap-0.5 text-caption-2 font-semibold", m.good ? "text-[#0a7a5f] dark:text-success" : "text-[#c0453f] dark:text-[#E17055]")}>
+                                    <span className={cn("inline-flex shrink-0 items-center gap-0.5 text-caption-2 font-semibold", m.good ? "text-[#0a7a5f] dark:text-success-ink" : "text-[#c0453f] dark:text-[#E17055]")}>
                                         <Stroke d={mUp ? PATHS.arrowUp : PATHS.arrowDown} className="h-3 w-3" />
                                         {Math.abs(m.delta)}%
                                     </span>

@@ -110,7 +110,7 @@ const Localization = () => {
 
                 <div className="mt-5 flex items-center gap-3">
                     <button type="button" onClick={save} disabled={saving} className="btn-primary disabled:opacity-60">{saving ? "Saving…" : "Save languages"}</button>
-                    {msg && <span className={`text-body-sm ${msg.ok ? "text-success" : "text-error"}`}>{msg.text}</span>}
+                    {msg && <span className={`text-body-sm ${msg.ok ? "text-success-ink" : "text-error"}`}>{msg.text}</span>}
                 </div>
             </Card>
         </div>

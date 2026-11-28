@@ -147,7 +147,7 @@ const TourLauncher = () => {
                                                         </Link>
                                                     )}
                                                     {!connLoading && on && (
-                                                        <span className="shrink-0 text-caption-2 font-semibold text-success">
+                                                        <span className="shrink-0 text-caption-2 font-semibold text-success-ink">
                                                             Connected
                                                         </span>
                                                     )}

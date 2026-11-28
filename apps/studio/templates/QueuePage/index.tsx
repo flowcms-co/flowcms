@@ -367,7 +367,7 @@ const StepBar = ({ current, color }: { current: number; color: string }) => (
         </div>
         <div className="mt-1.5 flex justify-between">
             {STEPS.map((s, i) => (
-                <span key={s} className={cn("text-[0.625rem] leading-none", i <= current ? "font-medium text-grey" : "text-grey/55")}>{s}</span>
+                <span key={s} className={cn("text-[0.625rem] leading-none", i <= current ? "font-medium text-grey" : "text-grey")}>{s}</span>
             ))}
         </div>
     </div>
@@ -405,7 +405,7 @@ const QueueRow = ({
 
             {/* type + title + author */}
             <div className="min-w-0 grow basis-56">
-                <span className="inline-flex items-center rounded-[0.4rem] px-2 py-0.5 text-caption-2 font-semibold" style={{ backgroundColor: `${tColor}1a`, color: tColor }}>{item.type}</span>
+                <span className="inline-flex items-center rounded-[0.4rem] px-2 py-0.5 text-caption-2 font-semibold text-[color-mix(in_srgb,var(--c)_60%,black)] dark:text-[color-mix(in_srgb,var(--c)_65%,white)]" style={{ backgroundColor: `${tColor}1a`, "--c": tColor } as React.CSSProperties}>{item.type}</span>
                 <Link href={href} className="mt-1.5 block truncate text-title font-semibold text-black transition-colors hover:text-primary dark:text-white dark:hover:text-lilac">{item.title}</Link>
                 <div className="mt-1.5 flex items-center gap-2">
                     <Avatar size={22} userId={item.author.id} character={item.author.avatarStyle} src={item.author.avatarUrl} name={item.author.name} />

@@ -941,7 +941,7 @@ const EditorPage = () => {
                         <StatusPill status={STATUS_PILL[status] ?? "draft"} />
                         {entryId && <SaveStatus state={saveState} />}
                         {status === "PUBLISHED" && hasDraft && (
-                            <span className={cn("inline-flex items-center rounded-md px-1.5 py-0.5 text-[0.625rem] font-bold uppercase tracking-wide", draftApproved ? "bg-success/15 text-success" : "bg-warning/15 text-warning")}>
+                            <span className={cn("inline-flex items-center rounded-md px-1.5 py-0.5 text-[0.625rem] font-bold uppercase tracking-wide", draftApproved ? "bg-success/15 text-success-ink" : "bg-warning/15 text-warning-ink")}>
                                 {draftApproved ? "Approved · ready to publish" : "Unpublished changes"}
                             </span>
                         )}
@@ -957,7 +957,7 @@ const EditorPage = () => {
                             <button
                                 type="button"
                                 onClick={() => setFixOpen((v) => !v)}
-                                className={cn("rounded-md px-1.5 py-0.5 text-[0.6875rem] font-semibold transition-colors", listed.some((i) => i.level === "block") ? "bg-error/10 text-error hover:bg-error/20" : "bg-warning/15 text-warning hover:bg-warning/25")}
+                                className={cn("rounded-md px-1.5 py-0.5 text-[0.6875rem] font-semibold transition-colors", listed.some((i) => i.level === "block") ? "bg-error/10 text-error hover:bg-error/20" : "bg-warning/15 text-warning-ink hover:bg-warning/25")}
                             >
                                 {listed.some((i) => i.level === "block") ? `${listed.filter((i) => i.level === "block").length} to fix before publishing` : `${listed.length} to look at`}
                             </button>
@@ -1132,7 +1132,7 @@ const EditorPage = () => {
                                     </span>
                                 )}
                                 {slugCheck.status === "checking" && <span className="text-caption-2 text-grey">Checking availability…</span>}
-                                {slugCheck.status === "ok" && <span className="text-caption-2 text-success">This slug is available.</span>}
+                                {slugCheck.status === "ok" && <span className="text-caption-2 text-success-ink">This slug is available.</span>}
                                 {slugCheck.status === "taken" && (
                                     <span className="flex flex-wrap items-center gap-1.5 text-caption-2 text-error">
                                         This slug is already used by another page. Choose a different one.

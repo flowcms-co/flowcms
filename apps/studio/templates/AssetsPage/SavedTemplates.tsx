@@ -100,7 +100,7 @@ const SavedTemplates = () => {
                     <input ref={file} type="file" accept="application/json,.json" aria-label="Import templates" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importFile(f); }} />
                 </span>
             </div>
-            {note && <p className="mb-2 text-caption-1 text-success" aria-live="polite">{note}</p>}
+            {note && <p className="mb-2 text-caption-1 text-success-ink" aria-live="polite">{note}</p>}
             <div className="overflow-x-auto rounded-2xl bg-white shadow-[0_0.25rem_1.25rem_rgba(26,26,46,0.06)] dark:bg-dark-1">
                 <table className="w-full text-left text-caption-1">
                     <thead>

@@ -154,7 +154,7 @@ const PowerUp = ({
                                 <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-success">
                                     <Icon className="h-2.5 w-2.5 fill-white" name="check" />
                                 </span>
-                                <span className="whitespace-nowrap text-caption-2 font-semibold text-success">Done</span>
+                                <span className="whitespace-nowrap text-caption-2 font-semibold text-success-ink">Done</span>
                             </div>
                         </div>
                     </div>

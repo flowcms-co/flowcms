@@ -62,15 +62,15 @@ const PoweredBy = ({ collapsed = false }: { collapsed?: boolean }) => {
             </span>
             <span className="mt-2.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-caption-2 text-grey">
                 <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", healthy === false ? "bg-error" : "bg-success")} />
-                <span className="font-medium text-black/70 dark:text-white/70">{deployment}</span>
+                <span className="font-medium text-black dark:text-white">{deployment}</span>
                 {info?.version && (
                     <>
-                        <span className="text-grey/50">·</span>
+                        <span className="text-grey">·</span>
                         <span className="font-mono text-grey">v{info.version}</span>
                     </>
                 )}
             </span>
-            <span className={cn("mt-1 block text-caption-2 font-semibold", healthy === false ? "text-error" : "text-success")}>
+            <span className={cn("mt-1 block text-caption-2 font-semibold", healthy === false ? "text-error" : "text-success-ink")}>
                 API: {healthy === null ? "Checking…" : healthy ? "Healthy" : "Unreachable"}
             </span>
         </a>

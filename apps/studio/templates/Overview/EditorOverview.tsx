@@ -125,7 +125,7 @@ const EditorKpis = ({ my }: { my: DashboardSummary["my"] }) => {
                                 <CountUp value={k.value} className="font-poppins text-[1.25rem] leading-none font-extrabold text-black dark:text-white" />
                                 <span className="min-w-0 truncate text-[0.875rem] font-semibold text-black dark:text-white">{k.label}</span>
                                 {k.delta != null && k.delta !== 0 && (
-                                    <span className={`ml-auto flex shrink-0 items-center gap-0.5 whitespace-nowrap text-caption-2 font-semibold ${up ? "text-[#0a7a5f] dark:text-success" : "text-[#c0453f] dark:text-[#E17055]"}`}>
+                                    <span className={`ml-auto flex shrink-0 items-center gap-0.5 whitespace-nowrap text-caption-2 font-semibold ${up ? "text-[#0a7a5f] dark:text-success-ink" : "text-[#c0453f] dark:text-[#E17055]"}`}>
                                         <Stroke d={PATHS.arrowUp} className={`h-3 w-3 ${up ? "" : "rotate-180"}`} />
                                         {Math.abs(k.delta)}
                                     </span>
@@ -316,8 +316,8 @@ const WeeklyGoalCard = ({ weekly }: { weekly: DashboardSummary["my"]["weekly"] }
     const nextMilestone = weekly.done < half ? { count: half, label: "50%" } : { count: target, label: "100%" };
     const toneClass =
         tone === "celebrate" || tone === "good"
-            ? "bg-success/10 text-[#0a7a5f] dark:text-success"
-            : "bg-warning/10 text-[#B26B00] dark:text-warning";
+            ? "bg-success/10 text-[#0a7a5f] dark:text-success-ink"
+            : "bg-warning/10 text-[#B26B00] dark:text-warning-ink";
 
     return (
         <Card className="relative flex flex-col overflow-hidden !p-6">
@@ -441,7 +441,7 @@ const AiAssistantCard = () => (
 
 /* ---------------- Recently published (no thumbnails) ---------------- */
 
-const STATUS_BADGE = "rounded-pill bg-success/12 px-2 py-0.5 text-caption-2 font-semibold text-[#0a7a5f] dark:text-success";
+const STATUS_BADGE = "rounded-pill bg-success/12 px-2 py-0.5 text-caption-2 font-semibold text-[#0a7a5f] dark:text-success-ink";
 
 const RecentlyPublished = ({ items }: { items: DashboardSummary["my"]["recentlyPublished"] }) => (
     <Card className="flex flex-col !p-6">

@@ -60,7 +60,7 @@ const AutoApplyModal = ({ open, groups, onClose, onApplied }: { open: boolean; g
                                 </p>
 
                                 {counts.total === 0 ? (
-                                    <p className="rounded-2xl bg-success/10 px-4 py-6 text-body-sm text-success">No safe fixes pending. Everything deterministic is already applied.</p>
+                                    <p className="rounded-2xl bg-success/10 px-4 py-6 text-body-sm text-success-ink">No safe fixes pending. Everything deterministic is already applied.</p>
                                 ) : (
                                     <ul className="flex flex-col gap-2">
                                         {counts.canonical > 0 && <Item label={`Add a self-canonical to ${counts.canonical} page${counts.canonical === 1 ? "" : "s"}`} />}

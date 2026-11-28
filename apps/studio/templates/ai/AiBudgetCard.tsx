@@ -114,7 +114,7 @@ const BudgetMeter = () => {
                 {s?.overBudget ? (
                     <p className="mt-2 text-caption-2 font-semibold text-error">Budget reached — AI calls are paused until {resetLabel} or you raise the cap.</p>
                 ) : s?.budgetUsd ? (
-                    <p className={cn("mt-2 text-caption-2", s.warn ? "font-semibold text-warning" : "text-grey")}>{fmtUsd(s.remainingUsd ?? 0)} left this month.</p>
+                    <p className={cn("mt-2 text-caption-2", s.warn ? "font-semibold text-warning-ink" : "text-grey")}>{fmtUsd(s.remainingUsd ?? 0)} left this month.</p>
                 ) : (
                     <p className="mt-2 text-caption-2 text-grey">No cap set — AI spend is unlimited.</p>
                 )}

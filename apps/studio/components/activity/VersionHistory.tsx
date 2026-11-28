@@ -23,7 +23,7 @@ export type Version = {
 type VersionDetail = Version & { data: Record<string, unknown>; diffFromLive: FieldChange[] | null; diffFromCurrent: FieldChange[] };
 
 const LabelBadge = ({ label }: { label: Version["label"] }) => (
-    <span className={cn("rounded-md px-1.5 py-0.5 text-[0.625rem] font-bold uppercase tracking-wide", label === "published" ? "bg-success/15 text-success" : "bg-grey-light text-grey dark:bg-dark-3")}>
+    <span className={cn("rounded-md px-1.5 py-0.5 text-[0.625rem] font-bold uppercase tracking-wide", label === "published" ? "bg-success/15 text-success-ink" : "bg-grey-light text-grey dark:bg-dark-3")}>
         {label}
     </span>
 );

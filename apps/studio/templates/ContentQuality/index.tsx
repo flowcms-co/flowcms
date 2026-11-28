@@ -339,7 +339,7 @@ const ContentQuality = () => {
     return (
         <div className="flex flex-col gap-5">
             {covered.total > covered.scanned && (
-                <p className="rounded-xl bg-warning/10 px-3 py-2 text-caption-2 text-warning">
+                <p className="rounded-xl bg-warning/10 px-3 py-2 text-caption-2 text-warning-ink">
                     Scanned the {covered.scanned.toLocaleString()} most recently updated of your {covered.total.toLocaleString()} published pages.
                 </p>
             )}
@@ -449,7 +449,7 @@ const Row = ({ item, note, busy, onTidy }: { item: Item; note?: string; busy?: b
             {/* detail */}
             <div className="w-44 shrink-0 text-caption-1 text-grey">
                 {item.detail}
-                {note && <p role="status" className="mt-1 text-caption-2 text-success">{note}</p>}
+                {note && <p role="status" className="mt-1 text-caption-2 text-success-ink">{note}</p>}
             </div>
             {onTidy && (
                 <button type="button" onClick={onTidy} disabled={busy} className="btn-ghost btn-sm shrink-0 disabled:opacity-60">

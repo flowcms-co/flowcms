@@ -427,7 +427,7 @@ const Roles = () => {
                                                         </div>
                                                         <div>
                                                             <div className="mb-1.5 px-3 text-caption-2 text-grey">
-                                                                Limit to content types <span className="text-grey/70">(none selected = all)</span>
+                                                                Limit to content types <span className="text-grey">(none selected = all)</span>
                                                             </div>
                                                             {types.length === 0 ? (
                                                                 <p className="px-3 text-caption-2 text-grey">No content types yet.</p>

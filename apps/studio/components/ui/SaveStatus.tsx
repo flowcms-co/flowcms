@@ -24,10 +24,10 @@ const SaveStatus = ({ state, className }: { state: SaveState; className?: string
             </>
         ) : (
             <>
-                <svg key="saved" className="saved-check h-4 w-4 text-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <svg key="saved" className="saved-check h-4 w-4 text-success-ink" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                     <path pathLength={1} d="M5 13l4 4L19 7" />
                 </svg>
-                <span className="text-success">Saved</span>
+                <span className="text-success-ink">Saved</span>
             </>
         )}
     </span>

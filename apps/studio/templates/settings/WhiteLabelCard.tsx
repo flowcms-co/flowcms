@@ -139,7 +139,7 @@ const WhiteLabelCard = () => {
                     </span>
                 </div>
                 <div className="mt-5 flex items-center justify-end gap-3">
-                    {msg && <span className={`text-body-sm ${msg.ok ? "text-success" : "text-error"}`}>{msg.text}</span>}
+                    {msg && <span className={`text-body-sm ${msg.ok ? "text-success-ink" : "text-error"}`}>{msg.text}</span>}
                     <button type="button" onClick={reset} disabled={saving || !hasBrand} className="btn-secondary disabled:opacity-50" title="Restore the FlowCMS defaults">
                         Reset to default
                     </button>

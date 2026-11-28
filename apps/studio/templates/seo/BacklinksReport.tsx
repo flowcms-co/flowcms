@@ -62,7 +62,7 @@ const DeltaChip = ({ value }: { value: number }) => (
     <span
         className={cn(
             "inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-caption-2 font-bold",
-            value >= 0 ? "bg-success/10 text-success" : "bg-error/10 text-error",
+            value >= 0 ? "bg-success/10 text-success-ink" : "bg-error/10 text-error",
         )}
     >
         <Icon

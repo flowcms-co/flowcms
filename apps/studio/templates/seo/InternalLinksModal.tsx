@@ -83,7 +83,7 @@ const InternalLinksModal = ({ open, onClose, onApplied }: { open: boolean; onClo
                                 {error && <div className="rounded-2xl bg-error/10 px-4 py-3 text-body-sm text-error">{error}</div>}
 
                                 {!loading && opps.length === 0 && !error && (
-                                    <p className="rounded-2xl bg-success/10 px-4 py-3 text-body-sm text-success">No new internal-link opportunities. Nicely linked.</p>
+                                    <p className="rounded-2xl bg-success/10 px-4 py-3 text-body-sm text-success-ink">No new internal-link opportunities. Nicely linked.</p>
                                 )}
 
                                 {!loading && opps.length > 0 && (
@@ -105,7 +105,7 @@ const InternalLinksModal = ({ open, onClose, onApplied }: { open: boolean; onClo
                                                             {o.snippet && <p className="mt-1 truncate text-caption-2 text-grey">…{o.snippet}…</p>}
                                                         </div>
                                                         {applied ? (
-                                                            <span className="inline-flex shrink-0 items-center gap-1 text-caption-1 font-semibold text-success">
+                                                            <span className="inline-flex shrink-0 items-center gap-1 text-caption-1 font-semibold text-success-ink">
                                                                 <Icon className="h-4 w-4 fill-success" name="check" /> Added
                                                             </span>
                                                         ) : (

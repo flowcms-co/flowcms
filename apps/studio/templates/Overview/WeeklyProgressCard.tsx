@@ -94,7 +94,7 @@ const WeeklyProgressCard = () => {
                 <h2 className="font-poppins text-h5 font-semibold text-black dark:text-white">This Week&rsquo;s Progress</h2>
                 <span className="rounded-pill bg-lavender-mist px-2.5 py-0.5 text-caption-2 font-medium text-grey dark:bg-dark-3">last 7 days vs the 7 before</span>
                 {live && (
-                    <span className="inline-flex items-center gap-1.5 rounded-pill bg-success/10 px-2 py-0.5 text-[11px] font-semibold text-success">
+                    <span className="inline-flex items-center gap-1.5 rounded-pill bg-success/10 px-2 py-0.5 text-[11px] font-semibold text-success-ink">
                         <span className="h-1.5 w-1.5 rounded-full bg-success" />
                         Live
                     </span>
@@ -126,7 +126,7 @@ const WeeklyProgressCard = () => {
                                     <StatNumber value={t.value} className="font-poppins text-[1.25rem] leading-none font-extrabold text-black dark:text-white" />
                                     <span className="min-w-0 truncate text-[0.875rem] font-semibold text-black dark:text-white">{t.label}</span>
                                     {t.delta != null && (
-                                        <span className={cn("ml-auto flex shrink-0 items-center gap-0.5 whitespace-nowrap text-caption-2 font-semibold", up ? "text-[#0a7a5f] dark:text-success" : "text-[#c0453f] dark:text-[#E17055]")}>
+                                        <span className={cn("ml-auto flex shrink-0 items-center gap-0.5 whitespace-nowrap text-caption-2 font-semibold", up ? "text-[#0a7a5f] dark:text-success-ink" : "text-[#c0453f] dark:text-[#E17055]")}>
                                             <Stroke d={up ? PATHS.arrowUp : PATHS.arrowDown} className="h-3 w-3" />
                                             <span>{Math.abs(t.delta)}%</span>
                                         </span>

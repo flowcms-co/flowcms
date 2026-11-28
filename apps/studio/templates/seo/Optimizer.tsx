@@ -86,7 +86,7 @@ const IMPACT_META: Record<Band, { label: string; cls: string }> = {
     low: { label: "Low impact", cls: "bg-grey/12 text-grey" },
 };
 const FIX_META: Record<Effort, { label: string; cls: string }> = {
-    easy: { label: "Easy fix", cls: "bg-success/12 text-[#0a7a5f] dark:text-success" },
+    easy: { label: "Easy fix", cls: "bg-success/12 text-[#0a7a5f] dark:text-success-ink" },
     med: { label: "Medium fix", cls: "bg-amber-500/15 text-amber-600 dark:text-amber-400" },
     hard: { label: "Hard fix", cls: "bg-primary/12 text-primary dark:text-lilac" },
 };
@@ -437,7 +437,7 @@ const Optimizer = () => {
                 {banner && <p role="status" className="mb-3 rounded-xl bg-grey-light/50 px-4 py-2.5 text-caption-1 text-black dark:bg-dark-3 dark:text-white">{banner}</p>}
                 <div data-tour="opt-stats" className="grid grid-cols-2 gap-4 xl:grid-cols-4">
                     <Card reveal={false} className="!p-5">
-                        <StatCol icon="document" tint="bg-primary/12" fill="fill-primary" value={pagesAudited} label="Pages audited" delta={deltas?.pages} deltaCls="text-success" />
+                        <StatCol icon="document" tint="bg-primary/12" fill="fill-primary" value={pagesAudited} label="Pages audited" delta={deltas?.pages} deltaCls="text-success-ink" />
                     </Card>
                     <Card reveal={false} className="!p-5">
                         <StatCol icon="info" tint="bg-amber-500/15" fill="fill-amber-500" value={issuesTotal} label="Issues found" delta={deltas?.total} deltaCls="text-amber-600 dark:text-amber-400" />
@@ -446,7 +446,7 @@ const Optimizer = () => {
                         <StatCol icon="sparkles" tint="bg-primary/12" fill="fill-primary" value={aiFixableCount} label="AI-fixable" delta={deltas?.aiFixable} deltaCls="text-primary dark:text-lilac" />
                     </Card>
                     <Card reveal={false} className="!p-5">
-                        <StatCol icon="check" tint="bg-success/15" fill="fill-success" value={cleanPages} label="Clean pages" delta={deltas?.clean} deltaCls="text-success" />
+                        <StatCol icon="check" tint="bg-success/15" fill="fill-success" value={cleanPages} label="Clean pages" delta={deltas?.clean} deltaCls="text-success-ink" />
                     </Card>
                 </div>
             </div>
@@ -865,7 +865,7 @@ const ClusterRow = ({ keyword, pages, onOpen }: { keyword: string; pages: IssueP
                         <li key={`${p.id ?? p.url ?? i}`} className="flex items-center gap-2 text-caption-1 text-black dark:text-white">
                             <Icon name={i === 0 ? "check" : "document"} className={`h-3.5 w-3.5 shrink-0 ${i === 0 ? "fill-success" : "fill-grey/60"}`} />
                             <span className="truncate">{p.title ?? p.url ?? "Untitled"}</span>
-                            {i === 0 && <span className="shrink-0 rounded bg-success/12 px-1.5 text-[0.625rem] font-bold uppercase tracking-wide text-[#0a7a5f] dark:text-success">Primary</span>}
+                            {i === 0 && <span className="shrink-0 rounded bg-success/12 px-1.5 text-[0.625rem] font-bold uppercase tracking-wide text-[#0a7a5f] dark:text-success-ink">Primary</span>}
                         </li>
                     ))}
                 </ul>
@@ -929,7 +929,7 @@ const CatChip = ({ active, onClick, label, count }: { active: boolean; onClick: 
     <button type="button" onClick={onClick}
         className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-caption-1 transition-colors ${active ? "bg-primary text-white shadow-glow" : "bg-lavender-mist text-grey hover:text-primary dark:bg-dark-3"}`}>
         {label}
-        <span className={active ? "text-white/80" : "text-grey/70"}>{count}</span>
+        <span className={active ? "text-white/80" : "text-grey"}>{count}</span>
     </button>
 );
 

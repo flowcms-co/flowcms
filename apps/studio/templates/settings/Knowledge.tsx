@@ -245,7 +245,7 @@ const Knowledge = () => {
             </Card>
 
             {error && <div className="rounded-2xl bg-error/10 px-4 py-3 text-body-sm text-error">{error}</div>}
-            {note && <div className="rounded-2xl bg-success/10 px-4 py-3 text-body-sm text-success">{note}</div>}
+            {note && <div className="rounded-2xl bg-success/10 px-4 py-3 text-body-sm text-success-ink">{note}</div>}
 
             {/* Brand voice: words to use / avoid (a universal Brain file under the hood) */}
             <Card>
@@ -267,7 +267,7 @@ const Knowledge = () => {
                         title="Words to use"
                         icon="check"
                         iconClass="fill-success"
-                        chipClass="bg-success/10 text-success"
+                        chipClass="bg-success/10 text-success-ink"
                         words={useWords}
                         draft={useDraft}
                         setDraft={setUseDraft}
@@ -301,7 +301,7 @@ const Knowledge = () => {
                                 <div className="flex items-center gap-2">
                                     <span className="text-title text-black dark:text-white">{f.name}</span>
                                     {f.managed && (
-                                        <span className="rounded-md bg-success/10 px-2 py-0.5 text-[0.6875rem] font-bold text-success">Auto-updated</span>
+                                        <span className="rounded-md bg-success/10 px-2 py-0.5 text-[0.6875rem] font-bold text-success-ink">Auto-updated</span>
                                     )}
                                     {!f.enabled && (
                                         <span className="rounded-md bg-grey-light/60 px-2 py-0.5 text-[0.6875rem] font-bold text-grey dark:bg-dark-3">Disabled</span>

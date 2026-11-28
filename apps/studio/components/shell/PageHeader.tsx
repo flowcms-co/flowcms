@@ -61,7 +61,7 @@ const PageHeader = ({
                         return (
                             <Fragment key={tab.href}>
                                 {newGroup && (
-                                    <span className="shrink-0 pl-2 pr-0.5 text-caption-2 font-semibold uppercase tracking-wide text-grey/70 first:pl-0">
+                                    <span className="shrink-0 pl-2 pr-0.5 text-caption-2 font-semibold uppercase tracking-wide text-grey first:pl-0">
                                         {tab.group}
                                     </span>
                                 )}

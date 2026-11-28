@@ -191,7 +191,7 @@ const System = () => {
                     </Field>
                 </div>
                 {prefix === "" && prefixMasked && <p className="mt-2 text-caption-2 text-grey">The prefix will be removed when you save.</p>}
-                {prefixTest && <p role="status" className={`mt-2 text-caption-2 ${prefixTest.ok ? "text-success" : "text-error"}`}>{prefixTest.text}</p>}
+                {prefixTest && <p role="status" className={`mt-2 text-caption-2 ${prefixTest.ok ? "text-success-ink" : "text-error"}`}>{prefixTest.text}</p>}
                 <p className="mt-2.5 max-w-[44rem] text-caption-2 leading-relaxed text-grey">
                     Only for sites whose host can lift its rate limit for a path but not for a client. If your site serves the same
                     pages under a keyed path, enter it and the crawler fetches through it. Stored as a secret and never shown again;
@@ -217,7 +217,7 @@ const System = () => {
                     editor&apos;s Review tab.
                 </p>
                 <div className="mt-5 flex items-center justify-end gap-3">
-                    {msg && <span className={`text-body-sm ${msg.ok ? "text-success" : "text-error"}`}>{msg.text}</span>}
+                    {msg && <span className={`text-body-sm ${msg.ok ? "text-success-ink" : "text-error"}`}>{msg.text}</span>}
                     <button type="button" onClick={save} disabled={saving} className="btn-primary disabled:opacity-60">
                         {saving ? "Saving…" : "Save"}
                     </button>
@@ -411,7 +411,7 @@ const UpdatesCard = () => {
                             ? "paste a Railway API token (Railway → Account Settings → Tokens, or a project token)."
                             : "paste this service's Deploy Hook URL (Render → the service → Settings → Deploy Hook)."}
                     </p>
-                    {info.platformUpdater?.reason && <p className="mt-1 text-caption-2 text-grey/80">{info.platformUpdater.reason}</p>}
+                    {info.platformUpdater?.reason && <p className="mt-1 text-caption-2 text-grey">{info.platformUpdater.reason}</p>}
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                         <input
                             type="password"
@@ -426,7 +426,7 @@ const UpdatesCard = () => {
                         </button>
                     </div>
                     {secretMsg && <p className="mt-1.5 text-caption-2 font-medium text-error">{secretMsg}</p>}
-                    <p className="mt-1.5 text-caption-2 text-grey/70">Stored encrypted, like every other credential. You can disconnect any time.</p>
+                    <p className="mt-1.5 text-caption-2 text-grey">Stored encrypted, like every other credential. You can disconnect any time.</p>
                     {info.platform === "railway" ? (
                         <ol className="mt-2 list-decimal space-y-0.5 pl-4 text-caption-2 text-grey">
                             <li>Open your project in the Railway dashboard and select the Flow CMS service.</li>
@@ -546,7 +546,7 @@ const BackupsCard = () => {
             </p>
             {err && <p className="mb-3 text-caption-1 text-error">{err}</p>}
             {note && (
-                <div className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-success/10 px-3 py-2 text-caption-1 text-success">
+                <div className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-success/10 px-3 py-2 text-caption-1 text-success-ink">
                     <span>{note}</span>
                     <button type="button" onClick={() => window.location.reload()} className="font-semibold underline">
                         Reload

@@ -225,7 +225,7 @@ const Webhooks = () => {
                                         <div className="flex flex-col divide-y divide-grey-light dark:divide-grey-light/10">
                                             {(deliveries[h.id] ?? []).map((d) => (
                                                 <div key={d.id} className="flex flex-wrap items-center gap-3 py-2.5">
-                                                    <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-pill text-[0.6875rem] font-bold ${d.success ? "bg-success/10 text-success" : "bg-error/10 text-error"}`}>
+                                                    <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-pill text-[0.6875rem] font-bold ${d.success ? "bg-success/10 text-success-ink" : "bg-error/10 text-error"}`}>
                                                         {d.success ? "OK" : "FAIL"} {d.statusCode ?? "—"}
                                                     </span>
                                                     <span className="font-mono text-caption-2 text-black dark:text-white">{d.event}</span>

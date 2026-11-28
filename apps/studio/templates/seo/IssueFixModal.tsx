@@ -327,7 +327,7 @@ const IssueFixModal = ({ issue, onClose, onSaved }: { issue: FixIssue | null; on
 
                                 {error && <div className="mt-3 rounded-2xl bg-error/10 px-4 py-3 text-body-sm text-error">{error}</div>}
                                 {saved && (
-                                    <div className="mt-3 flex items-center gap-2 rounded-2xl bg-success/10 px-4 py-2.5 text-caption-1 text-success">
+                                    <div className="mt-3 flex items-center gap-2 rounded-2xl bg-success/10 px-4 py-2.5 text-caption-1 text-success-ink">
                                         <Icon className="h-4 w-4 fill-success" name="check" /> Saved to the page{learned ? " · learned into The Brain so future fixes match" : ""}.
                                     </div>
                                 )}
@@ -364,7 +364,7 @@ const Field = ({ label, counter, ok, children }: { label: string; counter?: stri
     <label className="flex flex-col gap-1.5">
         <span className="flex items-center justify-between">
             <span className="text-caption-1 text-black dark:text-white">{label}</span>
-            {counter && <span className={ok ? "text-caption-2 font-semibold text-success" : "text-caption-2 font-semibold text-warning"}>{counter}</span>}
+            {counter && <span className={ok ? "text-caption-2 font-semibold text-success-ink" : "text-caption-2 font-semibold text-warning-ink"}>{counter}</span>}
         </span>
         {children}
     </label>

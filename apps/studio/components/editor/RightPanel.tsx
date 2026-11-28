@@ -175,7 +175,7 @@ const SeoTab = ({ editor, title, data, patchData, entryId, getDraft, tick }: { e
             {getDraft && <SimilarityBadge entryId={entryId} getDraft={getDraft} tick={tick} />}
 
             {locked && (
-                <div className="flex items-center gap-2 rounded-2xl bg-warning/10 px-3 py-2.5 text-caption-1 text-warning">
+                <div className="flex items-center gap-2 rounded-2xl bg-warning/10 px-3 py-2.5 text-caption-1 text-warning-ink">
                     <Icon className="h-4 w-4 shrink-0 fill-warning" name="lock" />
                     <span>SEO &amp; metadata are read-only for your role.</span>
                 </div>
@@ -440,7 +440,7 @@ const ReviewTab = ({ entryId, status }: { entryId: string; status: string; onSta
                 <div className="rounded-2xl border border-grey-light p-3 dark:border-grey-light/10">
                     <div className="mb-2 flex items-center justify-between">
                         <span className="text-caption-1 text-grey">Approvals</span>
-                        <span className={cn("text-title font-semibold", approvals >= required ? "text-success" : "text-black dark:text-white")}>
+                        <span className={cn("text-title font-semibold", approvals >= required ? "text-success-ink" : "text-black dark:text-white")}>
                             {Math.min(approvals, required)} of {required}
                         </span>
                     </div>
@@ -452,7 +452,7 @@ const ReviewTab = ({ entryId, status }: { entryId: string; status: string; onSta
                             {reviews.map((r, i) => (
                                 <li key={i} className="flex flex-col gap-0.5">
                                     <div className="flex items-center gap-2">
-                                        <span className={cn("inline-flex items-center rounded-md px-1.5 py-0.5 text-[0.625rem] font-bold uppercase tracking-wide", r.decision === "APPROVED" ? "bg-success/15 text-success" : "bg-warning/15 text-warning")}>
+                                        <span className={cn("inline-flex items-center rounded-md px-1.5 py-0.5 text-[0.625rem] font-bold uppercase tracking-wide", r.decision === "APPROVED" ? "bg-success/15 text-success-ink" : "bg-warning/15 text-warning-ink")}>
                                             {r.decision === "APPROVED" ? "Approved" : "Changes"}
                                         </span>
                                         <span className="truncate text-caption-2 text-black dark:text-white">{r.reviewer}</span>

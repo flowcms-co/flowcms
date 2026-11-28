@@ -129,7 +129,7 @@ const EmailSettings = () => {
                         </p>
                     </div>
                     {status?.connected && (
-                        <span className="ml-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-pill bg-success/10 text-success text-caption-2 font-semibold">
+                        <span className="ml-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-pill bg-success/10 text-success-ink text-caption-2 font-semibold">
                             <span className="w-1.5 h-1.5 rounded-full bg-success" /> Connected
                         </span>
                     )}
@@ -188,7 +188,7 @@ const EmailSettings = () => {
                     </div>
                 )}
 
-                {msg && <div className={`mt-4 rounded-2xl px-4 py-3 text-body-sm ${msg.ok ? "bg-success/10 text-success" : "bg-error/10 text-error"}`}>{msg.text}</div>}
+                {msg && <div className={`mt-4 rounded-2xl px-4 py-3 text-body-sm ${msg.ok ? "bg-success/10 text-success-ink" : "bg-error/10 text-error"}`}>{msg.text}</div>}
             </Card>
 
             {/* Templates */}

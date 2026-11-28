@@ -11,9 +11,9 @@ const SeoScoreBadge = ({ score }: { score: number | null }) => {
     }
     const band =
         score >= 80
-            ? "bg-success/10 text-success"
+            ? "bg-success/10 text-success-ink"
             : score >= 60
-              ? "bg-warning/10 text-warning"
+              ? "bg-warning/10 text-warning-ink"
               : "bg-error/10 text-error";
     return (
         <span

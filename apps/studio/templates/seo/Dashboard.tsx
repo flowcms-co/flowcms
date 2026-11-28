@@ -101,7 +101,7 @@ const SOURCE_ICON: Record<string, { icon: string; color: string }> = {
 
 /** Inline up/down delta chip (curved-square, no pill). */
 const DeltaChip = ({ good, dir, children }: { good: boolean; dir: "up" | "down"; children: React.ReactNode }) => (
-    <span className={cn("inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-caption-2 font-bold", good ? "bg-success/10 text-success" : "bg-error/10 text-error")}>
+    <span className={cn("inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-caption-2 font-bold", good ? "bg-success/10 text-success-ink" : "bg-error/10 text-error")}>
         <Icon className={cn("h-3 w-3", good ? "fill-success" : "fill-error", dir === "up" ? "rotate-180" : "")} name="arrow-down" />
         {children}
     </span>
@@ -384,7 +384,7 @@ const SeoDashboard = () => {
                             <div className="mb-5 flex items-center gap-3">
                                 <CountUp value={issuesTotal} className="font-poppins text-[2.5rem] leading-none font-extrabold text-black dark:text-white" />
                                 <div className="flex flex-col">
-                                    <span className="inline-flex w-fit items-center gap-1.5 rounded-md bg-success/10 px-2 py-0.5 text-caption-2 font-bold text-success">
+                                    <span className="inline-flex w-fit items-center gap-1.5 rounded-md bg-success/10 px-2 py-0.5 text-caption-2 font-bold text-success-ink">
                                         <CountUp value={issuesFixable} /> AI-fixable
                                     </span>
                                     <span className="mt-1 text-caption-2 text-grey">Total issues{issues?.counts.noindexed ? ` · ${issues.counts.noindexed.toLocaleString("en-US")} pages hidden from search, not counted` : ""}</span>

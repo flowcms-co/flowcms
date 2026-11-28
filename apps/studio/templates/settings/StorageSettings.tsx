@@ -115,7 +115,7 @@ const StorageSettings = () => {
                 <p className="mt-5 text-caption-2 text-grey">Only a Super Admin can change media storage, since it serves every workspace.</p>
             )}
 
-            {msg && <div className={`mt-4 rounded-2xl px-4 py-3 text-body-sm ${msg.ok ? "bg-success/10 text-success" : "bg-error/10 text-error"}`}>{msg.text}</div>}
+            {msg && <div className={`mt-4 rounded-2xl px-4 py-3 text-body-sm ${msg.ok ? "bg-success/10 text-success-ink" : "bg-error/10 text-error"}`}>{msg.text}</div>}
         </Card>
     );
 };

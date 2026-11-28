@@ -60,7 +60,7 @@ type SortKey = "sessions" | "clicks" | "impressions" | "ctr" | "position" | "hea
 /* ─── sub-components ─── */
 
 const DeltaChip = ({ value }: { value: number }) => (
-    <span className="inline-flex items-center gap-0.5 rounded-md bg-success/10 px-1.5 py-0.5 text-caption-2 font-bold text-success">
+    <span className="inline-flex items-center gap-0.5 rounded-md bg-success/10 px-1.5 py-0.5 text-caption-2 font-bold text-success-ink">
         <Icon className="h-3 w-3 fill-success rotate-180" name="arrow-down" />
         {value}%
     </span>
@@ -82,7 +82,7 @@ const Delta = ({
         <span
             className={cn(
                 "inline-flex items-center gap-0.5 text-caption-2 font-bold",
-                good ? "text-success" : "text-error",
+                good ? "text-success-ink" : "text-error",
             )}
         >
             <Icon
@@ -391,8 +391,8 @@ const TopPagesReport = () => {
                             className={cn(
                                 "inline-flex items-center gap-1.5 h-9 px-3.5 rounded-[0.625rem] text-caption-1 font-semibold transition-colors",
                                 specialFilter === "high-growth"
-                                    ? "bg-success/20 text-success"
-                                    : "bg-success/10 text-success hover:bg-success/20",
+                                    ? "bg-success/20 text-success-ink"
+                                    : "bg-success/10 text-success-ink hover:bg-success/20",
                             )}
                         >
                             <Icon className="h-3.5 w-3.5 fill-success rotate-180" name="arrow-down" />

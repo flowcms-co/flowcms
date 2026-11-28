@@ -410,7 +410,7 @@ const SchemaPage = () => {
 
                             {tab === "types" && active.pageType !== "home" && (
                                 <label className="mb-5 flex flex-col gap-1.5">
-                                    <span className="text-caption-1 text-grey">Slug pattern <span className="text-grey/70">(optional)</span></span>
+                                    <span className="text-caption-1 text-grey">Slug pattern <span className="text-grey">(optional)</span></span>
                                     <input
                                         value={active.slugPattern ?? ""}
                                         onChange={(e) => patchActive({ slugPattern: e.target.value })}
@@ -431,7 +431,7 @@ const SchemaPage = () => {
 
                             {tab === "types" && active.pageType !== "home" && (
                                 <label className="mb-5 flex flex-col gap-1.5">
-                                    <span className="text-caption-1 text-grey">URL pattern {active.pageType === "reference" ? <span className="text-error">*</span> : <span className="text-grey/70">(optional)</span>}</span>
+                                    <span className="text-caption-1 text-grey">URL pattern {active.pageType === "reference" ? <span className="text-error">*</span> : <span className="text-grey">(optional)</span>}</span>
                                     <input
                                         value={active.routePattern ?? ""}
                                         onChange={(e) => patchActive({ routePattern: e.target.value })}
@@ -503,7 +503,7 @@ const SchemaPage = () => {
 
                             {tab === "types" && (
                                 <label className="mb-5 flex flex-col gap-1.5">
-                                    <span className="text-caption-1 text-grey">Fallback preview URL <span className="text-grey/70">(optional)</span></span>
+                                    <span className="text-caption-1 text-grey">Fallback preview URL <span className="text-grey">(optional)</span></span>
                                     <input
                                         value={active.previewUrl ?? ""}
                                         onChange={(e) => patchActive({ previewUrl: e.target.value })}
@@ -952,7 +952,7 @@ const FieldRow = ({
                                         title={`${sf.name} · ${sf.type}`}
                                     >
                                         <span className="font-medium text-black dark:text-white">{sf.name}</span>
-                                        <span className="text-grey/70">{sf.type === "DynamicZone" ? "Page builder" : sf.type}</span>
+                                        <span className="text-grey">{sf.type === "DynamicZone" ? "Page builder" : sf.type}</span>
                                     </span>
                                 ))}
                             </div>

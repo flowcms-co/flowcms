@@ -140,7 +140,7 @@ const AnalyticsConnect = () => {
             </div>
 
             {note && (
-                <div className="mt-3 rounded-2xl bg-success/10 px-4 py-3 text-body-sm text-success">{note}</div>
+                <div className="mt-3 rounded-2xl bg-success/10 px-4 py-3 text-body-sm text-success-ink">{note}</div>
             )}
 
             <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -155,7 +155,7 @@ const AnalyticsConnect = () => {
                                     <div className="flex items-center gap-2">
                                         <span className="text-title text-black dark:text-white">{s.name}</span>
                                         {connected && (
-                                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-caption-2 font-bold bg-success/10 text-success">
+                                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-caption-2 font-bold bg-success/10 text-success-ink">
                                                 <span className="w-1.5 h-1.5 rounded-full bg-current" />
                                                 Connected
                                             </span>

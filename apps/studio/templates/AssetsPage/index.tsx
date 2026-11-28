@@ -363,7 +363,7 @@ const AssetsPage = () => {
                         <button
                             type="button"
                             onClick={() => showView("missingAlt")}
-                            className="inline-flex items-center gap-1.5 px-3 h-9 rounded-md bg-warning/10 text-warning text-caption-1 font-semibold transition-colors hover:bg-warning/20"
+                            className="inline-flex items-center gap-1.5 px-3 h-9 rounded-md bg-warning/10 text-warning-ink text-caption-1 font-semibold transition-colors hover:bg-warning/20"
                         >
                             <Icon className="w-4 h-4 fill-warning" name="clock" />
                             {missingAlt} missing alt
@@ -383,7 +383,7 @@ const AssetsPage = () => {
 
                 {error && <div className="rounded-lg bg-error/10 px-4 py-3 text-body-sm text-error">{error}</div>}
                 {notice && (
-                    <div className="flex flex-wrap items-center gap-3 rounded-lg bg-warning/10 px-4 py-3 text-body-sm text-warning">
+                    <div className="flex flex-wrap items-center gap-3 rounded-lg bg-warning/10 px-4 py-3 text-body-sm text-warning-ink">
                         <Icon className="w-4 h-4 fill-warning" name="copy" />
                         {notice}
                         <button
@@ -454,7 +454,7 @@ const AssetsPage = () => {
                         onClick={() => showView(v.id)}
                         className={cn(
                             "inline-flex items-center gap-1.5 h-9 px-3.5 rounded-md text-caption-1 font-semibold transition-colors",
-                            view === v.id ? "bg-warning text-white" : "bg-lavender-mist text-grey hover:text-warning dark:bg-dark-3",
+                            view === v.id ? "bg-warning text-white" : "bg-lavender-mist text-grey hover:text-warning-ink dark:bg-dark-3",
                         )}
                     >
                         <Icon className={cn("w-4 h-4", view === v.id ? "fill-white" : "fill-warning")} name={v.icon} />

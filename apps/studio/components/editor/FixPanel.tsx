@@ -30,7 +30,7 @@ const FixPanel = ({ issues, onJump, onClose }: { issues: RuleIssue[]; onJump: (p
                 <span className="flex min-w-0 flex-col gap-0.5">
                     <span className="text-caption-1 font-semibold text-dark-1 dark:text-white">{i.location}</span>
                     <span className="text-caption-1 text-dark-1/90 dark:text-white/90">{i.message}</span>
-                    {i.fieldHelp && <span className="text-caption-2 text-grey/80">{i.fieldHelp}</span>}
+                    {i.fieldHelp && <span className="text-caption-2 text-grey">{i.fieldHelp}</span>}
                 </span>
                 <span className="ml-auto shrink-0 self-center pl-2 text-caption-2 font-medium text-primary opacity-70 group-hover:opacity-100 dark:text-lilac">Go to it</span>
             </button>

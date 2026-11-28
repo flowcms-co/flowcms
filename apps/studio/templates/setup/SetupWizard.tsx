@@ -256,7 +256,7 @@ const SetupWizard = () => {
                     <div className="relative flex items-center justify-center">
                         <WindowScene size={200} className="step-pop" />
                         <div className="pointer-events-none absolute inset-0" aria-hidden>
-                            <span className="absolute right-2 top-3 flex h-9 w-14 items-center justify-center rounded-xl border border-grey-light/60 bg-white/90 text-[11px] font-bold text-grey/60 shadow-sm dark:border-white/10 dark:bg-dark-2 dark:text-white/40">Aa</span>
+                            <span className="absolute right-2 top-3 flex h-9 w-14 items-center justify-center rounded-xl border border-grey-light/60 bg-white/90 text-[11px] font-bold text-grey shadow-sm dark:border-white/10 dark:bg-dark-2 dark:text-white/40">Aa</span>
                             <span className="absolute -left-3 top-1/2 h-2.5 w-2.5 rounded-full bg-[#E0529C]/55" />
                             <span className="absolute left-1/4 top-1 h-2 w-2 rounded-full bg-[#FFC15E]/80" />
                             <span className="absolute -bottom-1 right-1/3 h-3 w-3 rounded-full bg-[#A29BFE]/60" />
@@ -496,7 +496,7 @@ const SetupWizard = () => {
                                     </div>
                                 </div>
                                 {connectToken ? (
-                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-success/10 px-3 py-1.5 text-caption-2 font-semibold text-success">
+                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-success/10 px-3 py-1.5 text-caption-2 font-semibold text-success-ink">
                                         <Icon className="h-3.5 w-3.5 fill-success" name="check" />Token ready
                                     </span>
                                 ) : (
@@ -723,7 +723,7 @@ const LaunchView = ({
                                 <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-success">
                                     <Icon className="h-2.5 w-2.5 fill-white" name="check" />
                                 </span>
-                                <span className="whitespace-nowrap text-caption-2 font-semibold text-success">Done</span>
+                                <span className="whitespace-nowrap text-caption-2 font-semibold text-success-ink">Done</span>
                             </div>
                         </div>
                     </div>

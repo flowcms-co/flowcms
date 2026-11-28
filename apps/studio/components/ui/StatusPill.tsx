@@ -17,7 +17,7 @@ const LABEL: Record<PillStatus, string> = {
 
 /** Status → color (FlowCMS §7 status pill mapping). */
 const STYLE: Record<PillStatus, string> = {
-    live: "bg-success/10 text-success",
+    live: "bg-success/10 text-success-ink",
     scheduled: "bg-info/10 text-info",
     review: "bg-primary/10 text-primary",
     draft: "bg-grey/10 text-grey",

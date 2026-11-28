@@ -318,7 +318,7 @@ const Team = () => {
                                 {m.id === user?.id && <span className="ml-1.5 text-caption-2 text-grey">(you)</span>}
                             </div>
                             <div className="truncate text-caption-2 text-grey">
-                                {m.title || m.email} <span className="text-grey/70">&middot; Goal {m.weeklyGoal ?? defaultGoal}/wk{m.weeklyGoal == null ? " (default)" : ""}</span>
+                                {m.title || m.email} <span className="text-grey">&middot; Goal {m.weeklyGoal ?? defaultGoal}/wk{m.weeklyGoal == null ? " (default)" : ""}</span>
                             </div>
                         </div>
                     </div>
@@ -330,7 +330,7 @@ const Team = () => {
                     </span>
                     <span className="hidden md:block">
                         <span
-                            className={`inline-flex items-center gap-1.5 text-caption-1 font-semibold ${m.isActive ? "text-success" : "text-grey"}`}
+                            className={`inline-flex items-center gap-1.5 text-caption-1 font-semibold ${m.isActive ? "text-success-ink" : "text-grey"}`}
                         >
                             <span className={`w-1.5 h-1.5 rounded-full ${m.isActive ? "bg-success" : "bg-grey"}`} />
                             {m.isActive ? "Active" : "Disabled"}

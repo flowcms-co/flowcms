@@ -57,7 +57,7 @@ const Mark = ({ name, color }: { name: string; color: string }) => {
     );
 };
 const StatusBadge = ({ on }: { on: boolean }) => (
-    <span className={cn("inline-flex items-center rounded-md px-2 py-0.5 text-[0.6875rem] font-semibold", on ? "bg-success/12 text-[#0a7a5f] dark:text-success" : "bg-error/10 text-[#c0453f] dark:text-[#FF8A80]")}>{on ? "Mentioned" : "Not mentioned"}</span>
+    <span className={cn("inline-flex items-center rounded-md px-2 py-0.5 text-[0.6875rem] font-semibold", on ? "bg-success/12 text-[#0a7a5f] dark:text-success-ink" : "bg-error/10 text-[#c0453f] dark:text-[#FF8A80]")}>{on ? "Mentioned" : "Not mentioned"}</span>
 );
 const SampleTag = () => <span className="inline-flex items-center rounded-md bg-grey-light/60 px-2 py-0.5 text-[0.6875rem] font-semibold text-grey dark:bg-dark-3">Sample data</span>;
 
@@ -97,7 +97,7 @@ const ReadinessRow = ({ label, ok, hint }: { label: string; ok: boolean; hint: s
             <div className="text-body-sm font-medium text-black dark:text-white">{label}</div>
             <div className="truncate text-caption-2 text-grey">{hint}</div>
         </div>
-        <span className={cn("shrink-0 text-caption-2 font-semibold", ok ? "text-[#0a7a5f] dark:text-success" : "text-[#c0453f] dark:text-[#FF8A80]")}>{ok ? "Found" : "Missing"}</span>
+        <span className={cn("shrink-0 text-caption-2 font-semibold", ok ? "text-[#0a7a5f] dark:text-success-ink" : "text-[#c0453f] dark:text-[#FF8A80]")}>{ok ? "Found" : "Missing"}</span>
     </div>
 );
 
@@ -259,7 +259,7 @@ const AeoReport = () => {
                             <div className="min-w-0 grow">
                                 <div className="truncate text-body-sm font-semibold text-black dark:text-white">{r.title}</div>
                                 <div className="mt-0.5 flex items-center gap-1.5 text-caption-2 text-grey">
-                                    <span className="inline-flex items-center rounded bg-success/12 px-1.5 font-semibold text-[#0a7a5f] dark:text-success">{r.est}</span>
+                                    <span className="inline-flex items-center rounded bg-success/12 px-1.5 font-semibold text-[#0a7a5f] dark:text-success-ink">{r.est}</span>
                                     <span className="truncate">{r.sub}</span>
                                 </div>
                             </div>

@@ -148,7 +148,7 @@ const License = () => {
                     <h2 className="text-h5 text-black dark:text-white">{info && info.plan !== "community" ? "Update license" : "Activate a license"}</h2>
                     <p className="mt-1 text-caption-2 text-grey">Paste the license key we issued you. It&apos;s verified locally: no internet required.</p>
                     {error && <div className="mt-4 rounded-lg bg-error/10 px-4 py-3 text-body-sm font-medium text-error">{error}</div>}
-                    {ok && <div className="mt-4 rounded-lg bg-success/10 px-4 py-3 text-body-sm font-medium text-success">{ok}</div>}
+                    {ok && <div className="mt-4 rounded-lg bg-success/10 px-4 py-3 text-body-sm font-medium text-success-ink">{ok}</div>}
                     <textarea
                         value={key}
                         onChange={(e) => setKey(e.target.value)}

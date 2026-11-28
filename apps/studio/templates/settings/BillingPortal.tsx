@@ -39,17 +39,17 @@ const money = (v: number, cur: string) => {
 const date = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 
 const STATUS_STYLE: Record<string, string> = {
-    active: "bg-success/12 text-success",
+    active: "bg-success/12 text-success-ink",
     trialing: "bg-info/12 text-info",
-    past_due: "bg-warning/15 text-warning",
-    unpaid: "bg-warning/15 text-warning",
+    past_due: "bg-warning/15 text-warning-ink",
+    unpaid: "bg-warning/15 text-warning-ink",
     paused: "bg-grey-light text-grey dark:bg-dark-3",
     canceled: "bg-error/12 text-error",
 };
 
 function StatusBadge({ status, cancelAtPeriodEnd }: { status: string; cancelAtPeriodEnd: boolean }) {
     const label = cancelAtPeriodEnd && status === "active" ? "Cancels at period end" : status.replace(/_/g, " ");
-    const style = cancelAtPeriodEnd && status === "active" ? "bg-warning/15 text-warning" : STATUS_STYLE[status] ?? "bg-grey-light text-grey dark:bg-dark-3";
+    const style = cancelAtPeriodEnd && status === "active" ? "bg-warning/15 text-warning-ink" : STATUS_STYLE[status] ?? "bg-grey-light text-grey dark:bg-dark-3";
     return <span className={`inline-flex items-center rounded-md px-2.5 py-1 text-caption-2 font-semibold capitalize ${style}`}>{label}</span>;
 }
 
@@ -169,7 +169,7 @@ export default function BillingPortal() {
                         <h2 className="text-h5 text-black dark:text-white">Subscription &amp; billing</h2>
                         <p className="mt-0.5 text-caption-1 text-grey">Your plan and how billing is handled.</p>
                     </div>
-                    <span className="self-start rounded-md bg-success/12 px-2.5 py-1 text-caption-2 font-semibold text-success sm:self-center">Active</span>
+                    <span className="self-start rounded-md bg-success/12 px-2.5 py-1 text-caption-2 font-semibold text-success-ink sm:self-center">Active</span>
                 </div>
                 <div className="mt-5 rounded-2xl border border-grey-light p-4 dark:border-grey-light/10">
                     <div className="text-caption-2 text-grey">Plan</div>
@@ -199,11 +199,11 @@ export default function BillingPortal() {
                 <div className="self-start sm:self-center"><StatusBadge status={s.status} cancelAtPeriodEnd={s.cancelAtPeriodEnd} /></div>
             </div>
 
-            {msg && <div className={`mt-4 rounded-lg px-3 py-2 text-caption-1 ${msg.ok ? "bg-success/10 text-success" : "bg-error/10 text-error"}`}>{msg.text}</div>}
+            {msg && <div className={`mt-4 rounded-lg px-3 py-2 text-caption-1 ${msg.ok ? "bg-success/10 text-success-ink" : "bg-error/10 text-error"}`}>{msg.text}</div>}
 
             {pastDue && (
                 <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-warning/30 bg-warning/10 p-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="text-caption-1 text-warning"><strong>Payment needed.</strong> Your last charge didn&rsquo;t go through. Update your card or retry to keep your plan active.</div>
+                    <div className="text-caption-1 text-warning-ink"><strong>Payment needed.</strong> Your last charge didn&rsquo;t go through. Update your card or retry to keep your plan active.</div>
                     <button type="button" className="btn-primary btn-md shrink-0" onClick={() => act("retry")} disabled={busy === "retry"}>{busy === "retry" ? "Retrying…" : "Retry payment"}</button>
                 </div>
             )}
@@ -282,7 +282,7 @@ export default function BillingPortal() {
                                 <span className="text-caption-1 font-semibold text-black dark:text-white">{inv.number ?? inv.id.slice(0, 12)}</span>
                                 <span className="text-caption-2 text-grey">{date(inv.created)}</span>
                                 <span className="ml-auto text-caption-1 font-semibold text-black dark:text-white">{money(inv.amount, inv.currency)}</span>
-                                <span className={`rounded px-2 py-0.5 text-caption-2 font-semibold capitalize ${inv.status === "paid" ? "bg-success/10 text-success" : inv.status === "open" ? "bg-warning/10 text-warning" : "bg-grey-light text-grey dark:bg-dark-3"}`}>{inv.status}</span>
+                                <span className={`rounded px-2 py-0.5 text-caption-2 font-semibold capitalize ${inv.status === "paid" ? "bg-success/10 text-success-ink" : inv.status === "open" ? "bg-warning/10 text-warning-ink" : "bg-grey-light text-grey dark:bg-dark-3"}`}>{inv.status}</span>
                                 <a href={`${API_BASE}/billing/portal/invoice/${inv.id}`} target="_blank" rel="noopener noreferrer" className="text-caption-1 font-semibold text-primary dark:text-lilac">PDF</a>
                             </div>
                         ))}

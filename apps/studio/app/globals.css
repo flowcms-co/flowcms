@@ -46,6 +46,9 @@
     --color-info: #3b82f6;
     --color-warning: #f5a623;
     --color-error: #e24b4a;
+    /* Text-safe success/warning (>=4.5:1 on white and on their 10-15% tints). Dark mode uses the bright base colours. */
+    --color-success-ink: #007a5e;
+    --color-warning-ink: #946000;
 
     /* Neutrals — light */
     --color-bg: #fcfdfd; /* Unity page background */
@@ -101,6 +104,8 @@
    WCAG AA. One override cascades to every `text-grey` in dark mode. */
 html.dark {
     --color-grey: #9a9ab8;
+    --color-success-ink: #00b894;
+    --color-warning-ink: #f5a623;
 }
 
 /* Decorative illustrations keep the FlowCMS purple palette regardless of a

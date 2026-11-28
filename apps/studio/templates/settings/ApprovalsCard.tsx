@@ -77,7 +77,7 @@ const ApprovalsCard = () => {
                     />
                 </div>
                 <div className="mt-5 flex items-center justify-end gap-3">
-                    {msg && <span className={`text-body-sm ${msg.ok ? "text-success" : "text-error"}`}>{msg.text}</span>}
+                    {msg && <span className={`text-body-sm ${msg.ok ? "text-success-ink" : "text-error"}`}>{msg.text}</span>}
                     <button type="button" onClick={save} disabled={saving} className="btn-primary disabled:opacity-60">
                         {saving ? "Saving…" : "Save policy"}
                     </button>

@@ -116,7 +116,7 @@ const Grammar = () => {
                                 <div className="text-caption-2 text-grey">Open</div>
                             </div>
                             <div>
-                                <CountUp value={resolved.size} className="font-poppins text-h5 font-bold text-success" />
+                                <CountUp value={resolved.size} className="font-poppins text-h5 font-bold text-success-ink" />
                                 <div className="text-caption-2 text-grey">Resolved</div>
                             </div>
                         </div>
@@ -134,7 +134,7 @@ const Grammar = () => {
                                         <span className="min-w-0 grow text-body-sm">
                                             <span className="text-error line-through">{i.text}</span>
                                             <Icon className="inline w-3.5 h-3.5 fill-grey mx-1.5" name="arrow-right" />
-                                            <span className="font-semibold text-success">{i.suggestion}</span>
+                                            <span className="font-semibold text-success-ink">{i.suggestion}</span>
                                         </span>
                                         <div className="flex gap-2 shrink-0">
                                             <button type="button" onClick={() => resolve(i.id)} className="btn-primary h-8 px-3 text-caption-2">Accept</button>

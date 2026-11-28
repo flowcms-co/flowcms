@@ -63,7 +63,7 @@ const IgnoreBtn = ({ onClick }: { onClick: () => void }) => (
 const PRIO: Record<Band, { label: string; dot: string; cls: string }> = {
     high: { label: "High priority", dot: "bg-error", cls: "bg-error/12 text-error" },
     med: { label: "Medium priority", dot: "bg-amber-500", cls: "bg-amber-500/15 text-amber-600 dark:text-amber-400" },
-    low: { label: "Low priority", dot: "bg-success", cls: "bg-success/15 text-[#0a7a5f] dark:text-success" },
+    low: { label: "Low priority", dot: "bg-success", cls: "bg-success/15 text-[#0a7a5f] dark:text-success-ink" },
 };
 const prioOf = (p: IssuePage): Band => p.priority ?? "med";
 const Check = ({ children }: { children: React.ReactNode }) => (
@@ -271,7 +271,7 @@ export function MetadataPanel({ groups, onManual, onAi, onIgnore }: PanelProps) 
                                     <div key={p.id ?? p.url ?? i} className="grid grid-cols-1 gap-3 border-t border-grey-light/40 py-3 dark:border-grey-light/10 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1.5fr)_minmax(0,1.5fr)_6.5rem] md:items-stretch">
                                         <div className="flex min-w-0 items-center gap-3"><DocTile /><div className="min-w-0"><p className="truncate text-body-sm font-semibold text-black dark:text-white">{p.title ?? "Untitled"}</p>{p.url && <p className="truncate text-caption-2 text-grey">{p.url}{checkedLabel(p) ? ` · ${checkedLabel(p)}` : ""}</p>}</div></div>
                                         <div className="min-w-0 rounded-xl bg-error/5 p-2.5 ring-1 ring-error/15"><p className="text-caption-2 font-semibold text-error">{p.currentLen ?? p.current?.length} characters</p><p className="mt-0.5 line-clamp-2 text-caption-2 text-grey">{p.current}</p></div>
-                                        <div className="min-w-0 rounded-xl bg-success/8 p-2.5 ring-1 ring-success/20"><p className="text-caption-2 font-semibold text-[#0a7a5f] dark:text-success">{p.recommendedLen ?? p.recommended?.length} characters</p><p className="mt-0.5 line-clamp-2 text-caption-2 text-grey">{p.recommended}</p></div>
+                                        <div className="min-w-0 rounded-xl bg-success/8 p-2.5 ring-1 ring-success/20"><p className="text-caption-2 font-semibold text-[#0a7a5f] dark:text-success-ink">{p.recommendedLen ?? p.recommended?.length} characters</p><p className="mt-0.5 line-clamp-2 text-caption-2 text-grey">{p.recommended}</p></div>
                                         <div className="flex min-w-0 flex-col items-start justify-center gap-1 md:items-end">
                                             {p.id && <button type="button" onClick={() => onManual(g, p)} className="btn-ghost btn-sm text-primary">Apply fix</button>}
                                             <IgnoreBtn onClick={() => onIgnore(g, p)} />
@@ -525,7 +525,7 @@ const SumItem = ({ icon, title, text }: { icon: string; title: string; text: str
 
 // ─── 5. Cannibalization ──────────────────────────────────────────────────────
 const ROLE = {
-    primary: "bg-success/15 text-[#0a7a5f] dark:text-success",
+    primary: "bg-success/15 text-[#0a7a5f] dark:text-success-ink",
     competing: "bg-primary/12 text-primary dark:text-lilac",
 } as const;
 

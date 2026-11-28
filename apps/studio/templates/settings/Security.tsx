@@ -91,7 +91,7 @@ const Security = () => {
                         </p>
                     </div>
                     <span
-                        className={`shrink-0 rounded-md px-2.5 py-1 text-caption-2 font-semibold ${enabled ? "bg-success/15 text-success" : "bg-grey-light text-grey dark:bg-dark-3"}`}
+                        className={`shrink-0 rounded-md px-2.5 py-1 text-caption-2 font-semibold ${enabled ? "bg-success/15 text-success-ink" : "bg-grey-light text-grey dark:bg-dark-3"}`}
                     >
                         {enabled ? "Enabled" : "Off"}
                     </span>

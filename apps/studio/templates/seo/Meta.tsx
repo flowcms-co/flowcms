@@ -97,7 +97,7 @@ const Meta = () => {
                             {r.issues.length > 0 && (
                                 <div className="mt-1 flex flex-wrap gap-1.5">
                                     {r.issues.map((iss) => (
-                                        <span key={iss} className="inline-flex items-center gap-1 rounded-md bg-warning/10 px-2 py-0.5 text-[0.6875rem] font-medium text-warning">
+                                        <span key={iss} className="inline-flex items-center gap-1 rounded-md bg-warning/10 px-2 py-0.5 text-[0.6875rem] font-medium text-warning-ink">
                                             <Icon className="h-3 w-3 fill-warning" name="clock" />
                                             {iss}
                                         </span>
@@ -122,7 +122,7 @@ const Meta = () => {
                                     Fix with AI
                                 </button>
                             ) : (
-                                <span className="inline-flex items-center gap-1 text-caption-2 font-semibold text-success">
+                                <span className="inline-flex items-center gap-1 text-caption-2 font-semibold text-success-ink">
                                     <Icon className="h-4 w-4 fill-success" name="check" />
                                     Clean
                                 </span>

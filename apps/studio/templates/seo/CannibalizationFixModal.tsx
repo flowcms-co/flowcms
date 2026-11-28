@@ -117,7 +117,7 @@ const CannibalizationFixModal = ({ group, onClose, onApplied }: { group: CannGro
                                                         <li key={`${p.id ?? p.url ?? i}`} className="flex items-center gap-2">
                                                             <Icon className={`h-4 w-4 shrink-0 ${i === 0 ? "fill-success" : "fill-grey/60"}`} name={i === 0 ? "check" : "document"} />
                                                             <span className="min-w-0 truncate text-caption-1 text-black dark:text-white">{p.title ?? p.url ?? "Untitled"}</span>
-                                                            {i === 0 && <span className="shrink-0 rounded bg-success/12 px-1.5 py-0.5 text-[0.625rem] font-bold uppercase tracking-wide text-[#0a7a5f] dark:text-success">Keep as primary</span>}
+                                                            {i === 0 && <span className="shrink-0 rounded bg-success/12 px-1.5 py-0.5 text-[0.625rem] font-bold uppercase tracking-wide text-[#0a7a5f] dark:text-success-ink">Keep as primary</span>}
                                                         </li>
                                                     ))}
                                                 </ul>
@@ -134,7 +134,7 @@ const CannibalizationFixModal = ({ group, onClose, onApplied }: { group: CannGro
 
                                                 <div className="flex flex-wrap items-center gap-2">
                                                     {applied ? (
-                                                        <span className="inline-flex items-center gap-1 text-caption-1 font-semibold text-success">
+                                                        <span className="inline-flex items-center gap-1 text-caption-1 font-semibold text-success-ink">
                                                             <Icon className="h-4 w-4 fill-success" name="check" /> Canonical pointed to the primary
                                                         </span>
                                                     ) : (

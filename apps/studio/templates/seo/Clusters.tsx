@@ -153,7 +153,7 @@ const OpportunityRow = ({
                 <div className="text-caption-2 text-grey">High-impact topic in {clusterPillar}</div>
             </div>
             <div className="shrink-0 text-right">
-                <div className="text-caption-1 font-bold text-success">+{estClicks}</div>
+                <div className="text-caption-1 font-bold text-success-ink">+{estClicks}</div>
                 <div className="text-caption-2 text-grey">est. clicks</div>
             </div>
             <button className="btn-secondary btn-sm shrink-0 whitespace-nowrap">
@@ -197,7 +197,7 @@ const OverviewKpi = ({
                 <span
                     className={cn(
                         "inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-caption-2 font-bold",
-                        good ? "bg-success/10 text-success" : "bg-error/10 text-error",
+                        good ? "bg-success/10 text-success-ink" : "bg-error/10 text-error",
                     )}
                 >
                     <Icon
@@ -527,7 +527,7 @@ const ClusterRow = ({
 
                 {/* Est. Traffic Gain */}
                 <div>
-                    <div className="font-poppins text-base font-bold text-success">
+                    <div className="font-poppins text-base font-bold text-success-ink">
                         +
                         <CountUp
                             value={cluster.estTrafficGain / 1000}
@@ -779,7 +779,7 @@ const Clusters = () => {
                             decimals={1}
                             prefix="+"
                             suffix="K"
-                            className="font-poppins text-[1.75rem] font-extrabold leading-none text-success"
+                            className="font-poppins text-[1.75rem] font-extrabold leading-none text-success-ink"
                         />
                     </OverviewKpi>
 

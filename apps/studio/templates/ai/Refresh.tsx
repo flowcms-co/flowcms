@@ -112,7 +112,7 @@ const Refresh = () => {
                     <Card key={p.id} className="flex flex-col gap-4 !p-4">
                         <div className="flex flex-wrap items-center gap-4">
                             <span className={`flex w-16 shrink-0 flex-col items-center justify-center rounded-xl py-2 ${p.stale ? "bg-warning/10" : "bg-lavender-mist dark:bg-dark-3"}`}>
-                                <span className={`inline-flex items-center gap-0.5 text-title font-bold ${p.stale ? "text-warning" : "text-primary"}`}>
+                                <span className={`inline-flex items-center gap-0.5 text-title font-bold ${p.stale ? "text-warning-ink" : "text-primary"}`}>
                                     <Icon className={`w-3.5 h-3.5 ${p.stale ? "fill-warning" : "fill-primary"}`} name="clock" />
                                     {p.ageDays}d
                                 </span>
@@ -121,7 +121,7 @@ const Refresh = () => {
                             <div className="min-w-0 grow">
                                 <div className="truncate text-title text-black dark:text-white">{p.title}</div>
                                 <div className="mt-0.5 text-caption-2 text-grey">/{p.slug} · {p.contentType?.name} · updated {ageLabel(p.ageDays)}</div>
-                                <div className={`mt-1 text-caption-2 ${p.stale ? "text-warning" : "text-grey"}`}>{p.stale ? "Stale: consider refreshing to recover rankings" : "Within the freshness window"}</div>
+                                <div className={`mt-1 text-caption-2 ${p.stale ? "text-warning-ink" : "text-grey"}`}>{p.stale ? "Stale: consider refreshing to recover rankings" : "Within the freshness window"}</div>
                             </div>
                             <button type="button" onClick={() => refresh(p)} disabled={!!busyId || !hasProvider} className="btn-primary h-9 px-4 text-caption-1 shrink-0 disabled:opacity-60">
                                 <Icon className="w-4 h-4 fill-white" name="sparkles" />

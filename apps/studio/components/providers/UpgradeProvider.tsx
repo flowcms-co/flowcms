@@ -315,7 +315,7 @@ export function UpgradeProvider({ children }: { children: React.ReactNode }) {
 }
 
 const STATUS: Record<string, { label: string; cls: string }> = {
-    done: { label: "Completed", cls: "bg-success/15 text-success" },
+    done: { label: "Completed", cls: "bg-success/15 text-success-ink" },
     active: { label: "In progress", cls: "bg-primary/15 text-primary dark:text-lilac" },
     pending: { label: "Pending", cls: "bg-grey-light/70 text-grey dark:bg-dark-3 dark:text-grey" },
 };
@@ -466,7 +466,7 @@ const UpgradeModal = ({ p, onRestore, restoring, onClose }: { p: UpgradeStatus; 
                         {done ? (
                             <div className="u-foot mt-5 flex items-center gap-2.5 rounded-2xl bg-success/10 px-4 py-3.5">
                                 <Icon name="check" className="h-5 w-5 shrink-0 fill-success" />
-                                <p className="text-body-sm font-semibold text-success">Upgraded to v{p.toVersion} · reloading…</p>
+                                <p className="text-body-sm font-semibold text-success-ink">Upgraded to v{p.toVersion} · reloading…</p>
                             </div>
                         ) : (
                             <div className="u-foot mt-6 rounded-2xl bg-lavender-mist/60 px-4 py-3.5 dark:bg-dark-3/40">

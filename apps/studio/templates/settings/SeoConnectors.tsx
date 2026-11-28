@@ -245,7 +245,7 @@ const ConnectorCard = ({
         <div className="flex items-center gap-2">
             <span className="text-title text-black dark:text-white">{name}</span>
             {connected && (
-                <span className="inline-flex items-center gap-1.5 rounded-md bg-success/10 px-2 py-0.5 text-[0.6875rem] font-bold text-success">
+                <span className="inline-flex items-center gap-1.5 rounded-md bg-success/10 px-2 py-0.5 text-[0.6875rem] font-bold text-success-ink">
                     <span className="h-1.5 w-1.5 rounded-full bg-current" />
                     Connected{sub ? ` · ${sub}` : ""}
                 </span>

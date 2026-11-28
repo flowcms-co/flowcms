@@ -51,9 +51,9 @@ const SECTIONS: { type: string; title: string; blurb: string }[] = [
 
 const StatusPill = ({ status }: { status: Integration["status"] }) => {
     const map = {
-        CONNECTED: { label: "Connected", cls: "bg-success/10 text-success" },
+        CONNECTED: { label: "Connected", cls: "bg-success/10 text-success-ink" },
         ERROR: { label: "Error", cls: "bg-error/10 text-error" },
-        PENDING: { label: "Pending", cls: "bg-warning/10 text-warning" },
+        PENDING: { label: "Pending", cls: "bg-warning/10 text-warning-ink" },
         DISCONNECTED: { label: "Disconnected", cls: "bg-grey-light/60 text-grey" },
     }[status];
     return (

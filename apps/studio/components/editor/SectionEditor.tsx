@@ -71,7 +71,7 @@ const SectionField = ({ field, value, onChange }: { field: SchemaField; value: u
         return (
             <div className="flex flex-col gap-1.5">
                 <span className="text-caption-1 text-grey">{fieldLabel(field)}</span>
-                <span className="-mt-0.5 text-caption-2 text-grey/80">{fieldDescription(field)}</span>
+                <span className="-mt-0.5 text-caption-2 text-grey">{fieldDescription(field)}</span>
                 <MediaField value={value} alt={fieldLabel(field)} onChange={onChange} />
             </div>
         );
@@ -86,11 +86,11 @@ const SectionField = ({ field, value, onChange }: { field: SchemaField; value: u
                         {fieldLabel(field)}
                         {field.required && <span className="text-error">*</span>}
                     </span>
-                    <span className={cn("text-caption-2 tabular-nums", limit && v.length > limit ? "text-error" : "text-grey/70")}>
+                    <span className={cn("text-caption-2 tabular-nums", limit && v.length > limit ? "text-error" : "text-grey")}>
                         {limit ? `${v.length} / ${limit}` : v.length || ""}
                     </span>
                 </span>
-                <span className="text-caption-2 text-grey/80">{fieldDescription(field)}</span>
+                <span className="text-caption-2 text-grey">{fieldDescription(field)}</span>
                 <input
                     value={v}
                     onChange={(e) => onChange(e.target.value)}
@@ -114,7 +114,7 @@ const SectionField = ({ field, value, onChange }: { field: SchemaField; value: u
                 {fieldLabel(field)}
                 {field.required && <span className="text-error">*</span>}
             </span>
-            <span className="text-caption-2 text-grey/80">{fieldDescription(field)}</span>
+            <span className="text-caption-2 text-grey">{fieldDescription(field)}</span>
             <FieldControl field={field} value={value} onChange={onChange} />
         </label>
     );
@@ -458,7 +458,7 @@ const SectionEditor = ({
         <div className="flex flex-col gap-3">
             {sections.length > 1 && (
                 <div className="flex items-center justify-between px-0.5">
-                    <span className="text-caption-2 text-grey/70">{sections.length} sections</span>
+                    <span className="text-caption-2 text-grey">{sections.length} sections</span>
                     <button
                         type="button"
                         onClick={toggleAll}
@@ -473,7 +473,7 @@ const SectionEditor = ({
                     const def = components[s.__component];
                     if (!def) {
                         return (
-                            <div key={s.__uid} className="rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-caption-1 text-warning">
+                            <div key={s.__uid} className="rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-caption-1 text-warning-ink">
                                 Unknown section type “{s.__component}”.
                             </div>
                         );
@@ -527,7 +527,7 @@ export const EditorStatsBar = ({
                     <Dot />
                     <span className="inline-flex items-center gap-1.5">
                         SEO
-                        <span className={cn("inline-flex h-5 min-w-[1.5rem] items-center justify-center rounded-full px-1.5 text-[0.625rem] font-bold", seoScore >= 80 ? "bg-success/15 text-success" : seoScore >= 50 ? "bg-warning/15 text-warning" : "bg-error/15 text-error")}>
+                        <span className={cn("inline-flex h-5 min-w-[1.5rem] items-center justify-center rounded-full px-1.5 text-[0.625rem] font-bold", seoScore >= 80 ? "bg-success/15 text-success-ink" : seoScore >= 50 ? "bg-warning/15 text-warning-ink" : "bg-error/15 text-error")}>
                             {seoScore}
                         </span>
                     </span>
@@ -547,7 +547,7 @@ export const EditorStatsBar = ({
     );
 };
 
-const Dot = () => <span className="text-grey/40">·</span>;
+const Dot = () => <span className="text-grey">·</span>;
 
 function timeAgo(iso: string): string {
     const then = new Date(iso).getTime();

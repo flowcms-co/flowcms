@@ -408,7 +408,7 @@ function UpgradeDialog({ feed, onClose }: { feed: PricingFeed; onClose: () => vo
                                 className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-caption-1 font-semibold transition-colors ${active ? "bg-primary text-white" : "text-grey hover:text-black dark:hover:text-white"}`}
                             >
                                 {label}
-                                {val === "year" && savePct > 0 && <span className={`rounded-md px-1.5 py-0.5 text-[0.65rem] font-bold ${active ? "bg-white/20 text-white" : "bg-success/15 text-success"}`}>Save {savePct}%</span>}
+                                {val === "year" && savePct > 0 && <span className={`rounded-md px-1.5 py-0.5 text-[0.65rem] font-bold ${active ? "bg-white/20 text-white" : "bg-success/15 text-success-ink"}`}>Save {savePct}%</span>}
                             </button>
                         );
                     })}
@@ -437,8 +437,8 @@ function UpgradeDialog({ feed, onClose }: { feed: PricingFeed; onClose: () => vo
                         <div className="mt-0.5 text-caption-2 text-grey">
                             {annual ? (
                                 <>
-                                    {discounted && <span className="mr-1 text-grey/50 line-through">{money(listTotal, feed.currency)}</span>}
-                                    {money(total, feed.currency)} billed yearly{discounted && <span className="font-semibold text-success"> · {discLabel} off</span>}
+                                    {discounted && <span className="mr-1 text-grey line-through">{money(listTotal, feed.currency)}</span>}
+                                    {money(total, feed.currency)} billed yearly{discounted && <span className="font-semibold text-success-ink"> · {discLabel} off</span>}
                                 </>
                             ) : (
                                 `${money(total, feed.currency)} billed monthly`

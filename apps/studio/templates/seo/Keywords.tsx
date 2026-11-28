@@ -43,7 +43,7 @@ type LiveBucket = { label: string; count: number };
 type KeywordsLive = { hasData: boolean; total: number; keywords: LiveKeyword[]; buckets: LiveBucket[] };
 
 const DeltaChip = ({ children }: { children: React.ReactNode }) => (
-    <span className="inline-flex items-center gap-0.5 rounded-md bg-success/10 px-1.5 py-0.5 text-caption-2 font-bold text-success">
+    <span className="inline-flex items-center gap-0.5 rounded-md bg-success/10 px-1.5 py-0.5 text-caption-2 font-bold text-success-ink">
         <Icon className="h-3 w-3 fill-success rotate-180" name="arrow-down" />
         {children}
     </span>

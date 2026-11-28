@@ -213,7 +213,7 @@ const Mapper = ({ open, onClose, ready, post, isFromSite, contentTypeId, entryDa
                         </button>
                     </div>
                     {(saveMsg || picking) && (
-                        <div className={cn("px-4 py-2 text-caption-2", picking ? "bg-primary/10 text-primary" : "bg-success/10 text-success")}>
+                        <div className={cn("px-4 py-2 text-caption-2", picking ? "bg-primary/10 text-primary" : "bg-success/10 text-success-ink")}>
                             {picking ? (
                                 <span className="flex items-center justify-between gap-2">
                                     <span>Click the element on your page for <b className="font-mono">{picking}</b></span>
@@ -266,7 +266,7 @@ const Mapper = ({ open, onClose, ready, post, isFromSite, contentTypeId, entryDa
                                         <span
                                             className={cn(
                                                 "ml-auto shrink-0 rounded-md px-1.5 py-0.5 text-[0.625rem] font-bold uppercase tracking-wide",
-                                                status === "bound" && "bg-success/15 text-success",
+                                                status === "bound" && "bg-success/15 text-success-ink",
                                                 status === "stale" && "bg-error/15 text-error",
                                                 status === "suggested" && "bg-primary/15 text-primary",
                                                 status === "unmapped" && "bg-grey-light text-grey dark:bg-dark-3",

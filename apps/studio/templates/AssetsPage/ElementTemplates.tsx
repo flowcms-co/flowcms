@@ -162,7 +162,7 @@ const ThemePanel = ({ onClose }: { onClose: () => void }) => {
                 </div>
             </div>
             <div className="border-t border-grey-light px-5 py-4 dark:border-grey-light/15">
-                <p className={`mb-2 min-h-4 text-caption-2 ${msg ? (msg.ok ? "text-success" : "text-error") : "text-grey"}`} aria-live="polite">
+                <p className={`mb-2 min-h-4 text-caption-2 ${msg ? (msg.ok ? "text-success-ink" : "text-error") : "text-grey"}`} aria-live="polite">
                     {msg?.text ?? (canSave ? "" : "Only workspace managers can save the theme.")}
                 </p>
                 <div className="flex gap-2">

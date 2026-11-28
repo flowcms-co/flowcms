@@ -105,7 +105,7 @@ const ContentRulesCard = () => {
                         </button>
                     </div>
                 )}
-                {msg && <p className={`mt-3 text-body-sm ${msg.ok ? "text-success" : "text-error"}`}>{msg.text}</p>}
+                {msg && <p className={`mt-3 text-body-sm ${msg.ok ? "text-success-ink" : "text-error"}`}>{msg.text}</p>}
             </Card>
         </UpgradeLock>
     );

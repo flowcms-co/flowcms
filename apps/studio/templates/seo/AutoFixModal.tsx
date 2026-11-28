@@ -134,7 +134,7 @@ const AutoFixModal = ({
                                     {mode === "meta" ? " <head>" : " <head> as a <script type=\"application/ld+json\">"}.
                                 </p>
                                 {autoCopied && (
-                                    <div className="mb-4 flex items-center gap-2 rounded-2xl bg-success/10 px-4 py-2.5 text-caption-1 text-success">
+                                    <div className="mb-4 flex items-center gap-2 rounded-2xl bg-success/10 px-4 py-2.5 text-caption-1 text-success-ink">
                                         <Icon className="h-4 w-4 fill-success" name="check" />
                                         Auto-apply is on: the fix is already copied to your clipboard. Paste it into your page&rsquo;s &lt;head&gt;.
                                     </div>
@@ -197,7 +197,7 @@ const AutoFixModal = ({
                                 )}
 
                                 {accepted && (
-                                    <div className="mt-4 flex items-center gap-2 rounded-2xl bg-success/10 px-4 py-2.5 text-caption-1 text-success">
+                                    <div className="mt-4 flex items-center gap-2 rounded-2xl bg-success/10 px-4 py-2.5 text-caption-1 text-success-ink">
                                         <Icon className="h-4 w-4 fill-success" name="check" />
                                         Applied &amp; learned: copied to your clipboard, and saved to the SEO memory to guide future fixes.
                                     </div>
@@ -252,7 +252,7 @@ const Field = ({
     <div>
         <div className="mb-1.5 flex items-center justify-between">
             <span className="text-caption-1 text-black dark:text-white">{label}</span>
-            <span className={ok ? "text-caption-2 font-semibold text-success" : "text-caption-2 font-semibold text-warning"}>{len} chars</span>
+            <span className={ok ? "text-caption-2 font-semibold text-success-ink" : "text-caption-2 font-semibold text-warning-ink"}>{len} chars</span>
         </div>
         <div className="flex items-start gap-2">
             <p className={`grow rounded-2xl bg-lavender-mist/60 px-3 py-2.5 text-body-sm text-black dark:bg-dark-3/50 dark:text-white ${multiline ? "" : "truncate"}`}>

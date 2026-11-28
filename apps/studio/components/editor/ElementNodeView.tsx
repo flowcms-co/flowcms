@@ -31,7 +31,7 @@ const ElementNodeView = ({ node, editor, getPos, deleteNode, selected }: NodeVie
                     <span className="text-caption-2 font-semibold text-grey">
                         {t ? t.name : "Unknown element"}
                         {linkId && link && <span data-element-link className="ml-2 rounded-md bg-lavender-mist px-1.5 py-0.5 text-primary dark:bg-dark-3 dark:text-lilac">Template: {link.name}</span>}
-                        {linkId && saved && !link && <span className="ml-2 text-warning">Template removed, showing the saved copy</span>}
+                        {linkId && saved && !link && <span className="ml-2 text-warning-ink">Template removed, showing the saved copy</span>}
                     </span>
                     <span className="flex items-center gap-1">
                         {licensed && t && (

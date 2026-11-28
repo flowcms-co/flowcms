@@ -107,7 +107,7 @@ const SeoCard = () => {
                     <div className="mt-1 text-caption-2 text-grey">Need immediate attention</div>
                 </div>
                 <div className="rounded-2xl bg-warning/[0.12] px-4 py-4 dark:bg-warning/10">
-                    <div className="text-caption-1 font-semibold text-[#B26B00] dark:text-warning">Warnings</div>
+                    <div className="text-caption-1 font-semibold text-[#B26B00] dark:text-warning-ink">Warnings</div>
                     {counts ? <CountUp value={counts.warnings} className="mt-1.5 block font-poppins text-h3 font-bold text-black dark:text-white" /> : <span className="mt-1.5 block font-poppins text-h3 font-bold text-grey">{"\u2014"}</span>}
                     <div className="mt-1 text-caption-2 text-grey">Should be addressed</div>
                 </div>

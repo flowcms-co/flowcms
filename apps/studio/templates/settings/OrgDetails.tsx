@@ -73,7 +73,7 @@ export default function OrgDetails() {
                 </label>
             </div>
 
-            {msg && <div className={`mt-4 rounded-lg px-3 py-2 text-caption-1 ${msg.ok ? "bg-success/10 text-success" : "bg-error/10 text-error"}`}>{msg.text}</div>}
+            {msg && <div className={`mt-4 rounded-lg px-3 py-2 text-caption-1 ${msg.ok ? "bg-success/10 text-success-ink" : "bg-error/10 text-error"}`}>{msg.text}</div>}
 
             <div className="mt-5">
                 <button type="button" className="btn-primary h-10 px-4" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save details"}</button>
