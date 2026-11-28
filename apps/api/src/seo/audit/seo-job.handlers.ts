@@ -9,6 +9,7 @@ import { entryToCanonicalContent } from "../../content/canonical-content";
 import { SitePagesService, absoluteUrl } from "../site-pages.service";
 import type { RunMode } from "./audit-plan";
 import { fixInternalLinks } from "@flowcms/shared";
+import { SimilarityService } from "../similarity/similarity.service";
 
 type BatchPayload = { fix: string; key: string; pages: { id: string; url: string | null }[] };
 
@@ -54,12 +55,14 @@ export class SeoJobHandlers implements OnModuleInit {
         private readonly seo: SeoService,
         private readonly audit: SeoAuditService,
         private readonly sitePages: SitePagesService,
+        private readonly similarity: SimilarityService,
     ) {}
 
     onModuleInit() {
         this.jobs.register("seo.autoApplySafe", (j, h) => this.autoApplySafe(j, h));
         this.jobs.register("seo.batchFix", (j, h) => this.batchFix(j, h));
         this.jobs.register("seo.auditPages", (j, h) => this.auditPages(j, h));
+        this.jobs.register("seo.similarityScan", (j, h) => this.similarity.scan(j.workspaceId, h));
         this.jobs.register("seo.pagespeed", async (j) => {
             await this.seo.refreshVitals(j.workspaceId);
             return { summary: "PageSpeed results updated" };

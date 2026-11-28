@@ -33,6 +33,7 @@ export type FeatureKey =
     | "ip_policies"
     | "content_rules"
     | "elements"
+    | "similarity_meter"
     | "seo_automation";
 
 export const FEATURE_TIER: Record<FeatureKey, Plan> = {
@@ -49,6 +50,7 @@ export const FEATURE_TIER: Record<FeatureKey, Plan> = {
     ip_policies: "enterprise",
     content_rules: "enterprise",
     elements: "enterprise",
+    similarity_meter: "enterprise",
     seo_automation: "pro",
 };
 
@@ -66,6 +68,7 @@ export const FEATURE_LABEL: Record<FeatureKey, string> = {
     ip_policies: "IP allowlists & session policy",
     content_rules: "Content rules & publishing guardrails",
     elements: "Elements: premade infographics in rich text",
+    similarity_meter: "Similarity meter: repeated-text scores and cluster rules",
     seo_automation: "Scheduled AI auditing",
 };
 

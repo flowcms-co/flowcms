@@ -9,6 +9,8 @@ import { SeoAiExecutorService } from "./seo-ai-executor.service";
 import { SeoDripService } from "./seo-drip.service";
 import { SeoJobHandlers } from "./seo-job.handlers";
 import { SeoAuditController, SeoSignalController } from "./seo-audit.controller";
+import { SimilarityService } from "../similarity/similarity.service";
+import { SimilarityController } from "../similarity/similarity.controller";
 
 /**
  * SEO Automation Engine — deterministic audit ledger (Phase 2) + the L2 AI
@@ -18,8 +20,8 @@ import { SeoAuditController, SeoSignalController } from "./seo-audit.controller"
  */
 @Module({
     imports: [AiModule, LicenseModule, SeoModule, AssetsModule, ContentModule],
-    controllers: [SeoAuditController, SeoSignalController],
-    providers: [SeoAuditService, SeoAiExecutorService, SeoDripService, SeoJobHandlers],
+    controllers: [SeoAuditController, SeoSignalController, SimilarityController],
+    providers: [SeoAuditService, SeoAiExecutorService, SeoDripService, SeoJobHandlers, SimilarityService],
     exports: [SeoAuditService, SeoAiExecutorService],
 })
 export class SeoAuditModule {}

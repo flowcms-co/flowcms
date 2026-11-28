@@ -1,0 +1,133 @@
+import { Injectable } from "@nestjs/common";
+import { Prisma } from "@flowcms/db";
+import { DEFAULT_BANDS, scoreCluster, type Bands } from "@flowcms/shared";
+import { PrismaService } from "../../prisma/prisma.service";
+import { fieldsOf } from "../../content/entry-validation";
+import { entryPath } from "../../content/route-path";
+import { placeholdersIn, resolvePlaceholders } from "../../content/slug-pattern";
+import { buildClusters, suggestRules, type EntryRow, type RefRow, type RuleLike, type TypeRow } from "./similarity-input";
+import type { JobHelpers } from "../../jobs/jobs.service";
+
+export const KEEP_REPORTS = 12;
+const SAMPLE = 50;
+const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
+const idsOf = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === "string" && !!x);
+
+type TypeFull = TypeRow & { pluralApiId: string | null };
+
+@Injectable()
+export class SimilarityService {
+    constructor(private readonly prisma: PrismaService) {}
+
+    private async types(workspaceId: string): Promise<TypeFull[]> {
+        return this.prisma.contentType.findMany({
+            where: { workspaceId, kind: { not: "COMPONENT" } },
+            select: { id: true, apiId: true, pluralApiId: true, name: true, schema: true },
+        });
+    }
+
+    /** Entries the given reference fields point at, fetched once. */
+    private async refsOf(workspaceId: string, entries: { data: unknown; draftData?: unknown }[], names: string[]): Promise<Map<string, RefRow>> {
+        const ids = new Set<string>();
+        for (const e of entries) for (const d of [e.data, e.draftData]) for (const n of names) for (const id of idsOf((d as Record<string, unknown> | null)?.[n])) ids.add(id);
+        const list = [...ids];
+        const out = new Map<string, RefRow>();
+        for (let i = 0; i < list.length; i += 5000) {
+            const rows = await this.prisma.contentEntry.findMany({ where: { workspaceId, id: { in: list.slice(i, i + 5000) } }, select: { id: true, title: true, data: true } });
+            for (const r of rows) out.set(r.id, { id: r.id, title: r.title, data: (r.data ?? {}) as Record<string, unknown> });
+        }
+        return out;
+    }
+
+    /** Stored rules, else the ones suggested from the content types' route patterns. */
+    async rules(workspaceId: string): Promise<{ rules: RuleLike[]; suggested: boolean }> {
+        const stored = await this.prisma.similarityRule.findMany({ where: { workspaceId }, orderBy: { key: "asc" } });
+        if (stored.length) return { rules: stored.map((r) => ({ ...r, hubField: r.hubField ?? undefined, pathPrefix: r.pathPrefix ?? undefined })), suggested: false };
+        const types = await this.types(workspaceId);
+        const sample = new Map<string, EntryRow[]>();
+        const rows: { data: unknown; draftData: unknown }[] = [];
+        for (const t of types) {
+            const es = await this.prisma.contentEntry.findMany({ where: { workspaceId, contentTypeId: t.id, status: { not: "ARCHIVED" } }, select: { id: true, slug: true, data: true, draftData: true }, take: SAMPLE, orderBy: { id: "asc" } });
+            rows.push(...es);
+            sample.set(t.id, es.map((e) => ({ id: e.id, path: entryPath(t, e.slug), data: (e.data ?? {}) as Record<string, unknown> })));
+        }
+        const names = types.flatMap((t) => fieldsOf(t.schema).filter((f) => f.type === "Reference").map((f) => f.name));
+        return { rules: suggestRules(types, sample, await this.refsOf(workspaceId, rows, names)), suggested: true };
+    }
+
+    async upsertRule(workspaceId: string, key: string, dto: Omit<RuleLike, "key">) {
+        const data = {
+            contentTypeApiId: dto.contentTypeApiId,
+            groupByField: dto.groupByField ?? "",
+            hubField: dto.hubField ?? null,
+            pathPrefix: dto.pathPrefix ?? null,
+            maskFields: dto.maskFields ?? [],
+            excludeFields: dto.excludeFields ?? [],
+            includeDrafts: dto.includeDrafts ?? true,
+            bands: (dto.bands ?? Prisma.JsonNull) as Prisma.InputJsonValue,
+        };
+        return this.prisma.similarityRule.upsert({ where: { workspaceId_key: { workspaceId, key } }, create: { workspaceId, key, ...data }, update: data });
+    }
+
+    async deleteRule(workspaceId: string, key: string) {
+        await this.prisma.similarityRule.deleteMany({ where: { workspaceId, key } });
+        return { ok: true };
+    }
+
+    /** The latest report for each rule. */
+    async latest(workspaceId: string) {
+        const rows = await this.prisma.similarityReport.findMany({ where: { workspaceId }, orderBy: { createdAt: "desc" }, distinct: ["ruleKey"] });
+        return { reports: rows.map((r) => ({ ruleKey: r.ruleKey, createdAt: r.createdAt, result: r.result })) };
+    }
+
+    /** Pages of the rule's type with their real paths, and what they reference. */
+    private async load(workspaceId: string, rule: RuleLike) {
+        const type = (await this.types(workspaceId)).find((t) => t.apiId === rule.contentTypeApiId);
+        if (!type) return { entries: [] as EntryRow[], refs: new Map<string, RefRow>() };
+        const rows = await this.prisma.contentEntry.findMany({
+            where: { workspaceId, contentTypeId: type.id, status: rule.includeDrafts ? { not: "ARCHIVED" } : "PUBLISHED" },
+            select: { id: true, slug: true, locale: true, title: true, data: true, draftData: true },
+            orderBy: { id: "asc" },
+        });
+        const pattern = placeholdersIn(String((type.schema as { routePattern?: unknown } | null)?.routePattern ?? ""));
+        const names = new Set([rule.groupByField, rule.hubField ?? "", ...rule.maskFields.filter((f) => f.includes(".")).map((f) => f.split(".")[0]), ...pattern.map((k) => k.split(".")[0])]);
+        names.delete("");
+        const refs = await this.refsOf(workspaceId, rows, [...names]);
+        const fields = fieldsOf(type.schema);
+        const entries: EntryRow[] = [];
+        for (const e of rows) {
+            const data = (e.data ?? {}) as Record<string, unknown>;
+            const values = pattern.length ? await resolvePlaceholders(fields, (e.draftData ?? data) as Record<string, unknown>, pattern, async (id) => { const r = refs.get(id); return r ? { slug: String(r.data.slug ?? "") || null, title: r.title ?? "" } : null; }) : undefined;
+            entries.push({ id: e.id, title: e.title, path: entryPath(type, e.slug, { locale: e.locale, values }), data, draftData: (e.draftData ?? null) as Record<string, unknown> | null });
+        }
+        return { entries, refs };
+    }
+
+    /** Score every rule and store one report per rule (the last KEEP_REPORTS are kept). */
+    async scan(workspaceId: string, helpers?: JobHelpers) {
+        const { rules } = await this.rules(workspaceId);
+        await helpers?.setTotal(rules.length);
+        let done = 0;
+        let clusters = 0;
+        for (const rule of rules) {
+            const { entries, refs } = await this.load(workspaceId, rule);
+            const scored = [];
+            for (const c of buildClusters(entries, refs, rule)) {
+                const { perPage, ...s } = await scoreCluster(c.pages, { bands: (rule.bands as Bands | null | undefined) ?? DEFAULT_BANDS, yield: yieldLoop });
+                void perPage;
+                scored.push({ key: c.key, label: c.label, hubId: c.hubId, ...s });
+            }
+            scored.sort((a, b) => b.meanPairwise - a.meanPairwise);
+            clusters += scored.length;
+            await this.store(workspaceId, rule.key, { ruleKey: rule.key, includeDrafts: rule.includeDrafts, pages: entries.length, clusters: scored });
+            await helpers?.progress(++done);
+        }
+        return { summary: `Scored ${clusters} cluster${clusters === 1 ? "" : "s"} across ${rules.length} rule${rules.length === 1 ? "" : "s"}` };
+    }
+
+    async store(workspaceId: string, ruleKey: string, result: Prisma.InputJsonValue) {
+        await this.prisma.similarityReport.create({ data: { workspaceId, ruleKey, result } });
+        const old = await this.prisma.similarityReport.findMany({ where: { workspaceId, ruleKey }, orderBy: { createdAt: "desc" }, skip: KEEP_REPORTS, select: { id: true } });
+        if (old.length) await this.prisma.similarityReport.deleteMany({ where: { id: { in: old.map((o) => o.id) } } });
+    }
+}
