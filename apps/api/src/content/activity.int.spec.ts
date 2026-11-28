@@ -189,9 +189,9 @@ describe.skipIf(!RUN)("activity log, versions and rollback (integration)", () =>
     it("shows a review made through a token as the agent, not the token's creator", async () => {
         const e = await as({ token, ip: "192.0.2.5" }, () => entries.create(workspaceId, null, { contentTypeId: typeId, title: "Agent review", slug: `rev-${uniq()}`, data: {} } as never));
         await prisma.contentEntry.update({ where: { id: e.id }, data: { status: "IN_REVIEW" } });
-        const res = await as({ token, ip: "192.0.2.5" }, () => entries.recordReview(workspaceId, e.id, userA.id, "approve"));
+        const res = await as({ token, ip: "192.0.2.5" }, () => entries.recordReview(workspaceId, e.id, userB.id, "approve"));
         expect(res.history[0]).toMatchObject({ actor: "Flow Agent · City pages script", actorKind: "agent", tokenId: token.id });
-        expect(res.reviews[0].reviewer).toBe(userA.name); // the review itself stays the person's
+        expect(res.reviews[0].reviewer).toBe(userB.name); // the review itself stays the person's
         const { items } = await audit.list(workspaceId, { entry: e.id, action: "content.approve" });
         expect(items[0].actor).toMatchObject({ kind: "agent", email: null, name: "Flow Agent · City pages script" });
     });

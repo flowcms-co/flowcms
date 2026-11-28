@@ -40,6 +40,13 @@ describe("agent identity in what the API returns", () => {
         expect(await audit.actors("w")).toEqual([{ id: "t1", name: `${SHOWN}, revoked`, kind: "agent" }]);
     });
 
+    it("person filter: a token's rows stay out, even with the creator's id on them", async () => {
+        const findMany = vi.fn(async (..._a: unknown[]) => []);
+        const audit = new AuditService({ auditLog: { findMany, count: async () => 0 } } as never, {} as never, {} as never, {} as never);
+        await audit.list("w", { user: "u1" });
+        expect(findMany.mock.calls[0][0]).toMatchObject({ where: { AND: [{ OR: [{ userId: "u1", tokenId: null }, { tokenId: "u1" }] }] } });
+    });
+
     it("alert webhook and email", async () => {
         const { audit, dispatch, send } = auditService();
         await audit.log({ workspaceId: "w", action: "content.publish", resource: "ContentEntry" });

@@ -144,7 +144,8 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
     private where(workspaceId: string, f: ActivityFilter): Prisma.AuditLogWhereInput {
         const where: Prisma.AuditLogWhereInput = { workspaceId };
         const and: Prisma.AuditLogWhereInput[] = [];
-        if (f.user) and.push({ OR: [{ userId: f.user }, { tokenId: f.user }] });
+        // A token's rows are the token's, even where its creator's id is stored too.
+        if (f.user) and.push({ OR: [{ userId: f.user, tokenId: null }, { tokenId: f.user }] });
         if (f.action) where.action = f.action.endsWith(".") ? { startsWith: f.action } : f.action;
         if (f.type) where.entryType = f.type;
         if (f.entry) where.resourceId = f.entry;
