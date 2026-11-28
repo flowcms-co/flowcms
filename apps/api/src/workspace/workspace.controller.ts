@@ -105,7 +105,15 @@ export class WorkspaceController {
         const data: Record<string, unknown> = {};
         if (dto.name !== undefined) data.name = dto.name;
         if (dto.locales !== undefined) data.locales = dto.locales.length ? dto.locales : ["en"];
-        if (dto.defaultLocale !== undefined) data.defaultLocale = dto.defaultLocale;
+        if (dto.defaultLocale !== undefined) {
+            // Without a new locales list, the default must be one the workspace already has.
+            if (!dto.locales) {
+                const w = await this.prisma.workspace.findUniqueOrThrow({ where: { id: user.workspaceId }, select: { locales: true } });
+                const have = Array.isArray(w.locales) && w.locales.length ? (w.locales as string[]) : ["en"];
+                if (!have.includes(dto.defaultLocale)) throw new BadRequestException(`defaultLocale "${dto.defaultLocale}" isn't one of the workspace locales: ${have.join(", ")}.`);
+            }
+            data.defaultLocale = dto.defaultLocale;
+        }
         // Keep defaultLocale within the enabled set.
         if (dto.locales && dto.defaultLocale && !dto.locales.includes(dto.defaultLocale)) {
             data.defaultLocale = dto.locales[0];

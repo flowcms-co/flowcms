@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { Queue, Worker, type ConnectionOptions, type Job as BullJob } from "bullmq";
 import { Webhook } from "@flowcms/db";
 import { decryptSecret, encryptSecret } from "@flowcms/shared";
@@ -237,6 +237,7 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
     async test(workspaceId: string, id: string) {
         const webhook = await this.prisma.webhook.findFirst({ where: { id, workspaceId, deletedAt: null } });
         if (!webhook) throw new NotFoundException("Webhook not found.");
+        if (!webhook.enabled) throw new ConflictException("This webhook is disabled. Enable it to send a test.");
         return this.deliver(webhook, "ping", { message: "Test delivery from Flow CMS", workspaceId });
     }
 

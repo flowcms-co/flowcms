@@ -65,6 +65,7 @@ export function mediaHeaders(path: string): Record<string, string> {
 }
 
 /** Fields an asset can be edited by (studio, agent API, bulk). */
+const MEDIA_EXT = /\.(png|jpe?g|gif|webp|avif|svg|bmp|tiff?|ico|heic|mp4|webm|mov|pdf)$/i;
 export type AssetEdit = { alt?: string; caption?: string | null; filename?: string; folder?: string | null; tags?: string[] };
 
 const DAY_MS = 86_400_000;
@@ -460,7 +461,10 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
         }
         if (dto.caption !== undefined) data.caption = dto.caption?.trim() || null;
         if (dto.tags !== undefined) data.tags = this.cleanTags(dto.tags);
-        if (dto.folder !== undefined) data.folder = dto.folder && dto.folder !== "all" ? dto.folder : null;
+        if (dto.folder !== undefined) {
+            if (dto.folder && (dto.folder.startsWith("/") || /(^|[\\/])\.\.([\\/]|$)/.test(dto.folder))) throw new BadRequestException("A folder name can't start with / or contain ..");
+            data.folder = dto.folder && dto.folder !== "all" ? dto.folder : null;
+        }
         if (dto.filename !== undefined) data.filename = this.cleanFilename(dto.filename, existing.filename);
         const m = await this.prisma.media.update({ where: { id }, data });
         // Old and new value of each field that changed.
@@ -562,6 +566,8 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
         const ext = extname(current);
         let base = input.replace(/[\u0000-\u001f\u007f]/g, "").trim();
         if (ext && base.toLowerCase().endsWith(ext.toLowerCase())) base = base.slice(0, -ext.length).trim();
+        // A different media extension typed by hand ("x.png" on a stored x.webp) is dropped too, so the name never doubles up.
+        else if (ext) base = base.replace(MEDIA_EXT, "").trim();
         if (!base) throw new BadRequestException("Name can’t be empty.");
         if (/[\\/]/.test(base)) throw new BadRequestException("Name can’t contain / or \\.");
         if (base.length + ext.length > 200) throw new BadRequestException("Name is too long (200 characters max).");

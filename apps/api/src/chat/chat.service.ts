@@ -58,7 +58,7 @@ export class ChatService {
             isPrivate: c.isPrivate,
             members: c._count.members,
             lastMessage: c.messages[0]?.body ?? null,
-            lastАt: c.messages[0]?.createdAt ?? null,
+            lastAt: c.messages[0]?.createdAt ?? null,
         }));
     }
 
@@ -84,7 +84,7 @@ export class ChatService {
                 members: { create: { userId } },
             },
         });
-        return { id: channel.id, name: channel.name, kind: channel.kind, isPrivate: channel.isPrivate, members: 1, lastMessage: null, lastАt: null };
+        return { id: channel.id, name: channel.name, kind: channel.kind, isPrivate: channel.isPrivate, members: 1, lastMessage: null, lastAt: null };
     }
 
     async listMessages(workspaceId: string, userId: string, channelId: string, after?: string) {
