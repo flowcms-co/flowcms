@@ -162,6 +162,7 @@ export async function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOpt
             found.sort((a, b) => b.n - a.n || a.from - b.from);
             const taken: [number, number][] = [];
             for (const f of found) {
+                await slice(); // a page can match hundreds of phrases
                 if (taken.some(([a, b]) => f.from < b && f.to > a)) continue;
                 const best = new Map<string, { t: LinkTarget; kind: PhraseKind }>();
                 for (const e of index.get(f.key)!) {
