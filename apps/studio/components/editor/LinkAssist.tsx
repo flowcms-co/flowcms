@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import { api } from "@/lib/api";
 import { usePlanIfAny } from "@/components/providers/LicenseProvider";
@@ -29,10 +29,11 @@ export function useLinkAssist() {
     const matcher = useRef<Matcher | null>(null);
     const max = useRef<number | undefined>(undefined);
     const self = useRef(selfId);
-    self.current = selfId;
+    useEffect(() => { self.current = selfId; }, [selfId]);
     const [open, setOpen] = useState<Open | null>(null);
-    const la = useMemo(
-        () => createLinkAssist({
+    // Built once; its callbacks read the refs later (when the editor calls them), never during render.
+    // eslint-disable-next-line react-hooks/refs -- the rule cannot see that these closures run after render.
+    const [la] = useState(() => createLinkAssist({
             getMatcher: () => matcher.current,
             getSelfId: () => self.current,
             // ponytail: the density cap counts per rich text field, not per whole page; sum across fields if that is too loose.
@@ -43,7 +44,6 @@ export function useLinkAssist() {
                 setOpen({ hit, x: c.left, y: c.bottom + 4 });
             },
         }),
-        [],
     );
     useEffect(() => {
         if (!licensed) return;
