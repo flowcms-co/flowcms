@@ -156,7 +156,9 @@ export class SeoService {
 
     /** Site-wide link opportunities (v2): every page, ranked candidates, hub and sibling links, orphans. Cached 5 minutes per workspace. */
     internalLinks(workspaceId: string, useSettings = false, cachedCrawl = false) {
-        return this.cache.wrap(this.linksKey(workspaceId, useSettings, cachedCrawl), LINKS_TTL_SEC, () => this.scanLinks(workspaceId, useSettings, cachedCrawl));
+        return this.cache.wrap(this.linksKey(workspaceId, useSettings, cachedCrawl), LINKS_TTL_SEC, () =>
+            // One scan per key at a time: concurrent cold reads share it instead of each copying every page into its own worker.
+            this.flight(this.linksKey(workspaceId, useSettings, cachedCrawl), () => this.scanLinks(workspaceId, useSettings, cachedCrawl)));
     }
 
     /** Just the counts, from the cached result, for the Overview card. */

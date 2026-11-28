@@ -25,8 +25,14 @@ class IgnoreDto {
 }
 
 /** A big string as 64 KB slices, for a stream. */
-function* slices(text: string, size = 65_536) {
-    for (let i = 0; i < text.length; i += size) yield text.slice(i, i + size);
+export function* slices(text: string, size = 65_536) {
+    for (let i = 0; i < text.length; ) {
+        let end = Math.min(i + size, text.length);
+        // Never split a surrogate pair: half an emoji would be encoded as two replacement characters.
+        if (end < text.length && end - 1 > i && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+        yield text.slice(i, end);
+        i = end;
+    }
 }
 
 /**
