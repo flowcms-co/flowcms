@@ -19,6 +19,13 @@ describe("Re-check every page", () => {
         expect((audit.auditWorkspace.mock.calls[0] as unknown[])[2]).toBe("full");
         expect(enqueue).toHaveBeenCalledWith("w", "u", "seo.auditSweep", expect.any(String), { mode: "sweep" }, 0, { low: true });
     });
+    it("a plain run that left pages unverified (mixed type, request limit) queues the sweep too", async () => {
+        for (const result of [{ unverified: 40 }, { budgetHit: true }]) {
+            const { enqueue, run } = handlers(result);
+            await run("seo.auditPages", { mode: "changed" });
+            expect(enqueue).toHaveBeenCalledTimes(1);
+        }
+    });
     it("queues nothing for a plain run, a cancelled run or a workspace with no site URL", async () => {
         for (const [type, payload, result] of [["seo.auditPages", { mode: "changed" }, {}], ["seo.auditPages", { mode: "full" }, { cancelled: true }], ["seo.auditPages", { mode: "full" }, { live: false }], ["seo.auditSweep", { mode: "sweep" }, {}]] as const) {
             const { enqueue, run } = handlers(result);

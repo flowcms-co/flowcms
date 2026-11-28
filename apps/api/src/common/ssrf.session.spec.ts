@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const dns = vi.hoisted(() => ({ answer: [{ address: "93.184.216.34", family: 4 }] as { address: string; family: number }[] }));
-const net = vi.hoisted(() => ({ calls: [] as unknown[] }));
+const net = vi.hoisted(() => ({ calls: [] as unknown[], next: null as Response | null }));
 vi.mock("node:dns/promises", () => ({ lookup: async () => dns.answer }));
 vi.mock("undici", async (orig) => ({
     ...(await orig<typeof import("undici")>()),
-    fetch: async (_url: string, init: { dispatcher: unknown }) => { net.calls.push(init.dispatcher); return new Response("ok", { status: 200 }); },
+    fetch: async (_url: string, init: { dispatcher: unknown }) => { net.calls.push(init.dispatcher); const r = net.next ?? new Response("ok", { status: 200 }); net.next = null; return r; },
 }));
 import { FetchSession, safeFetch } from "./ssrf";
 
@@ -41,7 +41,12 @@ describe("a keep-alive session", () => {
         session.close();
     });
 
-    it("refuses a body over maxBytes", async () => {
-        await expect(safeFetch("https://site.test/a", {}, { maxBytes: 1 })).rejects.toThrow(/too large/);
+    it("refuses a body over maxBytes while it streams, without reading the rest", async () => {
+        let pulled = 0;
+        const body = new ReadableStream<Uint8Array>({ pull(c) { pulled++; c.enqueue(new Uint8Array(1000)); } });
+        net.next = new Response(body, { status: 200 });
+        await expect(safeFetch("https://site.test/a", {}, { maxBytes: 5000 })).rejects.toThrow(/too large/);
+        expect(pulled).toBeLessThan(20); // stopped near the cap, not at the end of an endless body
+        expect(await (await safeFetch("https://site.test/a", {}, { maxBytes: 5 })).text()).toBe("ok");
     });
 });

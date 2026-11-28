@@ -8,7 +8,7 @@
  * unresolved is "mixed" and its unverified pages wait for the background sweep.
  * Pure: the caller does the fetching.
  */
-import { ESCALATE_ROUNDS, SAMPLE_SIZE, pickSample, templateOf, type Cand, type PlanRow, type Sampled, type Template } from "./audit-plan";
+import { ESCALATE_ROUNDS, SAMPLE_SIZE, pickSample, pushTo, templateOf, type Cand, type PlanRow, type Sampled, type Template } from "./audit-plan";
 
 
 const FEATURES = ["hasFaqs", "robots", "group"] as const;
@@ -32,7 +32,7 @@ export function splitByFacts<T extends Cand>(members: T[], fetched: Map<string, 
         });
         if (!explains || seen.size < 2) continue;
         const parts = new Map<string, T[]>();
-        for (const m of members) { const v = f === "group" ? m.group ?? "" : m.facts?.[f] ?? ""; parts.set(v, [...(parts.get(v) ?? []), m]); }
+        for (const m of members) { const v = f === "group" ? m.group ?? "" : m.facts?.[f] ?? ""; pushTo(parts, v, m); }
         return [...parts.values()];
     }
     return [members];

@@ -55,7 +55,9 @@ export function openHeavy(): Heavy {
     const worker = new Worker(join(__dirname, isTs ? "audit-worker.ts" : "audit-worker.js"));
     const waiting = new Map<number, { resolve: (v: never) => void; reject: (e: Error) => void }>();
     let next = 0;
-    const failAll = (e: Error) => { for (const w of waiting.values()) w.reject(e); waiting.clear(); };
+    // Once the worker has died every call fails at once; a dead worker never answers.
+    let dead: Error | null = null;
+    const failAll = (e: Error) => { dead ??= e; for (const w of waiting.values()) w.reject(e); waiting.clear(); };
     worker.on("message", (m: { id: number; out?: never; error?: string }) => {
         const w = waiting.get(m.id);
         waiting.delete(m.id);
@@ -66,6 +68,7 @@ export function openHeavy(): Heavy {
     worker.on("exit", (code) => failAll(new Error(`audit worker exited with ${code}`)));
     return {
         call: (kind, input) => new Promise((resolve, reject) => {
+            if (dead) return reject(dead);
             const id = ++next;
             waiting.set(id, { resolve: resolve as (v: never) => void, reject });
             worker.postMessage({ id, kind, input });

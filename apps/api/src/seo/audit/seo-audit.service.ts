@@ -18,7 +18,7 @@ import { lookupCode } from "./seo-codes";
 import { entryToPageInput, type ParseContext } from "./parse-content";
 import { SitePagesService, absoluteUrl, rankPages, type SitePage } from "../site-pages.service";
 import { Stopped, isTransient, type Rate } from "../polite";
-import { ESCALATE_ROUNDS, RUN_BUDGET, SAMPLE_SIZE, estimateSeconds, fetchOrder, inferLive, planRun, type Action, type Cand, type PlanRow, type RunMode, type Sampled } from "./audit-plan";
+import { ESCALATE_ROUNDS, RUN_BUDGET, SAMPLE_SIZE, estimateSeconds, fetchOrder, inferLive, planRun, pushTo, type Action, type Cand, type PlanRow, type RunMode, type Sampled } from "./audit-plan";
 import { verifyType } from "./audit-sample";
 import { FetchSession } from "../../common/ssrf";
 import { resolveTokens, str } from "./parse-content";
@@ -492,7 +492,7 @@ export class SeoAuditService {
         let unverified = 0;
         const typeName = new Map((await this.sitePages.pageTypes(workspaceId)).map((t) => [t.id, t.name]));
         const byType = new Map<string, (SitePage & Cand)[]>();
-        for (const p of toInfer) byType.set(p.typeId, [...(byType.get(p.typeId) ?? []), p]);
+        for (const p of toInfer) pushTo(byType, p.typeId, p);
         const entryMeta = (p: SitePage) => ({ entryTitle: resolveTokens(str(p.data.metaTitle) || p.title, p.data), entryDescription: str(p.data.metaDescription) || str(p.data.summary) });
         for (const [typeId, rest] of byType) {
             if (cancelled) break;
@@ -799,7 +799,7 @@ export class SeoAuditService {
         const groupsOf = new Map<string, string[]>();
         const maskOf = new Map<string, string[]>();
         const inCluster = new Set<string>();
-        const join = (id: string, g: string) => groupsOf.set(id, [...(groupsOf.get(id) ?? []), g]);
+        const join = (id: string, g: string) => pushTo(groupsOf, id, g);
         for (const c of clusters) {
             for (const p of c.pages) { join(p.id, c.id); maskOf.set(p.id, p.maskTerms); inCluster.add(p.id); }
             const hub = hubOf(c);

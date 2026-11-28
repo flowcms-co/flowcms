@@ -163,6 +163,24 @@ export async function assertPublicEndpoint(raw: string, what: string): Promise<v
     }
 }
 
+/** The body, read as it arrives and abandoned the moment it passes `max` bytes (never buffered whole first). */
+async function readCapped(res: { body: ReadableStream<Uint8Array> | null }, max: number): Promise<ArrayBuffer> {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    const reader = res.body?.getReader();
+    for (;;) {
+        const part = reader ? await reader.read() : { done: true as const, value: undefined };
+        if (part.done) break;
+        size += part.value.byteLength;
+        if (size > max) { await reader!.cancel().catch(() => undefined); throw new Error("Response too large"); }
+        chunks.push(part.value);
+    }
+    const out = new Uint8Array(size);
+    let at = 0;
+    for (const c of chunks) { out.set(c, at); at += c.byteLength; }
+    return out.buffer;
+}
+
 type Pinned = { address: string; family: number };
 function pinnedAgent(pinned: Pinned, connections?: number): Agent {
     return new Agent({
@@ -247,8 +265,7 @@ export async function safeFetch(
         try {
             // A body over the cap is refused, not truncated (the caller reads whole files or none).
             if (opts.maxBytes && Number(res.headers.get("content-length")) > opts.maxBytes) throw new Error("Response too large");
-            const buf = await res.arrayBuffer();
-            if (opts.maxBytes && buf.byteLength > opts.maxBytes) throw new Error("Response too large");
+            const buf = opts.maxBytes ? await readCapped(res, opts.maxBytes) : await res.arrayBuffer();
             const headers = new Headers(res.headers as unknown as Headers);
             // The buffer is already-decoded bytes; drop framing headers that would
             // misdescribe it (content-encoding/length) so downstream decode is clean.

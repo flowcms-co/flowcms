@@ -22,6 +22,13 @@ export const ESCALATE_ROUNDS = 3;
 /** Most live requests one run makes (the sweep is the way to every URL). */
 export const RUN_BUDGET = 1500;
 
+/** Append to the list kept under `key` (not a copy of it: a type can hold 20,000 pages). */
+export function pushTo<K, V>(map: Map<K, V[]>, key: K, v: V): void {
+    const list = map.get(key);
+    if (list) list.push(v);
+    else map.set(key, [v]);
+}
+
 /** What the CMS knows about a page without fetching it: its group (the parent it references) and facts. */
 export type Cand = PlanPage & { group?: string; facts?: Record<string, string> };
 
@@ -36,7 +43,7 @@ export function pickSample<T extends Cand>(list: T[], rows: Map<string, PlanRow>
     const taken = new Set<string>();
     const add = (p: T) => { if (out.length < size && !taken.has(p.id)) { taken.add(p.id); out.push(p); } };
     const groups = new Map<string, T[]>();
-    for (const p of stale) groups.set(p.group ?? "", [...(groups.get(p.group ?? "") ?? []), p]);
+    for (const p of stale) pushTo(groups, p.group ?? "", p);
     const ordered = [...groups.values()].sort((a, b) => byStale(rows)(a[0], b[0]));
     for (let k = 0; k < MIN_PER_GROUP; k++) for (const g of ordered) if (g[k]) add(g[k]);
     const left = size - out.length;
@@ -84,7 +91,7 @@ export function planRun(pages: Cand[], rows: Map<string, PlanRow>, opts: { mode:
     for (const p of pages) {
         const fetch = opts.mode !== "changed" || needsFetch(p, rows.get(p.id), opts.lastmod?.get(p.path));
         out.set(p.id, fetch ? "fetch" : "reuse");
-        if (fetch) byType.set(p.typeId, [...(byType.get(p.typeId) ?? []), p]);
+        if (fetch) pushTo(byType, p.typeId, p);
     }
     if (opts.mode === "sweep") return out;
     for (const list of byType.values()) {

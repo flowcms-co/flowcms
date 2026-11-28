@@ -92,7 +92,8 @@ export class SeoJobHandlers implements OnModuleInit {
         // "Re-check every page" checks by sample now and queues the check of every URL in
         // the background, at the same pace, behind other jobs. It shows its own progress
         // and is cancelled like any run.
-        if (mode === "full" && r.live && !r.cancelled) {
+        // The same when a run left pages unverified (a mixed type, or the request limit): the sweep reaches them.
+        if (mode !== "sweep" && r.live && !r.cancelled && (mode === "full" || r.unverified > 0 || r.budgetHit)) {
             await this.jobs.enqueue(job.workspaceId, job.userId, "seo.auditSweep", "Check every URL in the background", { mode: "sweep" }, 0, { low: true });
         }
         return { summary: auditSummary(r), result: r };
