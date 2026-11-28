@@ -28,7 +28,7 @@ describe("auto-apply (finding 2)", () => {
     const run = async (has: boolean, n: number) => {
         const opps = Array.from({ length: n }, (_, i) => ({ sourceId: `s${i}`, targetId: `t${i}`, anchor: `phrase number ${i}` }));
         const seo = { internalLinks: vi.fn(async () => ({ opportunities: opps })), applyInternalLinks: vi.fn(async (_w: string, _u: string, d: any) => ({ applied: d.links.length })) };
-        const audit = { issues: async () => ({ groups: [{ key: "INTERNAL_LINK_OPP", fix: "links", pages: [] }] }) };
+        const audit = { issuesReady: async () => ({ groups: [{ key: "INTERNAL_LINK_OPP", fix: "links", pages: [] }] }) };
         const helpers = { setTotal: vi.fn(), progress: vi.fn() };
         const h = new SeoJobHandlers(null as any, null as any, null as any, null as any, seo as any, audit as any, { siteUrl: async () => null } as any, null as any, { has: async () => has } as any);
         await (h as any).autoApplySafe({ workspaceId: "w", userId: "u" }, helpers);

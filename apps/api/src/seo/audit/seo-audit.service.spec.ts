@@ -145,7 +145,7 @@ describe("rows from before", () => {
         expect(ledger[0].contentHash).toMatch(/^r3:/);
     });
 
-    it("while a run is in progress, reports N of M and shows only rows already re-checked", async () => {
+    it("while a run is in progress, lays the live run state over the snapshot", async () => {
         const pages = [page("p1", "/a"), page("p2", "/b")];
         const { audit, store, ledger } = make({ pages });
         await audit.auditWorkspace("w");
@@ -157,7 +157,8 @@ describe("rows from before", () => {
         ledger.find((r) => r.target === "p2").lastCheckedAt = new Date(Date.now() - 60_000);
         const mid = await audit.issues("w");
         expect(mid.run).toEqual({ done: 1, total: 2, startedAt });
-        expect(mid.counts.pages).toBe(1);
+        // The snapshot was built at the end of the last run; a request never rebuilds it.
+        expect(mid.counts.pages).toBe(2);
     });
 });
 

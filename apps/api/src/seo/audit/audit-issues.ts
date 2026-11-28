@@ -108,6 +108,10 @@ export interface IssuesResult {
     freshness?: { live: boolean; oldestFetchedAt: string | null; neverFetched: number; recheckDays: number; sampledTypes: { name: string; verified: number; total: number }[] };
     /** Set while an audit run is in progress: rows not yet re-checked are left out. */
     run?: { done: number; total: number; startedAt: string; mode?: string; paused?: boolean } | null;
+    /** No snapshot exists yet: the first build is running, ask again shortly. */
+    building?: boolean;
+    /** Something changed since the snapshot was built; a rebuild is under way. */
+    stale?: boolean;
     /** Coverage of the checks that do not look at every page. */
     coverage?: { duplicates: Coverage; links: Coverage };
     /** Types with published entries that are not marked as pages (not audited). */

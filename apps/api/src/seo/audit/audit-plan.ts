@@ -13,7 +13,7 @@ export const SAMPLE_OVER = 200;
 export const SAMPLE_SIZE = 50;
 
 export type PlanPage = { id: string; path: string; typeId: string; changedAt: Date; publishedAt: Date | null };
-export type PlanRow = { fetchedAt: Date | null; noindex?: boolean; notChecked?: boolean; inferred?: boolean };
+export type PlanRow = { fetchedAt: Date | null; lastCheckedAt?: Date | null; noindex?: boolean; notChecked?: boolean; inferred?: boolean };
 export type Action = "fetch" | "reuse" | "infer";
 
 /** Whether a page must be requested again in a "changed" run: it was never
@@ -21,9 +21,13 @@ export type Action = "fetch" | "reuse" | "infer";
  *  (the entry, an entry it references, its content type, a component it uses), or
  *  the sitemap says the page changed. */
 export function needsFetch(page: PlanPage, row: PlanRow | undefined, lastmod?: Date): boolean {
-    if (!row?.fetchedAt || row.notChecked) return true;
-    if (page.changedAt > row.fetchedAt) return true;
-    return !!lastmod && lastmod > row.fetchedAt;
+    if (!row || row.notChecked) return true;
+    // An inferred row was never fetched but it was checked: it counts from its check time,
+    // so it does not read as changed on every run.
+    const at = row.fetchedAt ?? (row.inferred ? row.lastCheckedAt : null);
+    if (!at) return true;
+    if (page.changedAt > at) return true;
+    return !!lastmod && lastmod > at;
 }
 
 /**

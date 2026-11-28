@@ -46,6 +46,7 @@ export function make(opts: Opts) {
         (!where.OR?.[0]?.contentHash || isCurrentRules(r.contentHash ?? "")) &&
         (!where.NOT || !isCurrentRules(r.contentHash ?? "")) &&
         (!where.url?.in || where.url.in.includes(r.url)) &&
+        (!where.id?.in || where.id.in.includes(r.id)) &&
         // Rolling re-check: never fetched, or fetched before the cutoff.
         (!where.OR?.[1]?.fetchedAt?.lt || !r.fetchedAt || r.fetchedAt < where.OR[1].fetchedAt.lt);
     const prisma = {
@@ -57,6 +58,10 @@ export function make(opts: Opts) {
                 else ledger.push({ id: `row_${create.target}`, fetchedAt: null, lastCheckedAt: new Date(), ...create });
             },
             update: async ({ where, data }: any) => void Object.assign(ledger.find((r) => r.id === where.id) ?? {}, data),
+            createMany: async ({ data }: any) => {
+                for (const c of data) if (!ledger.some((r) => r.target === c.target)) ledger.push({ id: `row_${c.target}`, fetchedAt: null, lastCheckedAt: new Date(), ...c });
+                return { count: data.length };
+            },
             updateMany: async ({ where, data }: any) => {
                 const hit = ledger.filter((r) => matches(r, where));
                 hit.forEach((r) => Object.assign(r, data));
@@ -74,8 +79,9 @@ export function make(opts: Opts) {
         },
         contentEntry: { findMany: async () => [], findFirst: async () => ({ id: "p1", status: "PUBLISHED", data: opts.pages[0]?.data, draftData: null }), count: async () => 1 },
         media: { findMany: async () => opts.media ?? [] },
-        workspace: { findUnique: async () => ({ jsonLdOrg: null, ignoredFindings: [] }) },
+        workspace: { findUnique: async () => ({ jsonLdOrg: null, ignoredFindings: [] }), update: async () => ({}) },
         integration: { findFirst: async () => null },
+        $transaction: async (ops: any[]) => Promise.all(ops),
         metricSnapshot: { count: async () => 0 },
     };
     const seo = {
@@ -105,5 +111,5 @@ export function make(opts: Opts) {
     const cache = { del: async (k: string) => void store.delete(k), get: async (k: string) => store.get(k) ?? null, set: async (k: string, v: any) => void store.set(k, v), wrap: async (_k: string, _t: number, fn: () => any) => fn() };
     const assets = { generateAlt: vi.fn(async () => ({ alt: "A burst pipe under a sink", provider: "p", model: "m" })) };
     const audit = new SeoAuditService(prisma as any, seo as any, assets as any, sitePages as any, cache as any, null as any, (opts.similarity ?? { forAudit: async () => opts.clusters ?? [] }) as any, { has: async () => false } as any);
-    return { audit, ledger, seo, assets, store };
+    return { audit, ledger, seo, assets, store, prisma };
 }

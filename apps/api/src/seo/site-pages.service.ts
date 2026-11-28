@@ -69,6 +69,9 @@ export const absoluteUrl = (site: string, path: string) => `${site.replace(/\/+$
  * The workspace's public site: its URL and which entries are pages on it, at which
  * path. One place so the audit, the crawler, internal links and "View live" agree.
  */
+/** Entries read per query when loading every page. */
+const PAGE_CHUNK = 1000;
+
 @Injectable()
 export class SitePagesService {
     constructor(private readonly prisma: PrismaService) {}
@@ -145,18 +148,33 @@ export class SitePagesService {
     }
 
     /** Every published page with its real path, in a stable order. `ids` narrows it.
-     *  ponytail: loads each page's data in one query; page through it if a workspace
-     *  outgrows memory (tens of thousands of pages).
+     *  Read in chunks of 1,000, though the pages returned still all sit in memory.
      *  `working`: `data` is the editor's working copy (draft over live) instead of the live data. */
     async pages(workspaceId: string, ids?: string[], working = false): Promise<SitePage[]> {
         const types = await this.pageTypes(workspaceId);
         if (!types.length) return [];
         const typeById = new Map(types.map((t) => [t.id, t]));
-        const entries = await this.prisma.contentEntry.findMany({
-            where: { workspaceId, status: "PUBLISHED", contentTypeId: { in: [...typeById.keys()] }, ...(ids ? { id: { in: ids } } : {}) },
-            select: { id: true, slug: true, locale: true, title: true, contentTypeId: true, publishedAt: true, updatedAt: true, data: true, ...(working ? { draftData: true } : {}) },
-            orderBy: { id: "asc" },
-        });
+        // In chunks of PAGE_CHUNK rows, not one query that carries every page's data at once.
+        const load = (extra: object) =>
+            this.prisma.contentEntry.findMany({
+                where: { workspaceId, status: "PUBLISHED", contentTypeId: { in: [...typeById.keys()] }, ...extra },
+                select: { id: true, slug: true, locale: true, title: true, contentTypeId: true, publishedAt: true, updatedAt: true, data: true, ...(working ? { draftData: true } : {}) },
+                orderBy: { id: "asc" },
+                take: PAGE_CHUNK,
+            });
+        const entries: Awaited<ReturnType<typeof load>> = [];
+        if (ids) {
+            const wanted = [...ids].sort();
+            for (let i = 0; i < wanted.length; i += PAGE_CHUNK) entries.push(...(await load({ id: { in: wanted.slice(i, i + PAGE_CHUNK) } })));
+        } else {
+            for (let last = ""; ; ) {
+                const chunk = await load(last ? { id: { gt: last } } : {});
+                entries.push(...chunk);
+                if (chunk.length < PAGE_CHUNK) break;
+                last = chunk[chunk.length - 1].id;
+                await new Promise<void>((r) => setImmediate(r));
+            }
+        }
 
         // Every entry these pages reference, fetched once: their slug/title fill
         // {ref.slug} in URL patterns, and their updatedAt tells when a parent changed.
@@ -184,6 +202,7 @@ export class SitePagesService {
 
         const out: SitePage[] = [];
         for (const e of entries) {
+            if (out.length % 200 === 199) await new Promise<void>((r) => setImmediate(r));
             const t = typeById.get(e.contentTypeId)!;
             const data = (e.data ?? {}) as Record<string, unknown>;
             const shown = working && (e as { draftData?: unknown }).draftData ? ((e as { draftData?: unknown }).draftData as Record<string, unknown>) : data;

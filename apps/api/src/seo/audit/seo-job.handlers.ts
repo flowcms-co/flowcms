@@ -97,7 +97,7 @@ export class SeoJobHandlers implements OnModuleInit {
 
     /** Apply every deterministic, free fix across the workspace. */
     private async autoApplySafe(job: JobRow, helpers: JobHelpers) {
-        const issues = await this.audit.issues(job.workspaceId);
+        const issues = await this.audit.issuesReady(job.workspaceId);
         const groups = issues.groups;
         const canon = groups.find((g) => g.key === "TECH_CANONICAL_MISSING");
         const noindex = groups.find((g) => g.key === "TECH_NOINDEX");

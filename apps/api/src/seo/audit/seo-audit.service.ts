@@ -8,8 +8,6 @@ import {
     renderFinding,
     escalationTasks,
     contentHash,
-    closestDuplicates,
-    clusterSimilarTitles,
     unmasked,
     trimMeta,
     type Finding,
@@ -33,11 +31,23 @@ import { buildIssues, type Coverage, type IssuePage, type PageRow, type SiteFind
 import { SeoService } from "../seo.service";
 import { AssetsService } from "../../assets/assets.service";
 import { SimilarityService, type AuditCluster } from "../similarity/similarity.service";
+import { runHeavy } from "./audit-heavy";
 
 /** Synthetic task scope for a full-page L1 audit row. */
 const PAGE = "page";
 /** Pages the pairwise duplicate-content check compares. */
 const DUPLICATES_CAP = 400;
+/** Pages handled between two yields to the event loop, so one pass never holds the API for long. */
+const YIELD_EVERY = 50;
+const tick = () => new Promise<void>((r) => setImmediate(r));
+/** Rows per write transaction, and ids per bulk update. */
+const TX_ROWS = 200;
+const BULK_IDS = 10_000;
+/** The issue set is kept this long; a change marks it stale and the next read rebuilds it. */
+const SNAPSHOT_TTL = 24 * 3600;
+/** The ledger row as the run reads it up front (no findings: a run never needs them). */
+type Ledger = { id: string; contentHash: string; lastCheckedAt: Date | null; fetchedAt: Date | null; live: unknown; l1Findings?: unknown };
+type Snapshot = { builtAt: number; result: Awaited<ReturnType<SeoAuditService["buildIssueSet"]>> };
 /** Extra passes over pages the site refused (429/5xx) before leaving them for later. */
 const RETRY_ROUNDS = 3;
 
@@ -68,7 +78,9 @@ export class SeoAuditService {
         private readonly license: LicenseService,
     ) {}
 
-    private issuesKey(workspaceId: string) { return `seo:issues:${workspaceId}`; }
+    private snapKey(workspaceId: string) { return `seo:issues-snap:${workspaceId}`; }
+    private staleKey(workspaceId: string) { return `seo:issues-stale:${workspaceId}`; }
+    private altKey(workspaceId: string) { return `seo:audit-alt:${workspaceId}`; }
     private runKey(workspaceId: string) { return `seo:audit-run:${workspaceId}`; }
 
     /** The audit run in progress for this workspace, if any. */
@@ -100,8 +112,16 @@ export class SeoAuditService {
 
     /** Asset-library alt text by image URL, for the workspace. */
     async altLookup(workspaceId: string): Promise<AltLookup> {
-        const media = await this.prisma.media.findMany({ where: { workspaceId, alt: { not: null } }, select: { url: true, alt: true } });
-        return altLookupFrom(media);
+        return altLookupFrom(await this.altRows(workspaceId));
+    }
+    private altRows(workspaceId: string) {
+        return this.prisma.media.findMany({ where: { workspaceId, alt: { not: null } }, select: { url: true, alt: true } });
+    }
+    /** A fingerprint of what the checks read besides the page: the site URL and every asset alt. */
+    private altDigest(site: string | null, media: { url: string; alt: string | null }[]): string {
+        let h = 2166136261;
+        for (const ch of `${site ?? ""}\n${media.map((m) => `${m.url}\t${m.alt}`).sort().join("\n")}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+        return `${media.length}:${(h >>> 0).toString(16)}`;
     }
 
     /** What the entry inherits from the entries it references (a city page takes
@@ -151,7 +171,7 @@ export class SeoAuditService {
      *  instead of fetching: the stored ones when nothing the page is built from
      *  changed, or ones inferred from a sample of its type. An entry that is not a
      *  published page of a page type is not audited (and leaves the ledger). */
-    async auditEntry(workspaceId: string, entryId: string, pre?: { page?: SitePage; site?: string | null; altFor?: AltLookup; rate?: Rate; live?: LiveFacts | null }) {
+    async auditEntry(workspaceId: string, entryId: string, pre?: { page?: SitePage; site?: string | null; altFor?: AltLookup; rate?: Rate; live?: LiveFacts | null; existing?: Ledger | null }) {
         const page = pre?.page ?? (await this.sitePages.pages(workspaceId, [entryId]))[0];
         if (!page) {
             const exists = await this.prisma.contentEntry.count({ where: { id: entryId, workspaceId } });
@@ -162,7 +182,8 @@ export class SeoAuditService {
         const site = pre ? (pre.site ?? null) : await this.sitePages.siteUrl(workspaceId);
         const altFor = pre?.altFor ?? (await this.altLookup(workspaceId));
         const where = { workspaceId_target_task: { workspaceId, target: entryId, task: PAGE } };
-        const existing = await this.prisma.pageAudit.findUnique({ where });
+        // A run hands in the row it already loaded; a single re-audit reads it.
+        const existing = (pre?.existing !== undefined ? pre.existing : await this.prisma.pageAudit.findUnique({ where })) as Ledger | null;
         const stored = (existing?.live ?? null) as (LiveFacts & Partial<NotChecked>) | null;
 
         let live: LiveFacts | null = pre?.live ?? null;
@@ -178,7 +199,7 @@ export class SeoAuditService {
                 if (!existing || !stored || stored.notChecked) {
                     const mark = notCheckedOf(got.status) as unknown as Prisma.InputJsonValue;
                     await this.prisma.pageAudit.upsert({ where, create: { workspaceId, target: entryId, entryId, task: PAGE, url: page.path, contentHash: "", live: mark }, update: { contentHash: "", live: mark } });
-                    await this.cache.del(this.issuesKey(workspaceId));
+                    if (!pre) await this.markStale(workspaceId);
                 }
                 return { skipped: false, notChecked: true as const, status: got.status, findings: [] as Finding[] };
             }
@@ -190,37 +211,86 @@ export class SeoAuditService {
             fetchedAt = new Date();
         }
         // Entry fields only matter as a fallback, so only look up parents then.
-        const parents = live?.status === 200 ? {} : await this.parentContext(workspaceId, page.data);
+        const o = await this.evaluate(workspaceId, page, { site, altFor }, existing, live, fetchedAt);
+        if (o.same) {
+            // Nothing changed: keep the findings, record that it was checked (and fetched) now.
+            await this.prisma.pageAudit.update({ where: { id: existing!.id }, data: { lastCheckedAt: new Date(), live: o.liveJson, ...o.stamp } });
+            return { skipped: true, fetched: !!fetchedAt, findings: (existing!.l1Findings ?? []) as unknown as Finding[] };
+        }
+        if (existing) await this.prisma.pageAudit.update({ where: { id: existing.id }, data: o.data });
+        else await this.prisma.pageAudit.upsert({ where, create: { workspaceId, target: entryId, entryId, task: PAGE, ...o.data }, update: o.data });
+        // A run rebuilds the issue set once at its end; a lone re-audit marks it stale.
+        if (!pre) await this.markStale(workspaceId);
+        return { skipped: false, fetched: !!fetchedAt, findings: o.findings, severity: o.data.severity, escalated: o.data.escalated };
+    }
 
-        const input = entryToPageInput({ id: page.id, slug: page.slug, title: page.title, data: page.data }, { path: page.path, altFor, hasSite: !!site, siteHost: site, live, ...parents });
+    /** What one page's checks say, and whether that matches its stored row. Pure but for
+     *  the parent lookup; the caller does the writing (one row, or a batch). */
+    private async evaluate(workspaceId: string, page: SitePage, c: { site: string | null; altFor: AltLookup }, existing: Ledger | null, live: LiveFacts | null, fetchedAt?: Date) {
+        // Entry fields only matter as a fallback, so only look up parents then.
+        const parents = live?.status === 200 ? {} : await this.parentContext(workspaceId, page.data);
+        const input = entryToPageInput({ id: page.id, slug: page.slug, title: page.title, data: page.data }, { path: page.path, altFor: c.altFor, hasSite: !!c.site, siteHost: c.site, live, ...parents });
         const hash = withRules(contentHash(input));
         const liveJson = live ? (live as unknown as Prisma.InputJsonValue) : Prisma.DbNull;
         // An inferred row has not been fetched, whatever was fetched before the template changed.
-        const stamp = fetchedAt ? { fetchedAt } : live?.inferred ? { fetchedAt: null } : {};
-
-        if (existing && existing.contentHash === hash) {
-            // Nothing changed: keep the findings, record that it was checked (and
-            // fetched) now. A run in progress shows only rows it has reached.
-            await this.prisma.pageAudit.update({ where: { id: existing.id }, data: { lastCheckedAt: new Date(), live: liveJson, ...stamp } });
-            return { skipped: true, fetched: !!fetchedAt, findings: existing.l1Findings as unknown as Finding[] };
-        }
-
+        const stamp: { fetchedAt?: Date | null } = fetchedAt ? { fetchedAt } : live?.inferred ? { fetchedAt: null } : {};
+        if (existing && existing.contentHash === hash) return { same: true as const, liveJson, stamp };
         const findings = auditPage(input);
-        const severity = findings.reduce((m, f) => Math.max(m, f.severity), 0);
-        const escalated = escalationTasks(findings).length > 0;
         const data = {
             contentHash: hash,
             url: page.path,
             live: liveJson,
             l1Findings: findings as unknown as Prisma.InputJsonValue,
-            severity,
-            escalated,
+            severity: findings.reduce((m, f) => Math.max(m, f.severity), 0),
+            escalated: escalationTasks(findings).length > 0,
             lastCheckedAt: new Date(),
             ...stamp,
         };
-        await this.prisma.pageAudit.upsert({ where, create: { workspaceId, target: entryId, entryId, task: PAGE, ...data }, update: data });
-        await this.cache.del(this.issuesKey(workspaceId));
-        return { skipped: false, fetched: !!fetchedAt, findings, severity, escalated };
+        return { same: false as const, data, findings };
+    }
+
+    /** Re-check many pages from facts already in hand (no request), writing in batches:
+     *  unchanged rows in one update, new rows in one insert, changed rows in transactions.
+     *  `skip` rows are known unchanged and are not evaluated at all. Yields every
+     *  YIELD_EVERY pages. `each` hears the outcome of every page. */
+    private async auditMany(
+        workspaceId: string,
+        items: { page: SitePage; live: LiveFacts | null; row: Ledger | null; skip?: boolean }[],
+        c: { site: string | null; altFor: AltLookup },
+        each: (r: { skipped: boolean; escalated?: boolean } | null) => void,
+    ) {
+        const touch: string[] = []; // unchanged, nothing else to record
+        const rewrite: { id: string; data: Prisma.PageAuditUpdateInput }[] = []; // unchanged, but the page facts moved
+        const fresh: Prisma.PageAuditCreateManyInput[] = [];
+        const changed: { id: string; data: Prisma.PageAuditUpdateInput }[] = [];
+        let n = 0;
+        for (const it of items) {
+            if (++n % YIELD_EVERY === 0) await tick();
+            try {
+                if (it.skip && it.row) { touch.push(it.row.id); each({ skipped: true }); continue; }
+                const o = await this.evaluate(workspaceId, it.page, c, it.row, it.live);
+                if (o.same) {
+                    if (!Object.keys(o.stamp).length && JSON.stringify(o.liveJson) === JSON.stringify(it.row!.live ?? Prisma.DbNull)) touch.push(it.row!.id);
+                    else rewrite.push({ id: it.row!.id, data: { lastCheckedAt: new Date(), live: o.liveJson, ...o.stamp } });
+                    each({ skipped: true });
+                } else {
+                    if (it.row) changed.push({ id: it.row.id, data: o.data });
+                    else fresh.push({ workspaceId, target: it.page.id, entryId: it.page.id, task: PAGE, ...o.data } as Prisma.PageAuditCreateManyInput);
+                    each({ skipped: false, escalated: o.data.escalated });
+                }
+            } catch {
+                each(null);
+            }
+        }
+        const now = new Date();
+        for (let i = 0; i < touch.length; i += BULK_IDS) await this.prisma.pageAudit.updateMany({ where: { workspaceId, task: PAGE, id: { in: touch.slice(i, i + BULK_IDS) } }, data: { lastCheckedAt: now } });
+        for (let i = 0; i < fresh.length; i += TX_ROWS) await this.prisma.pageAudit.createMany({ data: fresh.slice(i, i + TX_ROWS), skipDuplicates: true });
+        for (const list of [rewrite, changed]) {
+            for (let i = 0; i < list.length; i += TX_ROWS) {
+                await this.prisma.$transaction(list.slice(i, i + TX_ROWS).map((r) => this.prisma.pageAudit.update({ where: { id: r.id }, data: r.data })));
+                await tick();
+            }
+        }
     }
 
     /** What a run would do, without doing it: which pages it fetches, which it
@@ -229,12 +299,12 @@ export class SeoAuditService {
         const [pages, site, rows] = await Promise.all([
             this.sitePages.pages(workspaceId),
             this.sitePages.siteUrl(workspaceId),
-            this.prisma.pageAudit.findMany({ where: { workspaceId, task: PAGE }, select: { target: true, fetchedAt: true, live: true } }),
+            this.prisma.pageAudit.findMany({ where: { workspaceId, task: PAGE }, select: { id: true, target: true, fetchedAt: true, lastCheckedAt: true, contentHash: true, live: true } }),
         ]);
-        const rowById = new Map<string, PlanRow & { live: (LiveFacts & Partial<NotChecked>) | null }>(
+        const rowById = new Map<string, PlanRow & { live: (LiveFacts & Partial<NotChecked>) | null; row: Ledger }>(
             rows.map((r) => {
                 const live = (r.live ?? null) as (LiveFacts & Partial<NotChecked>) | null;
-                return [r.target, { fetchedAt: r.fetchedAt, noindex: !!live?.noindex, notChecked: !!live?.notChecked, inferred: !!live?.inferred, live }];
+                return [r.target, { fetchedAt: r.fetchedAt, lastCheckedAt: r.lastCheckedAt, noindex: !!live?.noindex, notChecked: !!live?.notChecked, inferred: !!live?.inferred, live, row: r as Ledger }];
             }),
         );
         // The site's own change signal. One or a few requests, only when there is something to compare with.
@@ -276,7 +346,8 @@ export class SeoAuditService {
      */
     async auditWorkspace(workspaceId: string, onProgress?: (p: { done: number; total: number; notChecked: number; failed: number; waitingSeconds?: number }) => Promise<void> | void, mode: RunMode = "changed") {
         const { pages, site, rowById, actions } = await this.planFor(workspaceId, mode);
-        const [altFor, baseRate, impressions] = await Promise.all([this.altLookup(workspaceId), this.sitePages.crawlRate(workspaceId), this.seo.impressionsByPath(workspaceId).catch(() => new Map<string, number>())]);
+        const [media, baseRate, impressions] = await Promise.all([this.altRows(workspaceId), this.sitePages.crawlRate(workspaceId), this.seo.impressionsByPath(workspaceId).catch(() => new Map<string, number>())]);
+        const altFor = altLookupFrom(media);
         // A wait at the rate gate (the site asked us to slow down) gives up within a
         // second when the run is cancelled.
         const rate: Rate = { ...baseRate, stop: async () => (await this.cache.get<string>(this.ctlKey(workspaceId))) === "cancel" };
@@ -304,7 +375,7 @@ export class SeoAuditService {
         await saveRun(true);
 
         const c = { changed: 0, unchanged: 0, escalated: 0, failed: 0, fetched: 0, reused: 0, inferred: 0 };
-        const tally = (r: Awaited<ReturnType<SeoAuditService["auditEntry"]>> | null) => {
+        const tally = (r: { skipped?: boolean; escalated?: boolean } | null) => {
             if (!r) c.failed++;
             else if (r.skipped) c.unchanged++;
             else {
@@ -313,14 +384,19 @@ export class SeoAuditService {
             }
         };
 
+        // What the checks read besides the page: the site URL and the asset library's alt
+        // text. When neither moved since the last run, a page that did not change needs
+        // no recompute at all.
+        const altDigest = this.altDigest(site, media);
+        const unchangedInputs = (await this.cache.get<string>(this.altKey(workspaceId))) === altDigest;
+        const skippable = (page: SitePage) => {
+            const row = rowById.get(page.id)?.row;
+            return !!row && unchangedInputs && row.contentHash.startsWith(`${RULES_VERSION}:`) && !!row.lastCheckedAt && row.lastCheckedAt >= page.changedAt;
+        };
+
         // 1. Pages with nothing new to fetch: re-run the checks on stored facts. No
         //    requests, so these are current within seconds.
-        // ponytail: one read and one write per page; batch them if runs over ~100k pages drag.
-        for (const page of of("reuse")) {
-            const live = site ? rowById.get(page.id)?.live ?? null : null;
-            tally(await this.auditEntry(workspaceId, page.id, { page, site, altFor, rate, live }).catch(() => null));
-            c.reused++;
-        }
+        await this.auditMany(workspaceId, of("reuse").map((page) => ({ page, live: site ? rowById.get(page.id)?.live ?? null : null, row: rowById.get(page.id)?.row ?? null, skip: skippable(page) })), { site, altFor }, (r) => { tally(r); c.reused++; });
 
         // 2. Fetch, most important pages first, retrying what the site refused.
         let cancelled = false;
@@ -332,7 +408,7 @@ export class SeoAuditService {
                 // The gate sets the pace; a few in flight lets a fast site be used.
                 await mapLimit(queue, 6, async (page) => {
                     if (cancelled || (cancelled = await this.stopRequested(workspaceId))) return;
-                    const r = await this.auditEntry(workspaceId, page.id, { page, site, altFor, rate }).catch((e) => {
+                    const r = await this.auditEntry(workspaceId, page.id, { page, site, altFor, rate, existing: rowById.get(page.id)?.row ?? null }).catch((e) => {
                         // Cancelled while waiting for the site, or the fetch prefix stopped
                         // working: stop the run. Neither says anything about this page.
                         if (e instanceof Stopped || e instanceof PrefixRejected) cancelled = true;
@@ -383,17 +459,15 @@ export class SeoAuditService {
                 notChecked += await fetchAll(fetchOrder(rest, rowById, impressions));
                 continue;
             }
-            for (const page of rest) {
-                const live = inferLive(template, { ...entryMeta(page), url: absoluteUrl(site!, page.path) }, { size: sample.length, total: sample.length + rest.length });
-                tally(await this.auditEntry(workspaceId, page.id, { page, site, altFor, rate, live }).catch(() => null));
-                c.inferred++;
-            }
+            await this.auditMany(workspaceId, rest.map((page) => ({ page, live: inferLive(template, { ...entryMeta(page), url: absoluteUrl(site!, page.path) }, { size: sample.length, total: sample.length + rest.length }), row: rowById.get(page.id)?.row ?? null })), { site, altFor }, (r) => { tally(r); c.inferred++; });
         }
 
         await onProgress?.({ done, total, notChecked, failed: c.failed });
+        await this.cache.set(this.altKey(workspaceId), altDigest, 30 * 24 * 3600);
         await this.cache.del(this.runKey(workspaceId));
         await this.cache.del(this.ctlKey(workspaceId));
-        await this.cache.del(this.issuesKey(workspaceId));
+        // One build of the issue set for the whole run, in the job and off the request path.
+        await this.ensureBuild(workspaceId);
         toFetch = [];
         if (rejected) throw new PrefixRejected();
         return { scanned: pages.length, checked: c.changed + c.unchanged, ...c, notChecked, cancelled, escalatedTypes, mode, live: !!site, rps: site ? this.seo.currentRate(site, rate) : null };
@@ -404,8 +478,9 @@ export class SeoAuditService {
     async markChanged(workspaceId: string, urls: string[]): Promise<number> {
         const paths = toPaths(urls);
         if (!paths.length) return 0;
-        const r = await this.prisma.pageAudit.updateMany({ where: { workspaceId, task: PAGE, url: { in: [...paths, ...paths.map((p) => `${p}/`)] } }, data: { fetchedAt: null } });
-        await this.cache.del(this.issuesKey(workspaceId));
+        // An inferred row has no fetch time to clear, so its check time goes back to the epoch too.
+        const r = await this.prisma.pageAudit.updateMany({ where: { workspaceId, task: PAGE, url: { in: [...paths, ...paths.map((p) => `${p}/`)] } }, data: { fetchedAt: null, lastCheckedAt: new Date(0) } });
+        await this.markStale(workspaceId);
         return r.count;
     }
 
@@ -429,6 +504,7 @@ export class SeoAuditService {
             const r = await this.auditEntry(workspaceId, page.id, { page, site, altFor, rate }).catch(() => null);
             if (r && !("notChecked" in r && r.notChecked)) n++;
         }
+        if (n) await this.markStale(workspaceId);
         return n;
     }
 
@@ -446,6 +522,7 @@ export class SeoAuditService {
             for (const page of pages) await this.auditEntry(ws, page.id, { page, site, altFor, live: site ? liveById.get(page.id) ?? null : null }).catch(() => null);
             // Entries that are no longer pages have nothing to refresh.
             await this.prisma.pageAudit.deleteMany({ where: { workspaceId: ws, task: PAGE, target: { in: list.map((r) => r.target).filter((id) => !found.has(id)) } } });
+            await this.markStale(ws);
         }
         return rows.length;
     }
@@ -465,10 +542,12 @@ export class SeoAuditService {
             const entries = await this.prisma.contentEntry.findMany({ where: { id: { in: ids } }, select: { id: true, title: true } });
             for (const e of entries) titles.set(e.id, e.title ?? "Untitled");
         }
-        return rows.map((r) => {
+        const out = [];
+        for (const r of rows) {
+            if (out.length % YIELD_EVERY === YIELD_EVERY - 1) await tick();
             const findings = (r.l1Findings as unknown as Finding[]) ?? [];
             const rendered = findings.map(renderFinding).filter((x): x is RenderedFinding => !!x);
-            return {
+            out.push({
                 entryId: r.entryId,
                 // The page's real site path, stored by the audit (entryPath).
                 url: r.url,
@@ -483,18 +562,63 @@ export class SeoAuditService {
                 fetchedAt: r.fetchedAt,
                 inferred: ((r.live ?? null) as LiveFacts | null)?.inferred ?? null,
                 findings: rendered,
-            };
-        });
+            });
+        }
+        return out;
     }
 
-    /** The unified, grouped issue set the AI Optimizer (and Dashboard) render.
-     *  Page-scope findings come from the L1 ledger; site-scope findings (AI readiness,
-     *  FAQ/Org schema, cannibalization, internal links, Core Web Vitals, Search Console)
-     *  are composed on read from the existing deterministic services. */
+    /** The unified, grouped issue set the AI Optimizer (and Dashboard) render, read
+     *  from a snapshot built once per audit run (and after a change) in the background:
+     *  a request never builds it. Page-scope findings come from the L1 ledger; site-scope
+     *  findings (AI readiness, FAQ/Org schema, cannibalization, internal links, Core Web
+     *  Vitals, Search Console) are composed by the build from the deterministic services.
+     *  With no snapshot yet it answers `building: true` and starts the one build; a stale
+     *  snapshot is served as it is, flagged `stale`, while its replacement builds. The
+     *  live run state is laid over it on every read. */
     async issues(workspaceId: string) {
-        // Composed from every audited page, so cache it briefly; a re-audit or a
-        // dismissed finding clears it.
-        return this.cache.wrap(this.issuesKey(workspaceId), 120, () => this.buildIssueSet(workspaceId));
+        const snap = await this.cache.get<Snapshot>(this.snapKey(workspaceId));
+        const run = await this.runState(workspaceId);
+        if (!snap) {
+            void this.ensureBuild(workspaceId);
+            return { ...buildIssues([], [], null), building: true as const, stale: undefined, run };
+        }
+        const stale = ((await this.cache.get<number>(this.staleKey(workspaceId))) ?? 0) > snap.builtAt;
+        if (stale) void this.ensureBuild(workspaceId);
+        return { ...snap.result, building: undefined, stale: stale || undefined, run };
+    }
+
+    /** Like issues(), but waits for a snapshot to exist (jobs that act on the issue set). */
+    async issuesReady(workspaceId: string) {
+        for (let i = 0; i < 3; i++) {
+            const r = await this.issues(workspaceId);
+            if (!r.building) return r;
+            await (this.builds.get(workspaceId) ?? tick());
+        }
+        throw new Error("The issue set could not be built.");
+    }
+
+    /** A change that invalidates the issue set (an ignore, an applied fix, a re-audited page). */
+    async markStale(workspaceId: string) {
+        await this.cache.set(this.staleKey(workspaceId), Date.now(), SNAPSHOT_TTL);
+    }
+
+    private readonly builds = new Map<string, Promise<void>>();
+    /** Build and store the snapshot, once: while a build for the workspace is running every
+     *  caller gets that same promise. Within this process; ponytail: one API instance, a
+     *  Redis lock would make it cross-instance. */
+    ensureBuild(workspaceId: string): Promise<void> {
+        const running = this.builds.get(workspaceId);
+        if (running) return running;
+        const p = (async () => {
+            await tick();
+            const builtAt = Date.now(); // a change while it builds leaves it stale
+            const result = await this.buildIssueSet(workspaceId);
+            await this.cache.set(this.snapKey(workspaceId), { builtAt, result } satisfies Snapshot, SNAPSHOT_TTL);
+        })()
+            .catch((e: unknown) => this.logger.warn(`Issue set build failed for ${workspaceId}: ${e instanceof Error ? e.message : String(e)}`))
+            .finally(() => this.builds.delete(workspaceId));
+        this.builds.set(workspaceId, p);
+        return p;
     }
 
     private async buildIssueSet(workspaceId: string) {
@@ -517,10 +641,8 @@ export class SeoAuditService {
         const impressions = await this.seo.impressionsByPath(workspaceId).catch(() => new Map<string, number>());
         const signals = { sitemap: new Set<string>(crawl.sitemapPaths ?? []), nav: new Set<string>(crawl.navPaths ?? []), impressions };
 
-        // While an audit runs, only rows it has already re-checked are shown; the
-        // rest are from the previous audit and would read as current.
-        const run = await this.runState(workspaceId);
-        const fresh = run ? rows.filter((r) => r.lastCheckedAt.toISOString() >= run.startedAt) : rows;
+        // The snapshot covers every row; the run state in progress is laid over it on read.
+        const fresh = rows;
 
         // Findings the user permanently dismissed: "CODE" (whole issue) or "CODE:entryId" (one page).
         const ignored = new Set(ws?.ignoredFindings ?? []);
@@ -529,14 +651,16 @@ export class SeoAuditService {
         // schema, cannibalization, duplicates) and counted separately. Its noindex is
         // only raised when the site contradicts it and the type does not intend it.
         const noindexed = new Set<string>();
-        const pageRows: PageRow[] = fresh.map((r) => {
+        const pageRows: PageRow[] = [];
+        for (const r of fresh) {
+            if (pageRows.length % 200 === 199) await tick();
             let findings = r.notChecked ? [] : r.findings;
             if (r.entryId && findings.some((f) => f.code === "TECH_NOINDEX")) {
                 noindexed.add(r.entryId);
                 const intended = pageById.get(r.entryId)?.noindexIntended;
                 findings = noindexFindings(findings, intended ? null : rankSignal(r.url, signals));
             }
-            return {
+            pageRows.push({
                 entryId: r.entryId,
                 url: r.url,
                 title: r.title,
@@ -546,8 +670,8 @@ export class SeoAuditService {
                 // Internal linking is opportunity-driven and computed below. Drop ignored findings.
                 // "No structured data" stays: it means the page has no JSON-LD at all.
                 findings: findings.filter((f) => !ignored.has(f.code) && !ignored.has(`${f.code}:${r.entryId}`)),
-            };
-        });
+            });
+        }
         const indexable = published.filter((p) => !noindexed.has(p.id));
         const noindexedPaths = new Set(published.filter((p) => noindexed.has(p.id)).map((p) => p.path));
 
@@ -578,15 +702,17 @@ export class SeoAuditService {
         // --- indexable pages (schema, cannibalization, duplicate detection): all of
         // them; not a 300-entry sample of every type ---
         const liveById = new Map(rows.map((r) => [r.entryId, r.live]));
-        const entryMeta = indexable.map((e) => {
+        const entryMeta: { id: string; title: string; focusKeyword: string; url: string; text: string; metaTitle: string; metaDescription: string }[] = [];
+        for (const e of indexable) {
+            if (entryMeta.length % YIELD_EVERY === YIELD_EVERY - 1) await tick();
             const d = e.data;
             const title = e.title;
             const fk = typeof d.focusKeyword === "string" ? d.focusKeyword.trim().toLowerCase() : "";
             const input = entryToPageInput({ id: e.id, slug: e.slug, data: d });
             const live = liveById.get(e.id);
             const ok = live?.status === 200;
-            return { id: e.id, title, focusKeyword: fk, url: e.path, text: input.bodyText ?? "", metaTitle: ok ? live.title : input.metaTitle ?? "", metaDescription: ok ? live.description : input.metaDescription ?? "" };
-        });
+            entryMeta.push({ id: e.id, title, focusKeyword: fk, url: e.path, text: input.bodyText ?? "", metaTitle: ok ? live.title : input.metaTitle ?? "", metaDescription: ok ? live.description : input.metaDescription ?? "" });
+        }
 
         // --- similarity clusters (the workspace's rules over these pages): location
         // variants by design. Their pages get one cluster finding below, and are never
@@ -632,7 +758,9 @@ export class SeoAuditService {
         };
         const textById = new Map(entryMeta.map((e) => [e.id, e.text.toLowerCase()]));
         const schemaPages: Record<"article" | "faq" | "org" | "service", IssuePage[]> = { article: [], faq: [], org: [], service: [] };
+        let seen = 0;
         for (const e of indexable) {
+            if (++seen % 500 === 0) await tick();
             const d = e.data;
             const slug = (e.slug ?? "").toLowerCase();
             const url = e.path;
@@ -662,6 +790,18 @@ export class SeoAuditService {
         if (schemaPages.org.length) push(this.siteFinding("SCHEMA_ORG_MISSING", { count: schemaPages.org.length, pages: schemaPages.org }));
         if (schemaPages.service.length) push(this.siteFinding("SCHEMA_SERVICE_MISSING", { count: schemaPages.service.length, pages: schemaPages.service }));
 
+        // --- the two heavy pure pieces (title clusters, duplicate bodies) run in a worker
+        // thread while this thread carries on; the duplicate check compares the most-seen
+        // pages (Search Console impressions), else the newest ---
+        const by: Coverage["by"] = impressions.size ? "impressions" : "recency";
+        const metaById0 = new Map(entryMeta.map((e) => [e.id, e]));
+        const dupSet = rankPages(indexable, impressions).slice(0, DUPLICATES_CAP).map((p) => metaById0.get(p.id)!);
+        const heavy = await runHeavy({
+            titles: entryMeta.map((e) => ({ id: e.id, title: e.title, url: e.url ?? undefined, mask: maskOf.get(e.id), groups: groupsOf.get(e.id) })),
+            dups: dupSet.map((e) => ({ id: e.id, title: e.title, url: e.url ?? undefined, text: e.text })),
+            inCluster: [...inCluster],
+        });
+
         // --- cannibalization: GSC query conflicts AND content (2+ pages, same topic) ---
         // Emit one IssuePage per COMPETING PAGE, tagged with `group` = the keyword,
         // so the fix modal can group conflicts and act on each page.
@@ -684,16 +824,16 @@ export class SeoAuditService {
         const seenKw = new Set<string>();
         const byKw = new Map<string, typeof entryMeta>();
         // Keywords compare without template tokens and place names.
-        for (const e of entryMeta) { const kw = unmasked(e.focusKeyword, maskOf.get(e.id)).join(" "); if (!kw) continue; const a = byKw.get(kw) ?? []; a.push(e); byKw.set(kw, a); }
+        for (const e of entryMeta) { if (byKw.size % 500 === 499) await tick(); const kw = unmasked(e.focusKeyword, maskOf.get(e.id)).join(" "); if (!kw) continue; const a = byKw.get(kw) ?? []; a.push(e); byKw.set(kw, a); }
         for (const [kw, grp] of byKw) {
             if (grp.length < 2 || sameCluster(grp.map((g) => g.id))) continue;
             seenKw.add(kw);
             addConflict(kw, grp.map((g) => ({ id: g.id, url: g.url, title: g.title })));
         }
         // Fall back to title-overlap when no focus keyword is set.
-        for (const c of clusterSimilarTitles(entryMeta.map((e) => ({ id: e.id, title: e.title, url: e.url ?? undefined, mask: maskOf.get(e.id), groups: groupsOf.get(e.id) })))) {
+        for (const c of heavy.clusters) {
             if (seenKw.has(c.keyword)) continue;
-            addConflict(c.keyword, c.pages.map((p) => ({ id: p.id, url: p.url ?? null, title: p.title })));
+            addConflict(c.keyword, c.ids.map((id) => { const e = metaById0.get(id)!; return { id, url: e.url ?? null, title: e.title }; }));
         }
         if (cannPages.length) push(this.siteFinding("CANNIBALIZATION", { values: { kw: `${cannConflicts.size} conflict${cannConflicts.size === 1 ? "" : "s"}` }, count: cannConflicts.size, pages: cannPages }));
 
@@ -766,9 +906,6 @@ export class SeoAuditService {
         // large sites need it. The pages compared are the most-seen ones (Search
         // Console impressions), else the newest, and the result carries how many of
         // the total were covered so a partial check never reads as "no duplicates".
-        const by: Coverage["by"] = impressions.size ? "impressions" : "recency";
-        const metaById0 = new Map(entryMeta.map((e) => [e.id, e]));
-        const dupSet = rankPages(indexable, impressions).slice(0, DUPLICATES_CAP).map((p) => metaById0.get(p.id)!);
         const coverage = {
             duplicates: { checked: dupSet.length, total: indexable.length, capped: dupSet.length < indexable.length, by },
             links: { checked: links.pages ?? 0, total: (links as { total?: number }).total ?? links.pages ?? 0, capped: (links.pages ?? 0) < ((links as { total?: number }).total ?? 0), by },
@@ -784,7 +921,7 @@ export class SeoAuditService {
             };
         });
         if (clusterPages.length) push(this.siteFinding("SIMILARITY_CLUSTER", { values: { kw: `Pages in ${clusterPages.length} cluster${clusterPages.length === 1 ? "" : "s"}` }, count: clusterPages.length, pages: clusterPages }));
-        const dups = closestDuplicates(dupSet.map((e) => ({ id: e.id, title: e.title, url: e.url ?? undefined, text: e.text })), inCluster);
+        const dups = heavy.dups;
         if (dups.length) {
             const pages: IssuePage[] = dups.map((d) => ({
                 id: d.id, url: d.url ?? null, title: d.title,
@@ -831,7 +968,6 @@ export class SeoAuditService {
         result.nonPageTypes = await this.sitePages.nonPageTypes(workspaceId);
         // Informational, outside the issue total and the score.
         result.counts.noindexed = noindexed.size;
-        result.run = run;
         // How fresh the picture is: the oldest live check, pages never fetched, and
         // how each sampled type was verified.
         const typeName = new Map((await this.sitePages.pageTypes(workspaceId)).map((t) => [t.id, t.name]));
@@ -888,7 +1024,8 @@ export class SeoAuditService {
         const set = new Set(ws?.ignoredFindings ?? []);
         if (ignore) set.add(key); else set.delete(key);
         await this.prisma.workspace.update({ where: { id: workspaceId }, data: { ignoredFindings: [...set] } });
-        await this.cache.del(this.issuesKey(workspaceId));
+        await this.markStale(workspaceId);
+        void this.ensureBuild(workspaceId);
         return { ignored: [...set] };
     }
 
