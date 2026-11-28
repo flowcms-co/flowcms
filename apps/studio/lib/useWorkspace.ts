@@ -36,6 +36,8 @@ export type Workspace = {
 };
 
 let cache: Workspace | null = null;
+// One request shared by every component that mounts before the first answer arrives.
+let inflight: Promise<Workspace> | null = null;
 
 /** Common locale codes → friendly names for labels. */
 export const LOCALE_NAMES: Record<string, string> = {
@@ -54,7 +56,8 @@ export function useWorkspace() {
 
     useEffect(() => {
         if (cache || status !== "authenticated") return;
-        api<Workspace>("/workspace")
+        inflight ??= api<Workspace>("/workspace").finally(() => { inflight = null; });
+        inflight
             .then((w) => {
                 cache = w;
                 setWs(w);
@@ -68,4 +71,5 @@ export function useWorkspace() {
 /** Invalidate the cache after editing workspace settings. */
 export function clearWorkspaceCache() {
     cache = null;
+    inflight = null;
 }

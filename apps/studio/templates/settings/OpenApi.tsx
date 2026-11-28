@@ -49,13 +49,13 @@ const AGENT: Endpoint[] = [
 const MethodRow = ({ e }: { e: Endpoint }) => (
     <div className="flex items-center gap-4 px-5 py-3.5 border-b border-grey-light last:border-b-0 dark:border-grey-light/10">
         <span className="inline-flex w-16 justify-center px-2 py-1 rounded-md text-[0.6875rem] font-bold shrink-0" style={{ backgroundColor: `${methodColor[e.method]}1a`, color: methodColor[e.method] }}>{e.method}</span>
-        <code className="font-mono text-body-sm text-black dark:text-white">{e.path}</code>
+        <code className="min-w-0 break-all font-mono text-body-sm text-black dark:text-white">{e.path}</code>
         <span className="ml-auto hidden text-caption-2 text-grey sm:block">{e.desc}</span>
     </div>
 );
 
 const Code = ({ children }: { children: string }) => (
-    <pre className="overflow-x-auto rounded-2xl bg-ink px-4 py-3 text-caption-1 leading-relaxed text-white/90 dark:bg-dark-2">{children}</pre>
+    <pre className="max-w-full overflow-x-auto rounded-2xl bg-ink px-4 py-3 text-caption-1 leading-relaxed text-white/90 dark:bg-dark-2">{children}</pre>
 );
 
 /**
@@ -66,7 +66,7 @@ const Code = ({ children }: { children: string }) => (
 const OpenApi = () => {
     const displayBase = useDisplayBase();
     return (
-    <div className="flex flex-col gap-6">
+    <div className="flex min-w-0 flex-col gap-6">
         <ConnectQuickstart />
 
         {/* Base + auth */}
@@ -77,7 +77,7 @@ const OpenApi = () => {
                     <code className="font-mono text-body-sm text-grey">{displayBase}</code>
                     <p className="mt-1 text-caption-2 text-grey">This is your Flow CMS address: wherever this admin is hosted (e.g. <code className="font-mono">https://cms.yoursite.com/api</code>). Swap it into the examples below.</p>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                     <Link href="/settings/developers?tab=api-keys" className="btn-secondary"><Icon className="w-5 h-5 fill-primary dark:fill-lilac" name="key" />Manage tokens</Link>
                     <a href={`${API_BASE}/graphql`} target="_blank" rel="noreferrer" className="btn-primary"><Icon className="w-5 h-5 fill-white" name="external" />GraphQL playground</a>
                 </div>
