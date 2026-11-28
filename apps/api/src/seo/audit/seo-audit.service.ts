@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@flowcms/db";
 import { PrismaService } from "../../prisma/prisma.service";
 import { MODEL_REGISTRY, type ModelId } from "../../ai/model-tiers";
@@ -55,6 +55,7 @@ const notCheckedOf = (status: number): NotChecked => ({ status, notChecked: stat
 
 @Injectable()
 export class SeoAuditService {
+    private readonly logger = new Logger("SeoAudit");
     constructor(
         private readonly prisma: PrismaService,
         private readonly seo: SeoService,
@@ -589,7 +590,11 @@ export class SeoAuditService {
         // --- similarity clusters (the workspace's rules over these pages): location
         // variants by design. Their pages get one cluster finding below, and are never
         // a cannibalization pair of each other ---
-        const clusters: AuditCluster[] = await this.similarity.forAudit(workspaceId, indexable).catch(() => []);
+        const clusters: AuditCluster[] = await this.similarity.forAudit(workspaceId, indexable).catch((e: unknown) => {
+            // Degrade to per-page duplicate checks, but leave a trace of why.
+            this.logger.warn(`Similarity clusters unavailable for ${workspaceId}: ${e instanceof Error ? e.message : String(e)}`);
+            return [];
+        });
         const hubOf = (c: AuditCluster) => (c.hubId ? pageById.get(c.hubId) : undefined);
         const groupsOf = new Map<string, string[]>();
         const maskOf = new Map<string, string[]>();
