@@ -72,3 +72,4 @@ apps/api/storage/
 # locally but never committed — the rasterized .webp (~50 KB each) are the shipped
 # assets. Remove this line when flat layered vector art replaces the traces.
 apps/studio/public/illustrations/*.svg
+!docs/SIMILARITY-AND-LINK-ASSIST.md
