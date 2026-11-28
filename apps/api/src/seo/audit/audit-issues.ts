@@ -48,6 +48,8 @@ export interface IssuePage {
     recommendedLen?: number;
     /** Schema: which schema type this page should get. */
     schemaType?: string;
+    /** Schema/FAQ: the live page already builds this markup itself, so the AI fix is not offered for it. */
+    instructionsOnly?: boolean;
     /** Internal links: how many inbound links are suggested + the source pages. */
     suggested?: number;
     sources?: string[];

@@ -1,3 +1,4 @@
+import { LicenseService } from "../../license/license.service";
 import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@flowcms/db";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -64,6 +65,7 @@ export class SeoAuditService {
         private readonly cache: CacheService,
         private readonly entries: ContentEntriesService,
         private readonly similarity: SimilarityService,
+        private readonly license: LicenseService,
     ) {}
 
     private issuesKey(workspaceId: string) { return `seo:issues:${workspaceId}`; }
@@ -502,7 +504,7 @@ export class SeoAuditService {
             this.seo.crawl(workspaceId).catch(() => ({ hasData: false }) as Awaited<ReturnType<SeoService["crawl"]>>),
             this.seo.vitals(workspaceId).catch(() => ({ hasData: false }) as Awaited<ReturnType<SeoService["vitals"]>>),
             this.seo.cannibalization(workspaceId).catch(() => ({ hasData: false }) as Awaited<ReturnType<SeoService["cannibalization"]>>),
-            this.seo.internalLinks(workspaceId).catch(() => ({ opportunities: [], orphans: [], unchecked: 0, pages: 0, total: 0, hidden: [], siteUrl: null, scannedAt: "" }) as Awaited<ReturnType<SeoService["internalLinks"]>>),
+            this.license.has("link_assist").then((on) => this.seo.internalLinks(workspaceId, on)).catch(() => ({ opportunities: [], orphans: [], unchecked: 0, pages: 0, total: 0, hidden: [], siteUrl: null, scannedAt: "" }) as Awaited<ReturnType<SeoService["internalLinks"]>>),
             this.seo.summary(workspaceId).catch(() => ({ hasData: false }) as Awaited<ReturnType<SeoService["summary"]>>),
             this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { jsonLdOrg: true, ignoredFindings: true } }),
         ]);
@@ -794,15 +796,32 @@ export class SeoAuditService {
 
         const result = buildIssues(pageRows, site, score.score ?? null);
         result.coverage = coverage;
-        // A site that renders its own JSON-LD does not print the entry's `jsonLd` field, so the AI
-        // schema/FAQ fix (which writes only that field) would do nothing or contradict the real FAQs.
-        if (siteUrl && (crawl.jsonLdRows ?? []).some((r: { type?: string }) => r.type && r.type !== "—")) {
+        // A site that renders its own JSON-LD does not print the entry's `jsonLd` field, so the AI schema/FAQ fix
+        // (which writes only that field) would do nothing or contradict the real markup. That holds per page: only a
+        // page whose crawled JSON-LD already has the type becomes instructions; every other page keeps the AI fix.
+        if (siteUrl) {
+            const norm = (u: string) => (u.replace(/[?#].*$/, "").replace(/(.)\/+$/, "$1") || "/").toLowerCase();
+            const crawledTypes = new Map<string, Set<string>>();
+            for (const r of (crawl.jsonLdRows ?? []) as { path?: string; type?: string }[]) {
+                if (r.path && r.type && r.type !== "—") crawledTypes.set(norm(r.path), new Set(r.type.split(" + ").map((t) => t.trim().toLowerCase())));
+            }
             for (const g of result.groups) {
                 if (g.fix !== "schema" && g.fix !== "faq") continue;
-                g.fix = "instructions";
-                g.ai = "none";
-                g.fixHint = "Your site builds this; edit the page's FAQ fields";
-                g.explanation = `${g.explanation} Your site builds its own structured data, so a JSON-LD block saved here would not be rendered. Edit the page's own fields instead.`;
+                for (const p of g.pages) {
+                    const have = p.url ? crawledTypes.get(norm(p.url)) : undefined;
+                    if (!have) continue;
+                    const want = g.fix === "faq" ? "faqpage" : (p.schemaType ?? "").toLowerCase();
+                    // A schema type we cannot name falls back to "the page already builds some structured data".
+                    if (want ? have.has(want) || (want === "faq" && have.has("faqpage")) : true) p.instructionsOnly = true;
+                }
+                if (g.pages.length && g.pages.every((p) => p.instructionsOnly)) {
+                    g.fix = "instructions";
+                    g.ai = "none";
+                    g.fixHint = "Your site builds this; edit the page's FAQ fields";
+                    g.explanation = `${g.explanation} Your site builds its own structured data, so a JSON-LD block saved here would not be rendered. Edit the page's own fields instead.`;
+                } else if (g.pages.some((p) => p.instructionsOnly)) {
+                    g.explanation = `${g.explanation} Pages marked "edit by hand" already build this markup on your site; the AI fix applies to the rest.`;
+                }
             }
         }
         for (const g of result.groups) {
