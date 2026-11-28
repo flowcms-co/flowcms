@@ -37,6 +37,8 @@ type IssuePage = {
     current?: string; currentLen?: number; recommended?: string; recommendedLen?: number;
     schemaType?: string; suggested?: number; sources?: string[]; reason?: string;
     fetchedAt?: string | null; inferred?: boolean;
+    /** The site already renders this markup: edit the page by hand, never send it to the AI fix. */
+    instructionsOnly?: boolean;
 };
 type IssueGroup = {
     key: string;
@@ -397,10 +399,10 @@ const Optimizer = () => {
     // Category-level "Fix all with AI": enqueue a background batch-fix job for every
     // in-place-fixable group in the category (reuses the existing job pipeline; each
     // shows in the bottom toast). No new behaviour, just composed across sub-issues.
-    const categoryCanFix = (groups: IssueGroup[]) => groups.some((g) => inPlace(g) && g.pages.some((p) => p.id));
+    const categoryCanFix = (groups: IssueGroup[]) => groups.some((g) => inPlace(g) && g.pages.some((p) => p.id && !p.instructionsOnly));
     const categoryFixAll = async (groups: IssueGroup[]) => {
         for (const g of groups) {
-            const pages = g.pages.filter((p) => p.id);
+            const pages = g.pages.filter((p) => p.id && !p.instructionsOnly);
             if (!inPlace(g) || pages.length === 0) continue;
             await enqueue(
                 "/seo/scan/jobs/batch-fix",
