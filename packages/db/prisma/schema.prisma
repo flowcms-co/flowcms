@@ -87,6 +87,8 @@ model Workspace {
   plugins         Plugin[]
   pageTemplates   PageTemplate[]
   elementTemplates ElementTemplate[]
+  similarityRules  SimilarityRule[]
+  similarityReports SimilarityReport[]
   pageAudits      PageAudit[]
   aiQuotaDaily    AiQuotaDaily[]
   jobs            Job[]
@@ -938,4 +940,38 @@ model ElementTemplate {
 
   @@unique([workspaceId, name])
   @@index([workspaceId])
+}
+
+/// A group of pages scored against each other for repeated text (see the similarity
+/// meter). One rule per cluster family: a content type, grouped by a reference field.
+/// No bands = rank only, no colours.
+model SimilarityRule {
+  id               String    @id @default(cuid())
+  workspaceId      String
+  workspace        Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  key              String
+  contentTypeApiId String
+  groupByField     String    @default("") // a Reference field; empty groups by the first path segment
+  hubField         String? // the reference the pages hang off, usually the same as groupByField
+  pathPrefix       String?
+  maskFields       String[] // dotted paths, e.g. "city.cityName" or a plain "nearbyAreas"
+  excludeFields    String[] // top-level fields left out of the scored text
+  includeDrafts    Boolean   @default(true)
+  bands            Json?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@unique([workspaceId, key])
+}
+
+/// One scan's result for one rule. The last 12 per rule are kept.
+model SimilarityReport {
+  id          String    @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  ruleKey     String
+  createdAt   DateTime  @default(now())
+  result      Json
+
+  @@index([workspaceId, ruleKey, createdAt])
 }
