@@ -6,7 +6,7 @@ import UpgradeLock from "@/components/ui/UpgradeLock";
 import { usePlan } from "@/components/providers/LicenseProvider";
 import { api, ApiError } from "@/lib/api";
 
-type Settings = { enabled: boolean; maxLinks: number; neverIds: string[]; neverPaths: string[] };
+type Settings = { enabled: boolean; maxLinks: number; neverIds: string[]; neverPaths: string[]; weeklyEmail?: boolean };
 
 /**
  * Settings → Integrations → Analytics & Search → Link Assist (Enterprise `link_assist`): on or off, how many
@@ -35,7 +35,7 @@ const LinkAssistCard = () => {
         setMsg(null);
         const neverPaths = paths.split(/[\n,]/).map((p) => p.trim()).filter(Boolean);
         try {
-            const saved = await api<Settings>("/seo/link-assist/settings", { method: "PUT", body: JSON.stringify({ ...cfg, neverPaths }) });
+            const saved = await api<Settings>("/seo/link-assist/settings", { method: "PUT", body: JSON.stringify({ enabled: cfg.enabled, maxLinks: cfg.maxLinks, neverIds: cfg.neverIds, neverPaths, weeklyEmail: cfg.weeklyEmail !== false }) });
             setCfg(saved);
             setPaths(saved.neverPaths.join("\n"));
             setMsg({ ok: true, text: "Saved" });
@@ -52,7 +52,7 @@ const LinkAssistCard = () => {
             title="Link Assist settings"
             description="Turn link suggestions while typing on or off, set how many links a page is offered, and list the pages that are never linked to."
             icon="document"
-            includes={["Link Assist while typing in the editor", "Most links offered per page", "A never-link list, by path", "Bulk apply in Internal links"]}
+            includes={["Link Assist while typing in the editor", "A weekly email of link opportunities", "Most links offered per page", "A never-link list, by path", "Bulk apply in Internal links"]}
         >
             <Card>
                 <h2 className="mb-1 text-h5 text-black dark:text-white">Link Assist</h2>
@@ -63,6 +63,10 @@ const LinkAssistCard = () => {
                         <label className="flex items-center gap-2 text-body-sm text-black dark:text-white">
                             <input type="checkbox" checked={cfg.enabled} onChange={(e) => setCfg({ ...cfg, enabled: e.target.checked })} />
                             Suggest links while typing
+                        </label>
+                        <label className="flex items-center gap-2 text-body-sm text-black dark:text-white">
+                            <input type="checkbox" checked={cfg.weeklyEmail !== false} onChange={(e) => setCfg({ ...cfg, weeklyEmail: e.target.checked })} />
+                            Weekly email of link opportunities
                         </label>
                         <label className="flex max-w-xs flex-col gap-1.5">
                             <span className="text-caption-1 text-grey">Most suggested links per page</span>

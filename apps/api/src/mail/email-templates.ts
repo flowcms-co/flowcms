@@ -188,7 +188,26 @@ export const DEFAULT_TEMPLATES: Record<string, { name: string; subject: string; 
                 button("Open notifications", "{{link}}"),
         }),
     },
+    link_opportunities: {
+        name: "Weekly link opportunities",
+        subject: "{{count}} internal link{{plural}} to review on {{workspace}}",
+        html: layout({
+            preheader: "Pages that name another page without linking to it.",
+            illustration: "ill-digest.jpg",
+            headline: "{{count}} internal link{{plural}} to review",
+            content:
+                text("Hi {{name}}, these pages on <b>{{workspace}}</b> mention another page without linking to it:") +
+                panel(`<div class="body-txt" style="font-size:14px;line-height:1.6;color:${BODY};word-break:break-word;overflow-wrap:break-word;">{{rows}}</div>`) +
+                text("{{more}}") +
+                button("Review and apply", "{{studioUrl}}/seo/internal-links?from=digest") +
+                muted("Applying a link saves a draft. Nothing goes live until you publish the page from the editor."),
+        }),
+    },
 };
+
+/** Fills `{{name}}` tokens; a missing value renders as nothing. Values are inserted as given, so callers escape them. */
+export const renderTemplate = (tpl: string, vars: Record<string, string>) =>
+    tpl.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, k: string) => vars[k] ?? "");
 
 /** The SMTP test email, in the same design (so a test also previews the look). */
 export const testEmailHtml = (): string =>

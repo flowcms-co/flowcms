@@ -63,7 +63,13 @@ class ApplyLinksDto {
     @IsArray() @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => BulkLink) links!: BulkLink[];
 }
 
+class DismissLinkDto {
+    @IsString() sourceId!: string;
+    @IsString() targetId!: string;
+}
+
 class LinkSettingsDto {
+    @IsOptional() @IsBoolean() weeklyEmail?: boolean;
     @IsBoolean() enabled!: boolean;
     @IsInt() @Min(1) @Max(MAX_LINKS_LIMIT) maxLinks!: number;
     @IsArray() @ArrayMaxSize(500) @IsString({ each: true }) neverIds!: string[];
@@ -159,6 +165,23 @@ export class SeoController {
     @RequirePermissions(PERMISSIONS.CONTENT_UPDATE)
     applyInternalLinks(@CurrentUser() user: AuthUser, @Body() dto: ApplyLinksDto) {
         return this.seo.applyInternalLinks(user.workspaceId, user.id, dto);
+    }
+
+    /** Never offer this link again, in the page, the finder or the weekly email (Enterprise `link_assist`). */
+    @Post("internal-links/dismiss")
+    @UseGuards(FeatureGuard)
+    @RequireFeature("link_assist")
+    @RequirePermissions(PERMISSIONS.SEO_MANAGE)
+    dismissLink(@CurrentUser() user: AuthUser, @Body() dto: DismissLinkDto) {
+        return this.seo.dismissLink(user.workspaceId, dto.sourceId, dto.targetId);
+    }
+
+    @Post("internal-links/restore")
+    @UseGuards(FeatureGuard)
+    @RequireFeature("link_assist")
+    @RequirePermissions(PERMISSIONS.SEO_MANAGE)
+    restoreLink(@CurrentUser() user: AuthUser, @Body() dto: DismissLinkDto) {
+        return this.seo.restoreLink(user.workspaceId, dto.sourceId, dto.targetId);
     }
 
     @Get("audit")

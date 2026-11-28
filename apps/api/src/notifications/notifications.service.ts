@@ -37,13 +37,13 @@ export class NotificationsService {
     }
 
     /** Create the same notification for several users (deduped). */
-    async createMany(workspaceId: string, userIds: (string | null | undefined)[], n: NotificationInput) {
+    async createMany(workspaceId: string, userIds: (string | null | undefined)[], n: NotificationInput, opts: { email?: boolean } = {}) {
         const ids = [...new Set(userIds.filter(Boolean) as string[])];
         if (ids.length === 0) return { count: 0 };
         await this.prisma.notification.createMany({ data: ids.map((userId) => ({ workspaceId, userId, ...n })) });
         for (const userId of ids) {
             void this.pushRealtime(workspaceId, userId);
-            void this.emailAlert(workspaceId, userId, n).catch(() => {});
+            if (opts.email !== false) void this.emailAlert(workspaceId, userId, n).catch(() => {});
         }
         return { count: ids.length };
     }

@@ -14,7 +14,7 @@ import { findLinkOpportunities, linkedPaths } from "./link-opportunities";
 import { entitySignals, isListingPath, ldNodes, readiness, spreadByType, type LdNode } from "./readiness";
 import { linkMany, type LinkRequest } from "./link-edit";
 import { buildLinkTargets, type LinkTarget } from "./link-targets";
-import { neverOf, parseLinkSettings, type LinkSettings } from "./link-settings";
+import { dismissKey, neverOf, parseLinkSettings, withDismissed, type LinkSettings } from "./link-settings";
 import { HostGate, DEFAULT_RATE, fetchTarget, politeRequest, rateLimitOf, realUrl, retryAfterMs, type Rate, type RateLimit } from "./polite";
 import { navHrefs, rankSignal, toPaths } from "./audit/indexing";
 
@@ -104,8 +104,36 @@ export class SeoService {
 
     async saveLinkSettings(workspaceId: string, raw: unknown): Promise<LinkSettings> {
         const cfg = parseLinkSettings(raw);
-        await this.prisma.workspace.update({ where: { id: workspaceId }, data: { linkAssistConfig: cfg } });
-        return cfg;
+        // The form does not carry the dismissed pairs or the digest time: keep what is stored.
+        const old = await this.linkSettings(workspaceId);
+        const next = { ...cfg, dismissed: old.dismissed, lastSentAt: old.lastSentAt, weeklyEmail: (raw as { weeklyEmail?: unknown })?.weeklyEmail === undefined ? old.weeklyEmail : cfg.weeklyEmail };
+        await this.prisma.workspace.update({ where: { id: workspaceId }, data: { linkAssistConfig: next } });
+        return next;
+    }
+
+    // ponytail: read-modify-write on the JSON, so two dismissals in the same instant can lose one; add a row lock if reviewers ever work in parallel.
+    private async patchLinkSettings(workspaceId: string, patch: (c: LinkSettings) => Partial<LinkSettings>) {
+        const cur = await this.linkSettings(workspaceId);
+        const next = { ...cur, ...patch(cur) };
+        await this.prisma.workspace.update({ where: { id: workspaceId }, data: { linkAssistConfig: next } });
+        return next;
+    }
+
+    /** Never offer this source-to-target link again (page, finder and weekly email). */
+    async dismissLink(workspaceId: string, sourceId: string, targetId: string) {
+        const n = await this.patchLinkSettings(workspaceId, (c) => ({ dismissed: withDismissed(c.dismissed, dismissKey(sourceId, targetId)) }));
+        return { ok: true, dismissed: n.dismissed.length };
+    }
+
+    async restoreLink(workspaceId: string, sourceId: string, targetId: string) {
+        const key = dismissKey(sourceId, targetId);
+        await this.patchLinkSettings(workspaceId, (c) => ({ dismissed: c.dismissed.filter((k) => k !== key) }));
+        return { ok: true };
+    }
+
+    /** The weekly digest ran for this workspace (sent, or nothing to send). */
+    markDigestRun(workspaceId: string, iso: string) {
+        return this.patchLinkSettings(workspaceId, () => ({ lastSentAt: iso }));
     }
 
     /** Site-wide link opportunities (v2): every page, ranked candidates, hub and sibling links, orphans. */
@@ -124,7 +152,8 @@ export class SeoService {
         const layoutPaths = (crawl as { navPaths?: string[] } | null)?.navPaths ?? [];
         const byPath = (crawl as { linksByPath?: Record<string, string[]> } | null)?.linksByPath ?? {};
         const renderedLinks = new Map(Object.entries(byPath).map(([k, v]) => [k, new Set(v)]));
-        return findLinkOpportunities(pages, { impressions, layoutPaths, siteHost, headless: !!siteUrl, renderedLinks, ...(cfg ? { never: neverOf(cfg), maxLinks: cfg.maxLinks } : {}) });
+        const found = findLinkOpportunities(pages, { impressions, layoutPaths, siteHost, headless: !!siteUrl, renderedLinks, ...(cfg ? { never: neverOf(cfg), maxLinks: cfg.maxLinks, dismissed: new Set(cfg.dismissed) } : {}) });
+        return { ...found, siteUrl, scannedAt: new Date().toISOString() };
     }
 
     /**

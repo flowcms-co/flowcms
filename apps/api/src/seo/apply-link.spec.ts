@@ -51,6 +51,13 @@ describe("applyInternalLink", () => {
         expect(JSON.stringify(row.data)).toBe(liveBefore);
     });
 
+    it("saves a draft only: no status change reaches the entry update", async () => {
+        const { seo, saves } = make();
+        await apply(seo, "t1", "gutter cleaning");
+        expect(saves).toHaveLength(1);
+        expect(Object.keys(saves[0])).toEqual(["data"]);
+    });
+
     it("finds a phrase in a faq answer and in intro text", async () => {
         const { seo, row } = make();
         await apply(seo, "t5", "attic insulation");

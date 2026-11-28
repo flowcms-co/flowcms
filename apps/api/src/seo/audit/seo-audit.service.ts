@@ -502,7 +502,7 @@ export class SeoAuditService {
             this.seo.crawl(workspaceId).catch(() => ({ hasData: false }) as Awaited<ReturnType<SeoService["crawl"]>>),
             this.seo.vitals(workspaceId).catch(() => ({ hasData: false }) as Awaited<ReturnType<SeoService["vitals"]>>),
             this.seo.cannibalization(workspaceId).catch(() => ({ hasData: false }) as Awaited<ReturnType<SeoService["cannibalization"]>>),
-            this.seo.internalLinks(workspaceId).catch(() => ({ opportunities: [], orphans: [], unchecked: 0, pages: 0, total: 0 }) as Awaited<ReturnType<SeoService["internalLinks"]>>),
+            this.seo.internalLinks(workspaceId).catch(() => ({ opportunities: [], orphans: [], unchecked: 0, pages: 0, total: 0, hidden: [], siteUrl: null, scannedAt: "" }) as Awaited<ReturnType<SeoService["internalLinks"]>>),
             this.seo.summary(workspaceId).catch(() => ({ hasData: false }) as Awaited<ReturnType<SeoService["summary"]>>),
             this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { jsonLdOrg: true, ignoredFindings: true } }),
         ]);

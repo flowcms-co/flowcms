@@ -72,7 +72,7 @@ describe("density", () => {
     });
 
     it("parses safely: defaults, clamps, normalises paths", () => {
-        expect(parseLinkSettings(null)).toEqual({ enabled: true, maxLinks: 5, neverIds: [], neverPaths: [] });
+        expect(parseLinkSettings(null)).toEqual({ enabled: true, maxLinks: 5, neverIds: [], neverPaths: [], weeklyEmail: true, dismissed: [], lastSentAt: null });
         expect(parseLinkSettings({ enabled: false, maxLinks: 999, neverPaths: [" /A/b/ ", "a/b", 4, ""] })).toMatchObject({ enabled: false, maxLinks: 50, neverPaths: ["/a/b"] });
         expect(parseLinkSettings({ maxLinks: 0 }).maxLinks).toBe(5);
     });

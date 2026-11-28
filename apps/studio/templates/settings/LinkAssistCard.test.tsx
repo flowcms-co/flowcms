@@ -36,7 +36,7 @@ describe("Settings > Link Assist", () => {
         fireEvent.change(box, { target: { value: "/pest-control/ants\n/garbage-disposal-repair" } });
         fireEvent.change(screen.getByLabelText("Most suggested links per page"), { target: { value: "3" } });
         fireEvent.click(screen.getByText("Save"));
-        await waitFor(() => expect(vi.mocked(api)).toHaveBeenCalledWith("/seo/link-assist/settings", { method: "PUT", body: JSON.stringify({ enabled: true, maxLinks: 3, neverIds: ["e1"], neverPaths: ["/pest-control/ants", "/garbage-disposal-repair"] }) }));
+        await waitFor(() => expect(vi.mocked(api)).toHaveBeenCalledWith("/seo/link-assist/settings", { method: "PUT", body: JSON.stringify({ enabled: true, maxLinks: 3, neverIds: ["e1"], neverPaths: ["/pest-control/ants", "/garbage-disposal-repair"], weeklyEmail: true }) }));
         expect(await screen.findByText("Saved")).toBeTruthy();
     });
 });

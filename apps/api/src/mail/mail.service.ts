@@ -4,7 +4,7 @@ import { IntegrationType } from "@flowcms/db";
 import { decryptSecret, encryptSecret } from "@flowcms/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { assertPublicEndpoint } from "../common/ssrf";
-import { DEFAULT_TEMPLATES, testEmailHtml } from "./email-templates";
+import { DEFAULT_TEMPLATES, renderTemplate, testEmailHtml } from "./email-templates";
 
 export type EmailProvider = "smtp" | "resend" | "sendgrid";
 export type SmtpConfig = { host: string; port: number; secure: boolean; user: string; from: string };
@@ -31,8 +31,7 @@ const parseAddress = (s: string): { email: string; name?: string } => {
 /** Built-in default templates (branded design system; see email-templates.ts). */
 const DEFAULTS = DEFAULT_TEMPLATES;
 
-const render = (tpl: string, vars: Record<string, string>) =>
-    tpl.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, k: string) => vars[k] ?? "");
+const render = renderTemplate;
 
 /** Absolute studio origin for email assets ({{studioUrl}}/email/…) and links. */
 const studioUrl = () => (process.env.STUDIO_URL ?? "http://localhost:3000").replace(/\/+$/, "");

@@ -16,6 +16,7 @@ export type Candidate = { targetId: string; targetTitle: string; targetUrl: stri
 export type LinkOpportunity = Candidate & {
     sourceId: string;
     sourceTitle: string;
+    sourcePath: string;
     /** The text to link, empty for a structural link the page has no phrase for (added by hand). */
     anchor: string;
     snippet: string;
@@ -37,7 +38,11 @@ export type LinkScanOptions = {
     headless?: boolean;
     /** Internal paths each crawled page really links to, by page path. */
     renderedLinks?: Map<string, Set<string>>;
+    /** `source>target` pairs the reviewer dismissed: they are left out and returned in `hidden`. */
+    dismissed?: Set<string>;
 };
+/** A dismissed pair, kept so the page can offer to restore it. */
+export type HiddenLink = { sourceId: string; sourceTitle: string; sourcePath: string; targetId: string; targetTitle: string; targetUrl: string; anchor: string };
 
 export const MAX_CANDIDATES = 5;
 const PER_SOURCE = 5;
@@ -68,7 +73,7 @@ export function linkedPaths(htmls: string[], siteHost?: string | null): Set<stri
     return out;
 }
 
-export function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOptions = {}): { opportunities: LinkOpportunity[]; orphans: Orphan[]; unchecked: number; pages: number; total: number } {
+export function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOptions = {}): { opportunities: LinkOpportunity[]; orphans: Orphan[]; unchecked: number; pages: number; total: number; hidden: HiddenLink[] } {
     const targets = buildLinkTargets(pages, opts.impressions ?? new Map(), opts.never ?? {});
     const byId = new Map(targets.map((t) => [t.id, t]));
     const layout = new Set([...(opts.layoutPaths ?? [])].map(norm));
@@ -152,6 +157,7 @@ export function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOptions =
                     ...candidates[0],
                     sourceId: p.id,
                     sourceTitle: title.get(p.id) ?? "",
+                    sourcePath: p.path,
                     anchor: text.slice(f.from, f.to),
                     snippet: (from > 0 ? "…" : "") + text.slice(from, f.to + 40).trim() + "…",
                     candidates,
@@ -166,11 +172,26 @@ export function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOptions =
         if (opts.headless && !crawled(s)) return;
         if (paired.has(`${s}|${t.id}`) || linksOf.get(s)!.has(norm(t.path)) || layout.has(norm(t.path))) return;
         const c = { targetId: t.id, targetTitle: t.title, targetUrl: t.path, kind };
-        opps.push({ ...c, sourceId: s, sourceTitle: title.get(s) ?? "", anchor: "", snippet: "", candidates: [c] });
+        opps.push({ ...c, sourceId: s, sourceTitle: title.get(s) ?? "", sourcePath: pathById.get(s) ?? "", anchor: "", snippet: "", candidates: [c] });
     };
     for (const [m, h] of hubOf) {
         const member = byId.get(m), hub = byId.get(h);
         if (hub && member) { manual(h, member, "hub"); manual(m, hub, "to-hub"); }
+    }
+
+    // Dismissed pairs: dropped from each opportunity's candidates (the next candidate takes over), kept in `hidden`.
+    const hidden: HiddenLink[] = [];
+    const dis = opts.dismissed;
+    if (dis?.size) {
+        for (let i = opps.length - 1; i >= 0; i--) {
+            const o = opps[i];
+            const gone = o.candidates.filter((c) => dis.has(`${o.sourceId}>${c.targetId}`));
+            if (!gone.length) continue;
+            for (const c of gone) hidden.push({ sourceId: o.sourceId, sourceTitle: o.sourceTitle, sourcePath: o.sourcePath, targetId: c.targetId, targetTitle: c.targetTitle, targetUrl: c.targetUrl, anchor: o.anchor });
+            const left = o.candidates.filter((c) => !dis.has(`${o.sourceId}>${c.targetId}`));
+            if (!left.length) opps.splice(i, 1);
+            else opps[i] = { ...o, ...left[0], candidates: left };
+        }
     }
 
     // Best first, then the per-page and overall caps.
@@ -198,5 +219,5 @@ export function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOptions =
         .filter((p) => p.path !== "/" && !isNoindex(p.data) && !inbound.has(p.id) && !layout.has(norm(p.path)) && checkable(p.id))
         .map((p) => ({ id: p.id, path: p.path, title: p.title }))
         .sort((a, b) => (opts.impressions?.get(b.path) ?? 0) - (opts.impressions?.get(a.path) ?? 0) || (a.path < b.path ? -1 : 1));
-    return { opportunities: limited, orphans, unchecked, pages: pages.length, total: pages.length };
+    return { opportunities: limited, orphans, unchecked, pages: pages.length, total: pages.length, hidden };
 }
