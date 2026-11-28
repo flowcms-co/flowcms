@@ -225,7 +225,7 @@ const Optimizer = () => {
     // Progress of a run comes from the job's socket updates, not from asking for the
     // issue set again: the set is a snapshot built when the run ends. When the run's
     // job finishes, load the new snapshot.
-    const runJob = jobs.find((j) => j.type === "seo.auditPages" && (j.status === "QUEUED" || j.status === "RUNNING"));
+    const runJob = jobs.find((j) => (j.type === "seo.auditPages" || j.type === "seo.auditSweep") && (j.status === "QUEUED" || j.status === "RUNNING"));
     const runJobActive = !!runJob;
     const wasActive = useRef(false);
     useEffect(() => {

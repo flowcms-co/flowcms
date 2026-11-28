@@ -77,6 +77,10 @@ describe("audit runs and freshness", () => {
         expect(planSummary(plan)).toContain("1,414 pages of 1,414 will be fetched from your site, about 24 minutes at the current 1 per second");
         expect(planSummary({ ...plan, toFetch: 0, reuse: 1414, estimatedSeconds: 0 })).toContain("no pages will be fetched");
         expect(planSummary({ ...plan, toFetch: 50, sampled: 950, estimatedSeconds: 50 })).toContain("950 pages of large page types will be filled in from a sample");
+        const full = planSummary({ ...plan, mode: "full", toFetch: 20, sampled: 980, rps: 2, maxRps: 3, estimatedSeconds: 10, worstCaseRequests: 80, worstCaseSeconds: 40, budget: 1500, sweep: { requests: 1000, estimatedSeconds: 500 } });
+        expect(full).toContain("up to 80 requests (under a minute) in all");
+        expect(full).toContain("every URL is fetched in the background at the same pace (1,000 requests, about 8 minutes)");
+        expect(full).toContain("at most 1,500 requests");
         expect([duration(30), duration(10_000), duration(100_000 * 1)]).toEqual(["under a minute", "about 3 hours", "about 28 hours"]);
     });
 
