@@ -43,6 +43,8 @@ const DUPLICATES_CAP = 400;
 /** Pages handled between two yields to the event loop, so one pass never holds the API for long. */
 const YIELD_EVERY = 50;
 const tick = () => new Promise<void>((r) => setImmediate(r));
+/** A yield that costs a clock read until 15 ms of work have gone by since the last one: bounds a block to one iteration. */
+const slicer = () => { let at = Date.now(); return async () => { if (Date.now() - at >= 15) { await tick(); at = Date.now(); } }; };
 /** Rows per write transaction, and ids per bulk update. */
 const TX_ROWS = 200;
 const BULK_IDS = 10_000;
@@ -741,6 +743,7 @@ export class SeoAuditService {
     }
 
     private async composeIssueSet(workspaceId: string, heavy: Heavy) {
+        const slice = slicer();
         const [rows, score, crawl, vitals, cannib, links, summary, ws] = await Promise.all([
             this.list(workspaceId),
             this.seo.score(workspaceId).catch(() => ({ score: null as number | null })),
@@ -772,7 +775,7 @@ export class SeoAuditService {
         const noindexed = new Set<string>();
         const pageRows: PageRow[] = [];
         for (const r of fresh) {
-            if (pageRows.length % 50 === 49) await tick();
+            await slice();
             let findings = r.notChecked ? [] : r.findings;
             if (r.entryId && findings.some((f) => f.code === "TECH_NOINDEX")) {
                 noindexed.add(r.entryId);
@@ -823,7 +826,7 @@ export class SeoAuditService {
         const liveById = new Map(rows.map((r) => [r.entryId, r.live]));
         const entryMeta: { id: string; title: string; focusKeyword: string; url: string; text: string; metaTitle: string; metaDescription: string }[] = [];
         for (const e of indexable) {
-            if (entryMeta.length % YIELD_EVERY === YIELD_EVERY - 1) await tick();
+            await slice();
             const d = e.data;
             const title = e.title;
             const fk = typeof d.focusKeyword === "string" ? d.focusKeyword.trim().toLowerCase() : "";
@@ -879,7 +882,7 @@ export class SeoAuditService {
         const schemaPages: Record<"article" | "faq" | "org" | "service", IssuePage[]> = { article: [], faq: [], org: [], service: [] };
         let seen = 0;
         for (const e of indexable) {
-            if (++seen % 50 === 0) await tick();
+            await slice();
             const d = e.data;
             const slug = (e.slug ?? "").toLowerCase();
             const url = e.path;
@@ -915,11 +918,11 @@ export class SeoAuditService {
         const by: Coverage["by"] = impressions.size ? "impressions" : "recency";
         const metaById0 = new Map(entryMeta.map((e) => [e.id, e]));
         const dupSet = rankPages(indexable, impressions).slice(0, DUPLICATES_CAP).map((p) => metaById0.get(p.id)!);
-        const heavied = await heavy.call("titlesAndDups", {
-            titles: entryMeta.map((e) => ({ id: e.id, title: e.title, url: e.url ?? undefined, mask: maskOf.get(e.id), groups: groupsOf.get(e.id) })),
-            dups: dupSet.map((e) => ({ id: e.id, title: e.title, url: e.url ?? undefined, text: e.text })),
-            inCluster: [...inCluster],
-        });
+        // Sent in parts, so no one message is a long copy (20,000 titles and 400 page bodies are tens of ms at once).
+        for (let i = 0; i < entryMeta.length; i += 2000) await heavy.call("heavyPart", { titles: entryMeta.slice(i, i + 2000).map((e) => ({ id: e.id, title: e.title, url: e.url ?? undefined, mask: maskOf.get(e.id), groups: groupsOf.get(e.id) })) });
+        for (let i = 0; i < dupSet.length; i += 25) await heavy.call("heavyPart", { dups: dupSet.slice(i, i + 25).map((e) => ({ id: e.id, title: e.title, url: e.url ?? undefined, text: e.text })) });
+        await heavy.call("heavyPart", { inCluster: [...inCluster] });
+        const heavied = await heavy.call("titlesAndDups", { titles: [], dups: [], inCluster: [] });
 
         // --- cannibalization: GSC query conflicts AND content (2+ pages, same topic) ---
         // Emit one IssuePage per COMPETING PAGE, tagged with `group` = the keyword,
@@ -943,8 +946,7 @@ export class SeoAuditService {
         const seenKw = new Set<string>();
         const byKw = new Map<string, typeof entryMeta>();
         // Keywords compare without template tokens and place names.
-        let kwSeen = 0;
-        for (const e of entryMeta) { if (++kwSeen % 100 === 0) await tick(); const kw = unmasked(e.focusKeyword, maskOf.get(e.id)).join(" "); if (!kw) continue; const a = byKw.get(kw) ?? []; a.push(e); byKw.set(kw, a); }
+        for (const e of entryMeta) { await slice(); const kw = unmasked(e.focusKeyword, maskOf.get(e.id)).join(" "); if (!kw) continue; const a = byKw.get(kw) ?? []; a.push(e); byKw.set(kw, a); }
         for (const [kw, grp] of byKw) {
             if (grp.length < 2 || sameCluster(grp.map((g) => g.id))) continue;
             seenKw.add(kw);

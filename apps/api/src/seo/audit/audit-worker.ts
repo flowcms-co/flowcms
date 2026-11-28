@@ -2,7 +2,7 @@
 import { parentPort } from "node:worker_threads";
 import { compute, type HeavyState } from "./audit-heavy";
 
-const state: HeavyState = { linkPages: [] };
+const state: HeavyState = { linkPages: [], heavy: { titles: [], dups: [], inCluster: [] } };
 
 parentPort!.on("message", (m: { id: number; kind: keyof typeof compute; input: never }) => {
     Promise.resolve((compute[m.kind] as (i: never, s: HeavyState) => unknown)(m.input, state)).then(

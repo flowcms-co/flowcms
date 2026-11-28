@@ -29,20 +29,31 @@ export type LinksResult = Awaited<ReturnType<typeof findLinkOpportunities>>;
 type Jobs = {
     titlesAndDups: [HeavyInput, HeavyOutput];
     score: [ScoreInput, ScoreOutput];
+    /** Titles, bodies or cluster ids for titlesAndDups, in parts. */
+    heavyPart: [Partial<HeavyInput>, number];
     /** Pages for the link finder, sent in chunks so no single message is a long clone. */
     linksPages: [{ pages: LinkPage[] }, number];
     /** Run the link finder over the pages sent so far. */
     links: [{ opts: LinkScanOptions }, LinksResult];
 };
 /** What a worker (or an in-place session) remembers between messages. */
-export type HeavyState = { linkPages: LinkPage[] };
+export type HeavyState = { linkPages: LinkPage[]; heavy: HeavyInput };
 
 /** What the worker computes. Also what runs in place when no worker can start. */
 export const compute = {
-    titlesAndDups(input: HeavyInput): HeavyOutput {
+    heavyPart(input: Partial<HeavyInput>, state: HeavyState): number {
+        state.heavy.titles.push(...(input.titles ?? []));
+        state.heavy.dups.push(...(input.dups ?? []));
+        state.heavy.inCluster.push(...(input.inCluster ?? []));
+        return state.heavy.titles.length;
+    },
+    /** Over what was sent with `heavyPart` plus anything in `input`. */
+    titlesAndDups(input: HeavyInput, state: HeavyState): HeavyOutput {
+        const all = { titles: [...state.heavy.titles, ...input.titles], dups: [...state.heavy.dups, ...input.dups], inCluster: [...state.heavy.inCluster, ...input.inCluster] };
+        state.heavy = { titles: [], dups: [], inCluster: [] };
         return {
-            clusters: clusterSimilarTitles(input.titles).map((c) => ({ keyword: c.keyword, ids: c.pages.map((p) => p.id) })),
-            dups: closestDuplicates(input.dups, new Set(input.inCluster)),
+            clusters: clusterSimilarTitles(all.titles).map((c) => ({ keyword: c.keyword, ids: c.pages.map((p) => p.id) })),
+            dups: closestDuplicates(all.dups, new Set(all.inCluster)),
         };
     },
     async score({ pages, bands }: ScoreInput): Promise<ScoreOutput> {
@@ -70,7 +81,7 @@ const CALL_TIMEOUT_MS = 10 * 60_000;
 
 export function openHeavy(timeoutMs = CALL_TIMEOUT_MS): Heavy {
     if (!canSpawn) {
-        const state: HeavyState = { linkPages: [] };
+        const state: HeavyState = { linkPages: [], heavy: { titles: [], dups: [], inCluster: [] } };
         return {
             call: (kind, input) => new Promise((resolve, reject) => setImmediate(() => Promise.resolve((compute[kind] as (i: unknown, s: HeavyState) => unknown)(input, state)).then(resolve as (v: unknown) => void, reject))),
             close: () => undefined,
