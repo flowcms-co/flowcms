@@ -104,12 +104,13 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
     }
 
     /** Create a job + schedule it. Returns the persisted row (status QUEUED). */
-    async enqueue(workspaceId: string, userId: string, type: string, label: string, payload: Prisma.InputJsonValue, total = 0) {
+    async enqueue(workspaceId: string, userId: string, type: string, label: string, payload: Prisma.InputJsonValue, total = 0, opts: { low?: boolean } = {}) {
         const job = await this.prisma.job.create({
             data: { workspaceId, userId, type, label, payload, total, status: "QUEUED" },
         });
         if (this.queue) {
-            await this.queue.add(type, { jobId: job.id }, { removeOnComplete: 500, removeOnFail: 500, attempts: 1 });
+            // `low`: BullMQ runs jobs without a priority first, so long background work waits its turn.
+            await this.queue.add(type, { jobId: job.id }, { removeOnComplete: 500, removeOnFail: 500, attempts: 1, ...(opts.low ? { priority: 10 } : {}) });
         } else {
             this.pending.push(job.id);
             this.pump();

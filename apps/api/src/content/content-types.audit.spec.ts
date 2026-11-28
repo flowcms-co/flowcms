@@ -7,21 +7,21 @@ describe("ContentTypesService: a type switched to 'not pages'", () => {
 
     function service() {
         const executeRaw = vi.fn(async () => 150);
-        const del = vi.fn(async () => undefined);
+        const set = vi.fn(async () => undefined);
         const prisma = {
             contentType: { findFirst: async () => existing, update: async ({ data }: any) => ({ ...existing, ...data }) },
             $executeRaw: executeRaw,
             $transaction: async (ops: any) => (Array.isArray(ops) ? Promise.all(ops) : ops(prisma)),
         };
-        return { svc: new ContentTypesService(prisma as any, { del } as any), executeRaw, del };
+        return { svc: new ContentTypesService(prisma as any, { set } as any), executeRaw, set };
     }
 
     it("removes its audit rows straight away", async () => {
-        const { svc, executeRaw, del } = service();
+        const { svc, executeRaw, set } = service();
         await svc.update("w", "t1", { schema: { pageType: "service", isPage: false, fields: [] } } as any);
         expect(executeRaw).toHaveBeenCalledTimes(1);
         expect(String((executeRaw.mock.calls[0] as any[])[0].join("?"))).toContain('DELETE FROM "PageAudit"');
-        expect(del).toHaveBeenCalledWith("seo:issues:w");
+        expect(set).toHaveBeenCalledWith("seo:issues-stale:w", expect.any(Number), expect.any(Number));
     });
 
     it("leaves them alone when the type stays a page type", async () => {
