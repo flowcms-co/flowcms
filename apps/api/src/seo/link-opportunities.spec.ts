@@ -88,6 +88,13 @@ describe("headless sites (layout links are rendered, not in CMS text)", () => {
         expect(r.unchecked).toBe(SITE.length);
     });
 
+    it("a crawled home page that does not list city pages does not make them orphans when their hub was not crawled", () => {
+        const r = findLinkOpportunities(SITE, { layoutPaths: LAYOUT, headless: true, renderedLinks: new Map([["/", new Set<string>()]]) });
+        const cities = SITE.filter((p) => /^\/(water-damage|mold-remediation)\/[^/]+$/.test(p.path)).map((p) => p.id);
+        expect(cities.length).toBeGreaterThan(0);
+        for (const id of cities) expect(r.orphans.map((o) => o.id)).not.toContain(id);
+    });
+
     it("a site the CMS renders keeps today's results", () => {
         const r = scan();
         expect(r.unchecked).toBe(0);

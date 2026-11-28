@@ -187,8 +187,10 @@ export function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOptions =
     }
 
     // Indexable pages no CMS page links to and the layout does not link either.
-    // Headless: only judged when the home page, or the page's hub, was crawled and does not link it.
-    const checkable = (id: string) => !opts.headless || crawled(pages.find((p) => p.path === "/")?.id ?? "") || crawled(hubOf.get(id) ?? "");
+    // Headless: a page with a hub is judged only when that hub was crawled (its layout lists sub-pages the home
+    // page never does); a page without a hub is judged by the crawled home page.
+    const homeId = pages.find((p) => p.path === "/")?.id ?? "";
+    const checkable = (id: string) => !opts.headless || (hubOf.has(id) ? crawled(hubOf.get(id)!) : crawled(homeId));
     const unchecked = opts.headless ? pages.filter((p) => !crawled(p.id) && !checkable(p.id)).length : 0;
     const orphans = pages
         .filter((p) => p.path !== "/" && !isNoindex(p.data) && !inbound.has(p.id) && !layout.has(norm(p.path)) && checkable(p.id))
