@@ -40,12 +40,12 @@ function Banner() {
     };
 
     return (
-        <div role="status" className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl bg-warning/10 px-4 py-3 text-body-sm text-black dark:text-white">
+        <div role="status" className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-0 rounded-2xl bg-warning/10 px-4 py-1.5 text-body-sm text-black dark:text-white">
             <span className="min-w-0 grow">
                 <span className="font-semibold">No email provider is set up.</span> Password resets and invites will not be delivered.
             </span>
-            <Link href="/settings/integrations?tab=email" className="font-semibold text-primary hover:opacity-70">Set up email</Link>
-            <button type="button" onClick={dismiss} className="text-caption-1 text-grey hover:opacity-70">Later</button>
+            <Link href="/settings/integrations?tab=email" className="inline-flex min-h-10 items-center font-semibold text-primary hover:opacity-70">Set up email</Link>
+            <button type="button" onClick={dismiss} className="inline-flex min-h-10 min-w-10 items-center justify-center text-caption-1 text-grey hover:opacity-70">Later</button>
         </div>
     );
 }

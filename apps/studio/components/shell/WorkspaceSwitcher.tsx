@@ -87,7 +87,7 @@ const WorkspaceSwitcher = ({ collapsed = false, onToggleCollapse }: { collapsed?
                     }}
                     title="Collapse sidebar"
                     aria-label="Collapse sidebar"
-                    className="shrink-0 rounded-[0.55rem] transition-transform hover:scale-105 active:scale-95"
+                    className="relative shrink-0 rounded-[0.55rem] transition-transform after:absolute after:-inset-x-1.5 after:-inset-y-2 after:content-['']  hover:scale-105 active:scale-95"
                 >
                     {brandIcon}
                 </button>

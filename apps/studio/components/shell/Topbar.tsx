@@ -75,7 +75,7 @@ const Topbar = ({ onMenu }: { onMenu: () => void }) => {
                     >
                         {/* Notification dropdown — Unity style: avatar + colored
                             status badge, name/action/target, black "see all" button. */}
-                        <Menu.Items className="absolute right-0 z-3 mt-3 w-[22rem] p-6 rounded-3xl bg-surface shadow-[0_1.25rem_2.5rem_rgba(26,26,46,0.16)] focus:outline-none dark:bg-dark-1 dark:shadow-[0_1.25rem_2.5rem_rgba(0,0,0,0.5)] md:w-80 md:p-4">
+                        <Menu.Items className="absolute right-0 z-3 mt-3 w-[22rem] max-w-[calc(100vw-1rem)] p-6 rounded-3xl bg-surface shadow-[0_1.25rem_2.5rem_rgba(26,26,46,0.16)] focus:outline-none dark:bg-dark-1 dark:shadow-[0_1.25rem_2.5rem_rgba(0,0,0,0.5)] md:w-80 md:p-4">
                             <div className="mb-5 flex items-center justify-between">
                                 <span className="text-h6 text-black dark:text-white">Notifications</span>
                                 {unread > 0 && (

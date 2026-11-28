@@ -128,7 +128,7 @@ const GlobalSearch = () => {
             <button
                 type="button"
                 onClick={() => setOpen(true)}
-                className="group relative flex h-11 w-11 shrink-0 items-center justify-center gap-3 rounded-2xl border border-transparent text-left transition-all hover:bg-white hover:border-grey-light hover:shadow-[0_0.5rem_1.5rem_rgba(227,230,236,0.6)] md:w-auto md:grow md:max-w-md md:justify-start md:pl-11 md:pr-2.5 dark:bg-dark-1 dark:hover:bg-dark-1 dark:hover:border-grey-light/10 dark:hover:shadow-[0_0.5rem_1.5rem_rgba(0,0,0,0.3)] md:dark:bg-transparent"
+                className="group relative flex h-10 w-10 shrink-0 items-center justify-center gap-3 rounded-2xl border sm:h-11 sm:w-11 border-transparent text-left transition-all hover:bg-white hover:border-grey-light hover:shadow-[0_0.5rem_1.5rem_rgba(227,230,236,0.6)] md:w-auto md:grow md:max-w-md md:justify-start md:pl-11 md:pr-2.5 dark:bg-dark-1 dark:hover:bg-dark-1 dark:hover:border-grey-light/10 dark:hover:shadow-[0_0.5rem_1.5rem_rgba(0,0,0,0.3)] md:dark:bg-transparent"
                 aria-label="Search everything"
             >
                 <Icon className="h-5 w-5 fill-grey transition-colors group-hover:fill-primary md:pointer-events-none md:absolute md:left-4" name="search" />

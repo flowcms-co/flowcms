@@ -20,7 +20,7 @@ const Switch = ({
         aria-label={ariaLabel}
         onClick={() => onChange(!checked)}
         className={cn(
-            "relative inline-flex h-5 w-9 shrink-0 items-center rounded-pill transition-colors",
+            "relative inline-flex h-5 w-9 after:absolute after:-inset-x-1 after:-inset-y-2.5 after:content-['']  shrink-0 items-center rounded-pill transition-colors",
             checked ? "bg-primary" : "bg-grey-light dark:bg-dark-3",
         )}
     >

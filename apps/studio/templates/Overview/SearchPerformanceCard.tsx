@@ -220,7 +220,7 @@ const SearchPerformanceCard = () => {
                         // No delta without data, and none when the synced history has no earlier period.
                         <span className="mt-1.5 text-caption-1 text-grey">
                             {error ? "Couldn\u2019t load search performance. Reload to try again." : live ? "No earlier period to compare with" : (
-                                <>{reason}. <Link href="/settings/integrations?tab=analytics" className="font-semibold text-primary hover:opacity-70">Open analytics settings</Link></>
+                                <>{reason}. <Link href="/settings/integrations?tab=analytics" className="inline-flex min-h-10 items-center font-semibold text-primary hover:opacity-70">Open analytics settings</Link></>
                             )}
                         </span>
                     )}
