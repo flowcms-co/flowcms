@@ -91,6 +91,9 @@ const plainShort = (v: unknown): v is string => typeof v === "string" && !!v.tri
  * grouped by that first path segment.
  * `sample` gives some entries per type id, `refs` the entries they reference.
  */
+/** A rule key the controller accepts: lowercase letters, digits and dashes, 64 at most. */
+export const ruleKeyOf = (apiId: string) => apiId.toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 64) || "rule";
+
 export function suggestRules(types: TypeRow[], sample: Map<string, EntryRow[]>, refs: Map<string, RefRow>): RuleLike[] {
     const rules: RuleLike[] = [];
     for (const t of types) {
@@ -104,7 +107,7 @@ export function suggestRules(types: TypeRow[], sample: Map<string, EntryRow[]>, 
         if (refNames.length < 2) {
             // Fallback: no reference pattern, so group by the first path segment.
             const prefixed = es.every((e) => e.path.split("/").filter(Boolean).length >= 2);
-            if (prefixed) rules.push({ key: t.apiId, contentTypeApiId: t.apiId, groupByField: "", maskFields: [], excludeFields: [], includeDrafts: true });
+            if (prefixed) rules.push({ key: ruleKeyOf(t.apiId), contentTypeApiId: t.apiId, groupByField: "", maskFields: [], excludeFields: [], includeDrafts: true });
             continue;
         }
         const [first, second] = refNames;
@@ -129,7 +132,7 @@ export function suggestRules(types: TypeRow[], sample: Map<string, EntryRow[]>, 
             }
         }
         const listMask = [...lists].filter(([, n]) => n >= es.length / 2).map(([k]) => k);
-        rules.push({ key: t.apiId, contentTypeApiId: t.apiId, groupByField: first, hubField: first, maskFields: [...refMask, ...listMask], excludeFields: [], includeDrafts: true });
+        rules.push({ key: ruleKeyOf(t.apiId), contentTypeApiId: t.apiId, groupByField: first, hubField: first, maskFields: [...refMask, ...listMask], excludeFields: [], includeDrafts: true });
     }
     return rules;
 }

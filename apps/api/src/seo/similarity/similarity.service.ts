@@ -12,6 +12,8 @@ import { checkPage, gatePage } from "./similarity-page";
 import type { JobHelpers } from "../../jobs/jobs.service";
 
 export const KEEP_REPORTS = 12;
+/** Stored when the last rule is deleted, so the suggested rules do not come back on their own. The key cannot be typed (underscore). */
+export const OFF_KEY = "_off";
 const SAMPLE = 50;
 const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
 /** Slash-tolerant impressions lookup for one page path. */
@@ -56,9 +58,24 @@ export class SimilarityService {
         return out;
     }
 
-    /** Stored rules, else the ones suggested from the content types' route patterns. */
-    async rules(workspaceId: string): Promise<{ rules: RuleLike[]; suggested: boolean }> {
-        const stored = await this.prisma.similarityRule.findMany({ where: { workspaceId }, orderBy: { key: "asc" } });
+    /** Stored rules, else the ones suggested from the content types' route patterns. Kept 60 s per workspace
+     *  (the editor badge asks on every pause in typing); a rule edit drops it at once. */
+    private rulesMemo = new Map<string, { at: number; value: Promise<{ rules: RuleLike[]; suggested: boolean }> }>();
+    rules(workspaceId: string): Promise<{ rules: RuleLike[]; suggested: boolean }> {
+        const hit = this.rulesMemo.get(workspaceId);
+        if (hit && Date.now() - hit.at < 60_000) return hit.value;
+        const value = this.readRules(workspaceId);
+        this.rulesMemo.set(workspaceId, { at: Date.now(), value });
+        // A failed read is not kept.
+        value.catch(() => this.rulesMemo.delete(workspaceId));
+        return value;
+    }
+
+    private async readRules(workspaceId: string): Promise<{ rules: RuleLike[]; suggested: boolean }> {
+        const all = await this.prisma.similarityRule.findMany({ where: { workspaceId }, orderBy: { key: "asc" } });
+        const stored = all.filter((r) => r.key !== OFF_KEY);
+        // Switched off on purpose: no rules, and nothing suggested, until a rule is saved or the marker is removed.
+        if (!stored.length && all.length) return { rules: [], suggested: false };
         if (stored.length) return { rules: stored.map((r) => ({ ...r, hubField: r.hubField ?? undefined, pathPrefix: r.pathPrefix ?? undefined })), suggested: false };
         const types = await this.types(workspaceId);
         const sample = new Map<string, EntryRow[]>();
@@ -83,11 +100,19 @@ export class SimilarityService {
             includeDrafts: dto.includeDrafts ?? true,
             bands: (dto.bands ?? Prisma.JsonNull) as Prisma.InputJsonValue,
         };
-        return this.prisma.similarityRule.upsert({ where: { workspaceId_key: { workspaceId, key } }, create: { workspaceId, key, ...data }, update: data });
+        await this.prisma.similarityRule.deleteMany({ where: { workspaceId, key: OFF_KEY } });
+        const saved = await this.prisma.similarityRule.upsert({ where: { workspaceId_key: { workspaceId, key } }, create: { workspaceId, key, ...data }, update: data });
+        this.rulesMemo.delete(workspaceId);
+        return saved;
     }
 
     async deleteRule(workspaceId: string, key: string) {
         await this.prisma.similarityRule.deleteMany({ where: { workspaceId, key } });
+        // Deleting the last rule must not bring the suggestions back as active rules: leave the off marker.
+        if (key !== OFF_KEY && !(await this.prisma.similarityRule.count({ where: { workspaceId } }))) {
+            await this.prisma.similarityRule.create({ data: { workspaceId, key: OFF_KEY, contentTypeApiId: "", groupByField: "", maskFields: [], excludeFields: [], includeDrafts: true, bands: Prisma.JsonNull } });
+        }
+        this.rulesMemo.delete(workspaceId);
         return { ok: true };
     }
 
@@ -175,6 +200,8 @@ export class SimilarityService {
         if (hit && Date.now() - hit.at < 30_000) return hit;
         const { entries, refs } = await this.load(workspaceId, rule);
         const fresh = { at: Date.now(), clusters: buildClusters(entries, refs, rule), entries: new Map(entries.map((e) => [e.id, e])), refs };
+        // Drop every expired entry now, so a workspace that stopped editing does not keep its pages in memory.
+        for (const [key, v] of this.cache) if (Date.now() - v.at >= 30_000) this.cache.delete(key);
         this.cache.set(k, fresh);
         return fresh;
     }
