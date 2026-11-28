@@ -299,17 +299,6 @@ const InternalLinks = () => {
                     {(data?.unchecked ?? 0) > 0 && (
                         <p className="text-caption-2 text-grey">{data!.unchecked} pages not checked: their site layout links are unknown. They are checked once the site crawl has read them.</p>
                     )}
-                    {(data?.orphans?.length ?? 0) > 0 && (
-                        <Card className="!p-5">
-                            <h3 className="text-title text-black dark:text-white">Orphan pages ({data!.orphans!.length})</h3>
-                            <p className="mb-2 text-caption-2 text-grey">Indexable pages no other page links to in its text, and the site navigation does not either.</p>
-                            <ul className="flex flex-col gap-1 text-body-sm">
-                                {data!.orphans!.slice(0, 50).map((o) => (
-                                    <li key={o.id} className="flex flex-wrap gap-x-2"><span className="font-semibold text-black dark:text-white">{o.title}</span><span className="break-all text-caption-2 text-grey">{o.path}</span></li>
-                                ))}
-                            </ul>
-                        </Card>
-                    )}
                     {groups.map((g) => {
                         const live = liveUrl(data?.siteUrl, g.path);
                         return (
@@ -395,6 +384,20 @@ const InternalLinks = () => {
                             </Card>
                         );
                     })}
+                    {(data?.orphans?.length ?? 0) > 0 && (
+                        <Card className="!p-5">
+                            {/* Below the opportunities and folded: they are what the page is for. */}
+                            <details>
+                                <summary className="cursor-pointer text-title text-black dark:text-white">Orphan pages ({data!.orphans!.length})</summary>
+                                <p className="my-2 text-caption-2 text-grey">Indexable pages no other page links to in its text, and the site navigation does not either.</p>
+                                <ul className="flex flex-col gap-1 text-body-sm">
+                                    {data!.orphans!.slice(0, 50).map((o) => (
+                                        <li key={o.id} className="flex flex-wrap gap-x-2"><span className="font-semibold text-black dark:text-white">{o.title}</span><span className="break-all text-caption-2 text-grey">{o.path}</span></li>
+                                    ))}
+                                </ul>
+                            </details>
+                        </Card>
+                    )}
                 </>
             )}
 
