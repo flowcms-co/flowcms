@@ -914,7 +914,7 @@ const EditorPage = () => {
         <LinkAssistContext.Provider value={linkAssistCtx}>
         <div className="-mx-4 -my-8 md:-mx-6 xl:-mx-8 flex flex-col h-[calc(100vh-5rem)]">
             {/* Editor top bar */}
-            <div className="flex items-center gap-3 h-16 shrink-0 px-4 border-b border-grey-light bg-surface dark:bg-dark-1 dark:border-grey-light/10">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-h-16 shrink-0 px-4 py-2 md:flex-nowrap md:py-0 md:h-16 border-b border-grey-light bg-surface dark:bg-dark-1 dark:border-grey-light/10">
                 <Link
                     href={backHref}
                     aria-label="Back to content"
@@ -966,7 +966,7 @@ const EditorPage = () => {
                     </div>
                 </div>
 
-                <div data-tour="editor-actions" className="flex items-center gap-1.5 ml-auto md:gap-2">
+                <div data-tour="editor-actions" className="flex flex-wrap items-center justify-end gap-1.5 ml-auto md:flex-nowrap md:gap-2">
                     <button type="button" onClick={undoPage} disabled={!history.canUndo()} className="btn-ghost btn-md disabled:opacity-40" title="Undo (Ctrl/Cmd+Z)" aria-label="Undo page change">
                         <EditorIcon name="undo" className="h-4 w-4" />
                     </button>

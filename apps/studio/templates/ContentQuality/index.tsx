@@ -400,7 +400,7 @@ const ContentQuality = () => {
                         </div>
                     </Card>
                     {totalPages > 1 && (
-                        <div className="flex items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
                             <p className="text-caption-2 text-grey">
                                 Showing {(safePage - 1) * PAGE_SIZE + 1}&ndash;{Math.min(safePage * PAGE_SIZE, shown.length)} of {shown.length}
                             </p>

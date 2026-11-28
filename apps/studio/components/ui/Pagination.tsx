@@ -37,7 +37,7 @@ const Pagination = ({
     return (
         <nav
             aria-label="Pagination"
-            className="inline-flex items-center gap-1 rounded-xl border border-grey-light bg-white p-1 shadow-[0_0.5rem_1.5rem_rgba(26,26,46,0.06)] dark:border-grey-light/10 dark:bg-dark-1 dark:shadow-[0_0.5rem_1.5rem_rgba(0,0,0,0.3)]"
+            className="inline-flex max-w-full flex-wrap items-center justify-center gap-1 rounded-xl border border-grey-light bg-white p-1 shadow-[0_0.5rem_1.5rem_rgba(26,26,46,0.06)] dark:border-grey-light/10 dark:bg-dark-1 dark:shadow-[0_0.5rem_1.5rem_rgba(0,0,0,0.3)]"
         >
             <button type="button" onClick={() => onChange(page - 1)} disabled={page <= 1} className={arrow}>
                 <Icon className="h-4 w-4 fill-current" name="arrow-left" />

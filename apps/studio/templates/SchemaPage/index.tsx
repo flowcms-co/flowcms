@@ -384,7 +384,7 @@ const SchemaPage = () => {
                                         </p>
                                     </div>
                                 </div>
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
                                     {tab === "types" && (
                                         <label className="flex items-center gap-2">
                                             <span className="text-caption-1 text-grey">Page type</span>

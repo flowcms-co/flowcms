@@ -414,9 +414,9 @@ const Optimizer = () => {
         <div ref={scope} className="flex flex-col gap-6">
             {/* ---------- overview: 4 KPI cards + run audit ---------- */}
             <div>
-                <div className="mb-3 flex items-center justify-between gap-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
                     <h2 className="font-poppins text-h5 font-semibold text-black dark:text-white">Audit overview</h2>
-                    <div className="flex shrink-0 items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                         {lastRunLabel && <span className="hidden text-caption-2 text-grey sm:block">Last run: {lastRunLabel}</span>}
                         {data?.run ? (
                             <>
