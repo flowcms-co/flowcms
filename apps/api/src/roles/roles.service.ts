@@ -52,6 +52,11 @@ const KNOWN_PERMISSIONS = new Set<string>(Object.values(PERMISSIONS));
 /** Only real permission keys are stored, and only a Super Admin may grant "*".
  *  Keys the role already holds pass through unchanged, so editing an older role
  *  doesn't fail on a key that has since left the catalog. */
+/** True when the actor's permissions cover p: held outright, or "<area>.read" covered by "<area>.manage". */
+export function holds(held: Set<string>, p: string) {
+    return held.has("*") || held.has(p) || (p.endsWith(".read") && held.has(p.slice(0, -5) + ".manage"));
+}
+
 export function checkPermissions(perms: string[], actorRoleKey: string, existing: string[] = [], actorPerms: string[] = []): string[] {
     const had = new Set(existing);
     const unknown = perms.filter((p) => p !== "*" && !KNOWN_PERMISSIONS.has(p) && !had.has(p));
@@ -60,7 +65,7 @@ export function checkPermissions(perms: string[], actorRoleKey: string, existing
     // Nobody can hand out a permission they do not hold themselves.
     if (actorRoleKey !== "super_admin" && !actorPerms.includes("*")) {
         const held = new Set(actorPerms);
-        const over = perms.filter((p) => !held.has(p) && !had.has(p));
+        const over = perms.filter((p) => !holds(held, p) && !had.has(p));
         if (over.length) throw new ForbiddenException(`You can't grant permissions you don't have: ${over.join(", ")}.`);
     }
     return [...new Set(perms)];
