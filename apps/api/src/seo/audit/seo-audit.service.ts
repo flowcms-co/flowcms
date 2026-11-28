@@ -7,8 +7,9 @@ import {
     renderFinding,
     escalationTasks,
     contentHash,
-    detectDuplicatePages,
+    closestDuplicates,
     clusterSimilarTitles,
+    unmasked,
     trimMeta,
     type Finding,
     type LiveFacts,
@@ -30,6 +31,7 @@ import { mapLimit, psiReason } from "../seo-math";
 import { buildIssues, type Coverage, type IssuePage, type PageRow, type SiteFinding } from "./audit-issues";
 import { SeoService } from "../seo.service";
 import { AssetsService } from "../../assets/assets.service";
+import { SimilarityService, type AuditCluster } from "../similarity/similarity.service";
 
 /** Synthetic task scope for a full-page L1 audit row. */
 const PAGE = "page";
@@ -60,6 +62,7 @@ export class SeoAuditService {
         private readonly sitePages: SitePagesService,
         private readonly cache: CacheService,
         private readonly entries: ContentEntriesService,
+        private readonly similarity: SimilarityService,
     ) {}
 
     private issuesKey(workspaceId: string) { return `seo:issues:${workspaceId}`; }
@@ -583,6 +586,22 @@ export class SeoAuditService {
             return { id: e.id, title, focusKeyword: fk, url: e.path, text: input.bodyText ?? "", metaTitle: ok ? live.title : input.metaTitle ?? "", metaDescription: ok ? live.description : input.metaDescription ?? "" };
         });
 
+        // --- similarity clusters (the workspace's rules over these pages): location
+        // variants by design. Their pages get one cluster finding below, and are never
+        // a cannibalization pair of each other ---
+        const clusters: AuditCluster[] = await this.similarity.forAudit(workspaceId, indexable).catch(() => []);
+        const hubOf = (c: AuditCluster) => (c.hubId ? pageById.get(c.hubId) : undefined);
+        const groupsOf = new Map<string, string[]>();
+        const maskOf = new Map<string, string[]>();
+        const inCluster = new Set<string>();
+        const join = (id: string, g: string) => groupsOf.set(id, [...(groupsOf.get(id) ?? []), g]);
+        for (const c of clusters) {
+            for (const p of c.pages) { join(p.id, c.id); maskOf.set(p.id, p.maskTerms); inCluster.add(p.id); }
+            const hub = hubOf(c);
+            if (hub) join(hub.id, c.id);
+        }
+        const sameCluster = (ids: (string | null)[]) => ids.every((id) => id && groupsOf.has(id)) && groupsOf.get(ids[0]!)!.some((g) => ids.every((id) => groupsOf.get(id!)!.includes(g)));
+
         // --- schema opportunities by type (Article / FAQ / Organization / Service) ---
         // Per page, recommend the schema types it should have but is missing. Article
         // is expected only on article pages (the content type says so), and a page
@@ -647,23 +666,26 @@ export class SeoAuditService {
             const rec = `These ${pages.length} pages compete for "${keyword}", so Google splits ranking signals between them and may show the wrong one. Keep the strongest as the primary, then either merge the others into it, 301-redirect them, point their canonical at the primary, or re-target each to a distinct keyword.`;
             pages.forEach((p, i) => cannPages.push({ id: p.id, url: p.url, title: p.title, group: keyword, detail: i === 0 ? `Suggested primary · ${rec}` : "Competing page" }));
         };
+        const idByPath = new Map(published.map((p) => [p.path.replace(/(.)\/+$/, "$1"), p.id]));
         if (cannib.hasData && cannib.groups?.length) {
             for (const g of cannib.groups) {
                 // Pages that cannot rank cannot compete for a query.
                 const ranking = g.pages.filter((p) => !noindexedPaths.has(p.path.replace(/(.)\/+$/, "$1")));
-                if (ranking.length >= 2) addConflict(g.keyword, ranking.map((p) => ({ id: null, url: p.path, title: p.path })));
+                // Location variants of one cluster are not competing.
+                if (ranking.length >= 2 && !sameCluster(ranking.map((p) => idByPath.get(p.path.replace(/(.)\/+$/, "$1")) ?? null))) addConflict(g.keyword, ranking.map((p) => ({ id: null, url: p.path, title: p.path })));
             }
         }
         const seenKw = new Set<string>();
         const byKw = new Map<string, typeof entryMeta>();
-        for (const e of entryMeta) { if (!e.focusKeyword) continue; const a = byKw.get(e.focusKeyword) ?? []; a.push(e); byKw.set(e.focusKeyword, a); }
+        // Keywords compare without template tokens and place names.
+        for (const e of entryMeta) { const kw = unmasked(e.focusKeyword, maskOf.get(e.id)).join(" "); if (!kw) continue; const a = byKw.get(kw) ?? []; a.push(e); byKw.set(kw, a); }
         for (const [kw, grp] of byKw) {
-            if (grp.length < 2) continue;
+            if (grp.length < 2 || sameCluster(grp.map((g) => g.id))) continue;
             seenKw.add(kw);
             addConflict(kw, grp.map((g) => ({ id: g.id, url: g.url, title: g.title })));
         }
         // Fall back to title-overlap when no focus keyword is set.
-        for (const c of clusterSimilarTitles(entryMeta.map((e) => ({ id: e.id, title: e.title, url: e.url ?? undefined })))) {
+        for (const c of clusterSimilarTitles(entryMeta.map((e) => ({ id: e.id, title: e.title, url: e.url ?? undefined, mask: maskOf.get(e.id), groups: groupsOf.get(e.id) })))) {
             if (seenKw.has(c.keyword)) continue;
             addConflict(c.keyword, c.pages.map((p) => ({ id: p.id, url: p.url ?? null, title: p.title })));
         }
@@ -745,7 +767,18 @@ export class SeoAuditService {
             duplicates: { checked: dupSet.length, total: indexable.length, capped: dupSet.length < indexable.length, by },
             links: { checked: links.pages ?? 0, total: (links as { total?: number }).total ?? links.pages ?? 0, capped: (links.pages ?? 0) < ((links as { total?: number }).total ?? 0), by },
         };
-        const dups = detectDuplicatePages(dupSet.map((e) => ({ id: e.id, title: e.title, url: e.url ?? undefined, text: e.text })));
+        // Clustered pages get one finding per cluster (green clusters none); the rest
+        // keep the per-page check, against every page compared.
+        const clusterPages: IssuePage[] = clusters.filter((c) => c.band !== "green").sort((x, y) => y.meanPairwise - x.meanPairwise).map((c) => {
+            const hub = hubOf(c);
+            return {
+                id: hub?.id ?? c.pages[0].id, url: hub?.path ?? c.pages[0].path ?? null, title: c.label,
+                detail: `${Math.round(c.meanPairwise * 100)}% shared on average, about ${Math.round(c.uniqueWords)} unique words per page (${c.band}). Open SEO > Similarity.`,
+                priority: c.band === "red" ? "high" : "med",
+            };
+        });
+        if (clusterPages.length) push(this.siteFinding("SIMILARITY_CLUSTER", { values: { kw: `Pages in ${clusterPages.length} cluster${clusterPages.length === 1 ? "" : "s"}` }, count: clusterPages.length, pages: clusterPages }));
+        const dups = closestDuplicates(dupSet.map((e) => ({ id: e.id, title: e.title, url: e.url ?? undefined, text: e.text })), inCluster);
         if (dups.length) {
             const pages: IssuePage[] = dups.map((d) => ({
                 id: d.id, url: d.url ?? null, title: d.title,

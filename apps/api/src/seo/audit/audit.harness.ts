@@ -30,6 +30,7 @@ export type Opts = {
     lastmod?: Map<string, Date>;
     pausedUntil?: () => Date | null;
     prefixAccepted?: () => boolean;
+    clusters?: any[];
 };
 
 export function make(opts: Opts) {
@@ -101,6 +102,6 @@ export function make(opts: Opts) {
     const store = new Map<string, any>();
     const cache = { del: async (k: string) => void store.delete(k), get: async (k: string) => store.get(k) ?? null, set: async (k: string, v: any) => void store.set(k, v), wrap: async (_k: string, _t: number, fn: () => any) => fn() };
     const assets = { generateAlt: vi.fn(async () => ({ alt: "A burst pipe under a sink", provider: "p", model: "m" })) };
-    const audit = new SeoAuditService(prisma as any, seo as any, assets as any, sitePages as any, cache as any, null as any);
+    const audit = new SeoAuditService(prisma as any, seo as any, assets as any, sitePages as any, cache as any, null as any, { forAudit: async () => opts.clusters ?? [] } as any);
     return { audit, ledger, seo, assets, store };
 }

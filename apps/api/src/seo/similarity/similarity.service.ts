@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma } from "@flowcms/db";
-import { mergeBands, scoreCluster, type Bands } from "@flowcms/shared";
+import { mergeBands, scoreCluster, type Band, type Bands } from "@flowcms/shared";
 import { PrismaService } from "../../prisma/prisma.service";
 import { fieldsOf } from "../../content/entry-validation";
 import { entryPath } from "../../content/route-path";
@@ -12,6 +12,10 @@ export const KEEP_REPORTS = 12;
 const SAMPLE = 50;
 const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
 const idsOf = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === "string" && !!x);
+
+/** One scored cluster of published pages, as the audit reads it. */
+export type AuditCluster = { id: string; label: string; hubId: string | null; band: Band; meanPairwise: number; uniqueWords: number; pages: { id: string; path?: string; maskTerms: string[] }[] };
+type AuditPage = { id: string; path: string; typeId: string; data: Record<string, unknown> };
 
 type TypeFull = TypeRow & { pluralApiId: string | null };
 
@@ -80,6 +84,34 @@ export class SimilarityService {
         return { reports: rows.map((r) => ({ ruleKey: r.ruleKey, createdAt: r.createdAt, result: r.result })) };
     }
 
+    /** Reference fields a rule reads: its group, hub, mask paths and the type's URL pattern. */
+    private refNames(type: TypeFull, rule: RuleLike): string[] {
+        const pattern = placeholdersIn(String((type.schema as { routePattern?: unknown } | null)?.routePattern ?? ""));
+        const names = new Set([rule.groupByField, rule.hubField ?? "", ...rule.maskFields.filter((f) => f.includes(".")).map((f) => f.split(".")[0]), ...pattern.map((k) => k.split(".")[0])]);
+        names.delete("");
+        return [...names];
+    }
+
+    /** The audit's view: every rule's clusters over the given published pages (live
+     *  copy), scored with the rule's bands. Stored rules, else the suggested ones. */
+    async forAudit(workspaceId: string, pages: AuditPage[]): Promise<AuditCluster[]> {
+        const { rules } = await this.rules(workspaceId);
+        const types = await this.types(workspaceId);
+        const out: AuditCluster[] = [];
+        for (const rule of rules) {
+            const type = types.find((t) => t.apiId === rule.contentTypeApiId);
+            const mine = pages.filter((p) => p.typeId === type?.id);
+            if (!type || mine.length < 2) continue;
+            const refs = await this.refsOf(workspaceId, mine, this.refNames(type, rule));
+            const entries: EntryRow[] = mine.map((p) => ({ id: p.id, path: p.path, data: p.data }));
+            for (const c of buildClusters(entries, refs, rule)) {
+                const s = await scoreCluster(c.pages, { bands: mergeBands(rule.bands as Partial<Bands> | null), yield: yieldLoop });
+                out.push({ id: `${rule.key}:${c.key}`, label: c.label, hubId: c.hubId, band: s.band, meanPairwise: s.meanPairwise, uniqueWords: s.uniqueWords8, pages: c.pages.map((p) => ({ id: p.id, path: p.path, maskTerms: p.maskTerms })) });
+            }
+        }
+        return out;
+    }
+
     /** Pages of the rule's type with their real paths, and what they reference. */
     private async load(workspaceId: string, rule: RuleLike) {
         const type = (await this.types(workspaceId)).find((t) => t.apiId === rule.contentTypeApiId);
@@ -90,9 +122,7 @@ export class SimilarityService {
             orderBy: { id: "asc" },
         });
         const pattern = placeholdersIn(String((type.schema as { routePattern?: unknown } | null)?.routePattern ?? ""));
-        const names = new Set([rule.groupByField, rule.hubField ?? "", ...rule.maskFields.filter((f) => f.includes(".")).map((f) => f.split(".")[0]), ...pattern.map((k) => k.split(".")[0])]);
-        names.delete("");
-        const refs = await this.refsOf(workspaceId, rows, [...names]);
+        const refs = await this.refsOf(workspaceId, rows, this.refNames(type, rule));
         const fields = fieldsOf(type.schema);
         const entries: EntryRow[] = [];
         for (const e of rows) {

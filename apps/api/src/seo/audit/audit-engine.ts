@@ -14,6 +14,7 @@
  */
 
 import type { SeoTask } from "../../ai/model-tiers";
+import { MASK_TOKEN, overlap, shingles, words as sharedWords } from "@flowcms/shared";
 import { SEO_CODES, lookupCode, codesForTask, type Severity } from "./seo-codes";
 
 export interface Finding {
@@ -221,55 +222,55 @@ export function auditPage(p: PageInput): Finding[] {
 
 // --- cross-page duplicate / self-plagiarism (site-scope; needs all pages) ---
 
-/** Detect pages whose body substantially overlaps another page on the same site
- *  (self-plagiarism). 6-gram shingles + overlap ratio. Pure, no deps. */
-export function detectDuplicatePages(
+/** Pages outside every similarity cluster whose body overlaps another page on the site
+ *  (self-plagiarism): the shared engine's 6-word shingles, the share of a page's
+ *  shingles found on its closest other page. `pages` is every page compared; `skip`
+ *  holds the ids that are in a cluster (they get one cluster finding instead). */
+export function closestDuplicates(
     pages: { id: string; title: string; url?: string; text: string }[],
+    skip: Set<string>,
     threshold = 0.25,
 ): { id: string; title: string; url?: string; similarity: number; otherTitle: string }[] {
-    const SHINGLE = 6;
     const MIN = 12; // too few shingles to judge
-    const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
-    const shingles = pages.map((p) => {
-        const w = norm(p.text);
-        const set = new Set<string>();
-        for (let i = 0; i + SHINGLE <= w.length; i++) set.add(w.slice(i, i + SHINGLE).join(" "));
-        return set;
-    });
+    const sets = pages.map((p) => shingles(sharedWords(p.text)));
     const out: { id: string; title: string; url?: string; similarity: number; otherTitle: string }[] = [];
     for (let i = 0; i < pages.length; i++) {
-        if (shingles[i].size < MIN) continue;
+        if (skip.has(pages[i].id) || sets[i].size < MIN) continue;
         let best = 0;
         let bestJ = -1;
         for (let j = 0; j < pages.length; j++) {
-            if (i === j || shingles[j].size < MIN) continue;
-            let shared = 0;
-            for (const s of shingles[i]) if (shingles[j].has(s)) shared++;
-            const sim = shared / shingles[i].size; // fraction of i's content seen on j
+            if (i === j || sets[j].size < MIN) continue;
+            const sim = overlap(sets[i], sets[j]);
             if (sim > best) { best = sim; bestJ = j; }
         }
-        if (best >= threshold && bestJ >= 0) {
-            out.push({ id: pages[i].id, title: pages[i].title, url: pages[i].url, similarity: Math.round(best * 100), otherTitle: pages[bestJ].title });
-        }
+        if (best >= threshold && bestJ >= 0) out.push({ id: pages[i].id, title: pages[i].title, url: pages[i].url, similarity: Math.round(best * 100), otherTitle: pages[bestJ].title });
     }
     return out;
 }
 
 /** Cluster pages whose titles target the same topic (content cannibalization) when
- *  there is no focus keyword / GSC data to rely on. Significant-token Jaccard. Pure. */
+ *  there is no focus keyword / GSC data to rely on. Significant-token Jaccard. Pure.
+ *  Template tokens ("{City:Near You}") and each page's own `mask` terms (its place
+ *  names) are dropped first. Pages that share a `groups` entry (one similarity
+ *  cluster, with its hub) are location variants by design and never join. */
 const TITLE_STOP = new Set("a an the and or for to of in on with your our how what why best top guide tips ways vs 2023 2024 2025 2026 new ultimate complete".split(" "));
+export const stripTokens = (s: string) => s.replace(/\{[^}]*\}/g, " ");
+/** Lower-cased words of `s` with template tokens and mask terms removed. */
+export const unmasked = (s: string, mask: string[] = []) => sharedWords(stripTokens(s), mask).filter((w) => w !== MASK_TOKEN);
+type TitlePage = { id: string; title: string; url?: string; mask?: string[]; groups?: string[] };
 export function clusterSimilarTitles(
-    pages: { id: string; title: string; url?: string }[],
+    pages: TitlePage[],
     threshold = 0.6,
-): { keyword: string; pages: { id: string; title: string; url?: string }[] }[] {
-    const tokens = pages.map((p) => new Set(p.title.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length > 2 && !TITLE_STOP.has(w))));
+): { keyword: string; pages: TitlePage[] }[] {
+    const tokens = pages.map((p) => new Set(unmasked(p.title, p.mask).filter((w) => w.length > 2 && !TITLE_STOP.has(w))));
+    const sameGroup = (a: TitlePage, b: TitlePage) => !!a.groups?.some((g) => b.groups?.includes(g));
     const used = new Array(pages.length).fill(false);
-    const clusters: { keyword: string; pages: { id: string; title: string; url?: string }[] }[] = [];
+    const clusters: { keyword: string; pages: TitlePage[] }[] = [];
     for (let i = 0; i < pages.length; i++) {
         if (used[i] || tokens[i].size < 2) continue;
         const group = [i];
         for (let j = i + 1; j < pages.length; j++) {
-            if (used[j] || tokens[j].size < 2) continue;
+            if (used[j] || tokens[j].size < 2 || group.some((g) => sameGroup(pages[g], pages[j]))) continue;
             let shared = 0;
             for (const t of tokens[i]) if (tokens[j].has(t)) shared++;
             const jac = shared / new Set([...tokens[i], ...tokens[j]]).size;

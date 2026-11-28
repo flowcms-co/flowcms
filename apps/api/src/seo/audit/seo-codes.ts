@@ -69,6 +69,8 @@ export const SEO_CODES: Record<string, SeoCode> = {
     READABILITY_HARD: { code: "READABILITY_HARD", task: "onpage_seo_audit", severity: 1, label: "Hard to read", explanation: "Flesch reading ease is low — sentences are long/complex.", fixHint: "Shorten sentences; use simpler words.", graphKey: "content.readability", ai: "fix" },
     DUPLICATE_CONTENT: { code: "DUPLICATE_CONTENT", task: "onpage_seo_audit", severity: 2, label: "Duplicate passage", explanation: "A passage closely matches another page on this site.", fixHint: "Rewrite the duplicated passage or canonicalize.", graphKey: "content.duplicate", ai: "fix" },
 
+    SIMILARITY_CLUSTER: { code: "SIMILARITY_CLUSTER", task: "onpage_seo_audit", severity: 2, label: "Similar pages in a cluster", explanation: "{kw} share a lot of the same text.", fixHint: "Open SEO > Similarity and add unique content to each page.", graphKey: "content.duplicate", ai: "none" },
+
     // ---- gsc_ga_analysis ----
     GSC_CTR_DROP: { code: "GSC_CTR_DROP", task: "gsc_ga_analysis", severity: 2, label: "CTR dropping", explanation: "Click-through rate fell vs the prior period.", fixHint: "Refresh the title/description to be more compelling.", graphKey: "gsc.ctr", ai: "explain" },
     GSC_POSITION_DROP: { code: "GSC_POSITION_DROP", task: "gsc_ga_analysis", severity: 2, label: "Ranking dropped", explanation: "Average position worsened for this page/query.", fixHint: "Review competitors and refresh the content.", graphKey: "gsc.position", ai: "explain" },

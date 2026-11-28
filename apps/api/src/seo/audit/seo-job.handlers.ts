@@ -201,6 +201,7 @@ export class SeoJobHandlers implements OnModuleInit {
             if (!Object.keys(patch).length) return;
         } else {
             // content rewrite (thin / readability / duplicate / headings)
+            if (key === "SIMILARITY_CLUSTER") throw new Error("A cluster has no per-page rewrite; open SEO > Similarity");
             const instruction =
                 key === "THIN_CONTENT" ? "Expand this page with useful, original, well-structured detail (keep the same topic and voice)."
                 : key === "READABILITY_HARD" ? "Rewrite this page to be clearer and easier to read: shorter sentences, simpler words, keep all meaning."

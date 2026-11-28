@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { writableMeta } from "./seo-job.handlers";
+import { clusterSimilarTitles } from "./audit-engine";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { LIVE, make, page } from "./audit.harness";
@@ -157,5 +158,60 @@ describe("rows from before", () => {
         const mid = await audit.issues("w");
         expect(mid.run).toEqual({ done: 1, total: 2, startedAt });
         expect(mid.counts.pages).toBe(1);
+    });
+});
+
+describe("similarity clusters in the audit", () => {
+    const text = (seed: string) => ({ body: `<p>${Array.from({ length: 60 }, (_, w) => `${seed}${w}`).join(" ")}</p>` });
+    const cluster = (ids: string[], extra: Record<string, unknown> = {}) => ({ id: "r:svc", label: "Water damage city pages", hubId: null, band: "red", meanPairwise: 0.37, uniqueWords: 114, pages: ids.map((id) => ({ id, path: `/water/${id}`, maskTerms: [] })), ...extra });
+    const run = async (pages: any[], clusters: any[] = []) => {
+        const { audit } = make({ pages, clusters });
+        await audit.auditWorkspace("w");
+        return audit.issues("w");
+    };
+
+    it("one cluster finding replaces the per-page duplicates of its pages, with no AI fix", async () => {
+        const same = text("same");
+        const pages = ["a", "b", "c"].map((id) => page(id, `/water/${id}`, same));
+        const issues = await run(pages, [cluster(["a", "b", "c"])]);
+        expect(issues.groups.find((g) => g.key === "DUPLICATE_CONTENT")).toBeUndefined();
+        const g = issues.groups.find((x) => x.key === "SIMILARITY_CLUSTER")!;
+        expect(g.count).toBe(1);
+        expect(g.ai).toBe("none");
+        expect(g.fix).toBe("instructions");
+        expect(g.pages[0]).toMatchObject({ title: "Water damage city pages", url: "/water/a", priority: "high" });
+        expect(g.pages[0].detail).toBe("37% shared on average, about 114 unique words per page (red). Open SEO > Similarity.");
+    });
+
+    it("a green cluster raises nothing; a page outside every cluster is still flagged at 25%", async () => {
+        const same = text("same");
+        const pages = ["a", "b", "u1", "u2"].map((id) => page(id, `/p/${id}`, id.startsWith("u") ? text("uniq") : same));
+        const issues = await run(pages, [cluster(["a", "b"], { band: "green" })]);
+        expect(issues.groups.find((g) => g.key === "SIMILARITY_CLUSTER")).toBeUndefined();
+        const d = issues.groups.find((g) => g.key === "DUPLICATE_CONTENT")!;
+        expect(d.pages.map((p) => p.id).sort()).toEqual(["u1", "u2"]);
+    });
+
+    it("location variants of one cluster are never a cannibalization pair; a real cross-type pair is", async () => {
+        const mk = (id: string, title: string, extra = {}) => page(id, `/x/${id}`, text(id), { title, ...extra });
+        const pages = [
+            mk("a", "Water Damage Restoration in Lodi {City:Near You}"),
+            mk("b", "Water Damage Restoration in Tracy {City:Near You}"),
+            mk("i1", "Flood Damage Insurance Claims"),
+            mk("i2", "Water Damage Insurance Claims"),
+        ];
+        const issues = await run(pages, [cluster(["a", "b"], { band: "green", pages: [{ id: "a", maskTerms: ["Lodi"] }, { id: "b", maskTerms: ["Tracy"] }] })]);
+        const c = issues.groups.find((g) => g.key === "CANNIBALIZATION")!;
+        expect(c.pages.map((p) => p.id).sort()).toEqual(["i1", "i2"]);
+    });
+});
+
+describe("clusterSimilarTitles", () => {
+    it("strips template tokens and mask terms, and skips pages that share a cluster", () => {
+        const pairs = (ps: Parameters<typeof clusterSimilarTitles>[0]) => clusterSimilarTitles(ps).map((c) => c.pages.map((p) => p.id));
+        const t = (id: string, title: string, extra = {}) => ({ id, title, ...extra });
+        expect(pairs([t("a", "Roof Repair {City:Near You}"), t("b", "Roof Repair {City, ST:Near You}")])).toEqual([["a", "b"]]);
+        expect(pairs([t("a", "Roof Repair Lodi", { mask: ["Lodi"] }), t("b", "Roof Repair Tracy", { mask: ["Tracy"] })])).toEqual([["a", "b"]]);
+        expect(pairs([t("a", "Roof Repair Lodi", { mask: ["Lodi"], groups: ["g"] }), t("b", "Roof Repair Tracy", { mask: ["Tracy"], groups: ["g"] })])).toEqual([]);
     });
 });
