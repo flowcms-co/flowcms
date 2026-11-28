@@ -93,7 +93,8 @@ export class SimilarityService {
     /** The latest report for each rule. Without `full` (no `similarity_meter`) the worst pages and
      *  repeated passages, the per-page data, are left out. */
     async latest(workspaceId: string, full = true) {
-        const rows = await this.prisma.similarityReport.findMany({ where: { workspaceId }, orderBy: { createdAt: "desc" }, distinct: ["ruleKey"] });
+        const keys = (await this.rules(workspaceId)).rules.map((r) => r.key); // deleted rules' reports stay out
+        const rows = await this.prisma.similarityReport.findMany({ where: { workspaceId, ruleKey: { in: keys } }, orderBy: { createdAt: "desc" }, distinct: ["ruleKey"] });
         const strip = (result: unknown) => {
             const r = result as { clusters?: Record<string, unknown>[] } | null;
             if (!r?.clusters) return result;
