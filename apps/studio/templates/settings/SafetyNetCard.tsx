@@ -5,8 +5,9 @@ import Card from "@/components/ui/Card";
 import { confirm, notice } from "@/components/providers/ConfirmProvider";
 import { api, ApiError, API_BASE } from "@/lib/api";
 import { useWorkspace } from "@/lib/useWorkspace";
+import { AgentMark } from "@/components/ui/Avatar";
 
-type Snapshot = { id: string; kind: string; note: string | null; counts: { types: number; entries: number; media: number }; sizeBytes: number; createdBy: string | null; createdAt: string };
+type Snapshot = { id: string; kind: string; note: string | null; counts: { types: number; entries: number; media: number }; sizeBytes: number; createdBy: string | null; createdByKind?: string | null; createdAt: string };
 
 const KIND_LABEL: Record<string, string> = { daily: "Daily", manual: "Manual", "pre-bulk-delete": "Before a bulk delete", "pre-rollback": "Before a rollback" };
 const size = (b: number) => (b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / (1024 * 1024)).toFixed(1)} MB`);
@@ -85,7 +86,13 @@ const SafetyNetCard = () => {
                                 </div>
                                 <div className="text-caption-2 text-grey">
                                     {s.counts.entries} entries · {s.counts.types} types · {s.counts.media} files · {size(s.sizeBytes)}
-                                    {s.createdBy ? ` · ${s.createdBy}` : ""}
+                                    {s.createdBy && (
+                                        <>
+                                            {" · "}
+                                            <AgentMark kind={s.createdByKind} />
+                                            {s.createdBy}
+                                        </>
+                                    )}
                                     {s.note ? ` · ${s.note}` : ""}
                                 </div>
                             </div>

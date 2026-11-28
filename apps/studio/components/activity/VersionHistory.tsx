@@ -7,6 +7,7 @@ import { isImageRef, preview, topFields, type FieldChange } from "@/lib/activity
 import { useAuth } from "@/components/providers/AuthProvider";
 import ChangeList from "@/components/activity/ChangeList";
 import { cn } from "@/lib/cn";
+import { AgentMark } from "@/components/ui/Avatar";
 
 export type Version = {
     id: string;
@@ -16,6 +17,7 @@ export type Version = {
     note: string | null;
     title: string;
     author: string | null;
+    authorKind?: string | null;
     createdAt: string;
     updatedAt?: string;
 };
@@ -64,7 +66,8 @@ const VersionHistory = ({ entryId, onRestored, variant = "panel" }: { entryId: s
                                 {i === 0 && <span className="text-caption-2 text-grey">current</span>}
                             </div>
                             <div className="text-caption-2 text-grey" suppressHydrationWarning>
-                                {v.author ?? "API agent"} · {new Date(v.updatedAt ?? v.createdAt).toLocaleString()}
+                                <AgentMark kind={v.authorKind} />
+                                {v.author ?? "Unknown"} · {new Date(v.updatedAt ?? v.createdAt).toLocaleString()}
                             </div>
                             {v.note && <div className="text-caption-2 italic text-grey">{v.note}</div>}
                         </button>
@@ -156,7 +159,8 @@ const VersionModal = ({ entryId, versionId, isCurrent, onClose, onRestored }: { 
                                                     Version {detail.versionNumber} <LabelBadge label={detail.label} />
                                                 </Dialog.Title>
                                                 <p className="mt-0.5 text-caption-2 text-grey" suppressHydrationWarning>
-                                                    {detail.author ?? "API agent"} · {new Date(detail.updatedAt ?? detail.createdAt).toLocaleString()}
+                                                    <AgentMark kind={detail.authorKind} />
+                                                    {detail.author ?? "Unknown"} · {new Date(detail.updatedAt ?? detail.createdAt).toLocaleString()}
                                                     {detail.note ? ` · ${detail.note}` : ""}
                                                 </p>
                                             </div>

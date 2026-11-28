@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Image from "next/image";
 import { cn } from "@/lib/cn";
-import { characterSrc, legacyCharacterSrc, resolveCharacter, withAvatarFallback } from "@/lib/avatar";
+import { AGENT_AVATAR_SRC, characterSrc, legacyCharacterSrc, resolveCharacter, withAvatarFallback } from "@/lib/avatar";
 
 const initials = (name?: string | null) =>
     (name || "?")
@@ -14,7 +14,8 @@ const initials = (name?: string | null) =>
         .toUpperCase();
 
 /**
- * A person's avatar. Order of preference: an uploaded image (`src`) → the user's
+ * An avatar. `agent` shows the agent picture, whatever else is passed. For a
+ * person, the order of preference is: an uploaded image (`src`) → the user's
  * chosen 3D character (`character`, an `avatarStyle` key) → a character picked
  * deterministically from their `userId` → initials. Avatars are the brand-allowed
  * exception to the no-circles rule, so they're round by default (`square` opts
@@ -28,6 +29,7 @@ const Avatar = ({
     size = 36,
     square = false,
     ring = false,
+    agent = false,
     className,
 }: {
     userId?: string | null;
@@ -37,11 +39,17 @@ const Avatar = ({
     size?: number;
     square?: boolean;
     ring?: boolean;
+    agent?: boolean;
     className?: string;
 }) => {
     const [failed, setFailed] = useState(false);
     const shape = square ? "rounded-md" : "rounded-full";
     const cls = cn("shrink-0 bg-lavender-mist object-cover dark:bg-dark-3", shape, ring && "ring-2 ring-white dark:ring-dark-1", className);
+
+    if (agent) {
+        // eslint-disable-next-line @next/next/no-img-element
+        return <img src={AGENT_AVATAR_SRC} alt={name || ""} width={size} height={size} style={{ width: size, height: size }} className={cls} />;
+    }
 
     // Initials fallback (no identity, or an image failed to load).
     if (failed || (!src && !userId && !character)) {
@@ -77,5 +85,9 @@ const Avatar = ({
         />
     );
 };
+
+/** The small agent picture before a name in a text-only row; nothing for anyone else. */
+export const AgentMark = ({ kind }: { kind?: string | null }) =>
+    kind === "agent" ? <Avatar agent size={16} className="mr-1.5 inline-block align-[-0.1875rem]" /> : null;
 
 export default Avatar;

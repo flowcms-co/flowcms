@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from "@nestjs/comm
 import { ApiToken, ApiTokenType } from "@flowcms/db";
 import { generateToken } from "@flowcms/shared";
 import { PrismaService } from "../prisma/prisma.service";
+import { agentName } from "../common/actor";
 
 export class CreateApiTokenInput {
     name!: string;
@@ -32,6 +33,8 @@ export class ApiTokensService {
             name: t.name,
             prefix: t.prefix,
             type: t.type,
+            // How a write token's changes are named wherever they are shown.
+            historyName: t.type === "AGENT" || t.type === "ADMIN" ? agentName(t.name) : null,
             scopes: (t.scopes as string[]) ?? [],
             lastUsedAt: t.lastUsedAt,
             expiresAt: t.expiresAt,

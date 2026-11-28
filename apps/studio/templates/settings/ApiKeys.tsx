@@ -10,6 +10,7 @@ import { useDisplayBase } from "@/lib/useDisplayBase";
 import { formatDate } from "@/lib/format";
 import { confirm, notice } from "@/components/providers/ConfirmProvider";
 import { PERMISSIONS } from "@flowcms/shared/permissions";
+import { AgentMark } from "@/components/ui/Avatar";
 
 type Token = {
     id: string;
@@ -20,6 +21,8 @@ type Token = {
     lastUsedAt: string | null;
     expiresAt: string | null;
     createdAt: string;
+    /** How a write token's changes are named; null for read tokens. */
+    historyName?: string | null;
 };
 
 const TYPE_LABEL: Record<Token["type"], string> = {
@@ -268,6 +271,12 @@ const ApiKeys = () => {
                                 </div>
                                 <code className="mt-1 block font-mono text-caption-2 text-grey">{t.prefix}…••••••••</code>
                                 {scopeSummary(t) && <div className="mt-1 text-caption-2 text-grey">{scopeSummary(t)}</div>}
+                                {t.historyName && (
+                                    <div className="mt-1 text-caption-2 text-grey">
+                                        <AgentMark kind="agent" />
+                                        Shows in history as {t.historyName}
+                                    </div>
+                                )}
                             </div>
                             <div className="text-caption-2 text-grey text-right">
                                 <div suppressHydrationWarning>Created {formatDate(t.createdAt)}</div>

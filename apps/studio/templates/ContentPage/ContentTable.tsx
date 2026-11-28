@@ -45,6 +45,7 @@ type EntryRow = {
         id?: string | null;
         avatarUrl?: string | null;
         avatarStyle?: string | null;
+        kind?: string;
     };
     locale: string;
     seoScore: number | null;
@@ -64,6 +65,7 @@ type ApiEntry = {
         id?: string | null;
         avatarUrl?: string | null;
         avatarStyle?: string | null;
+        kind?: string;
     } | null;
     updatedAt: string;
     data: Record<string, unknown> | null;
@@ -687,6 +689,7 @@ const Row = ({
             <div className="hidden md:flex items-center gap-2 min-w-0">
                 <Avatar
                     size={28}
+                    agent={row.author.kind === "agent"}
                     userId={row.author.id}
                     src={row.author.avatarUrl}
                     character={row.author.avatarStyle}

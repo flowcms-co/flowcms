@@ -14,6 +14,7 @@ import { escapeHtml } from "@flowcms/shared/strings";
 import VersionHistory from "@/components/activity/VersionHistory";
 import ActivityFeed from "@/components/activity/ActivityFeed";
 import { actionLabel } from "@/lib/activity";
+import { AgentMark } from "@/components/ui/Avatar";
 
 type PanelTab = "seo" | "ai" | "review" | "schema" | "versions" | "activity";
 type EntryData = Record<string, unknown>;
@@ -348,7 +349,7 @@ const SchemaTab = ({ title, data, patchData }: { title: string; data: EntryData;
 /* ---------------- Review ---------------- */
 const STATUS_LABEL: Record<string, string> = { DRAFT: "Draft", IN_REVIEW: "In review", APPROVED: "Approved", SCHEDULED: "Scheduled", PUBLISHED: "Published", ARCHIVED: "Archived" };
 type ReviewRow = { reviewer: string; decision: "APPROVED" | "CHANGES_REQUESTED"; note: string | null; at: string };
-type SignoffRow = { id: string; action: string; actor: string; at: string; version: number | null; note: string | null; fromVersion: number | null };
+type SignoffRow = { id: string; action: string; actor: string; actorKind?: string; at: string; version: number | null; note: string | null; fromVersion: number | null };
 type ReviewsResp = { status: string; approvalsRequired: number; approvals: number; isApproved: boolean; enforced: boolean; reviews: ReviewRow[]; history?: SignoffRow[] };
 
 // Read-only sign-off log. Submitting for approval, approving, and publishing all
@@ -469,6 +470,7 @@ const ReviewTab = ({ entryId, status }: { entryId: string; status: string; onSta
                                     <span className="ml-auto shrink-0 text-[0.6875rem] text-grey" suppressHydrationWarning>{new Date(h.at).toLocaleString()}</span>
                                 </div>
                                 <span className="text-caption-2 text-grey">
+                                    <AgentMark kind={h.actorKind} />
                                     {h.actor}
                                     {h.fromVersion != null ? ` · from v${h.fromVersion}` : ""}
                                     {h.note ? ` · “${h.note}”` : ""}

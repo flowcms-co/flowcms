@@ -16,7 +16,7 @@ export type DashboardSummary = {
     perLocale: boolean;
     // Workspace-wide sections are null for roles that can't publish.
     pipeline: { draft: number; review: number; approved: number; scheduled: number; published: number } | null;
-    activity: { id: string; entryId: string; person: string; role: string; roleName: string; action: string; target: string; type: string; at: string; authorId?: string | null; avatarUrl?: string | null; avatarStyle?: string | null }[] | null;
+    activity: { id: string; entryId: string; person: string; role: string; roleName: string; action: string; target: string; type: string; at: string; authorId?: string | null; avatarUrl?: string | null; avatarStyle?: string | null; kind?: string }[] | null;
     calendar: { id: string; title: string; type: string; date: string | null; status: string }[] | null;
     my: {
         drafts: number;
