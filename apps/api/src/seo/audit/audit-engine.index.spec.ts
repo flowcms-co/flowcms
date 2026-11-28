@@ -72,7 +72,7 @@ describe("token index and shingle index give the old answers", () => {
         const base = Array.from({ length: 12 }, (_, i) => Array.from({ length: 60 }, (_, w) => `b${i}w${w}`).join(" "));
         const pages = Array.from({ length: 120 }, (_, i) => ({
             id: `d${i}`, title: `T${i}`, url: `/d${i}`,
-            text: i % 7 === 0 ? "too short" : base[i % 12].split(" ").map((w, k) => (k % (3 + (i % 5)) === 0 ? `x${i}y${k}` : w)).join(" "),
+            text: i % 7 === 0 ? "too short" : base[i % 12].split(" ").map((w, k) => (k % (14 + (i % 5)) === 0 ? `x${i}y${k}` : w)).join(" "),
         }));
         const skip = new Set(["d5", "d17"]);
         const out = closestDuplicates(pages, skip);
