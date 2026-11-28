@@ -15,6 +15,7 @@ import VersionHistory from "@/components/activity/VersionHistory";
 import ActivityFeed from "@/components/activity/ActivityFeed";
 import { actionLabel } from "@/lib/activity";
 import SimilarityBadge from "./SimilarityBadge";
+import { entryText } from "@/lib/entryText";
 
 type PanelTab = "seo" | "ai" | "review" | "schema" | "versions" | "activity";
 type EntryData = Record<string, unknown>;
@@ -135,7 +136,10 @@ const SeoTab = ({ editor, title, data, patchData, entryId, getDraft, tick }: { e
     const [saving, setSaving] = useState(false);
     const [saved, setSaved] = useState<"ok" | "failed" | null>(null);
 
-    const bodyText = editor?.getText() ?? "";
+    // All the page's copy (sections, intro, FAQs, body), not only the body editor: section-built pages have no body.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `tick` changes on every edit, so the open draft is re-read.
+    const bodyText = useMemo(() => entryText(getDraft?.() ?? data) || (editor?.getText() ?? ""), [getDraft, data, editor, tick]);
+    const words = bodyText.trim().split(/\s+/).filter(Boolean).length;
     const checks = useMemo(() => {
         const kw = focusKeyword.trim().toLowerCase();
         return [
@@ -143,10 +147,10 @@ const SeoTab = ({ editor, title, data, patchData, entryId, getDraft, tick }: { e
             { label: "Meta description length", ok: metaDescription.length >= 70 && metaDescription.length <= 160, hint: `${metaDescription.length} chars (aim 70–160)` },
             { label: "Focus keyword set", ok: kw.length > 0, hint: kw ? `“${focusKeyword}”` : "Add a focus keyword" },
             { label: "Keyword in title", ok: !!kw && metaTitle.toLowerCase().includes(kw), hint: "Use the keyword in the title" },
-            { label: "Keyword in content", ok: !!kw && bodyText.toLowerCase().includes(kw), hint: "Mention the keyword in the body" },
-            { label: "Content length", ok: bodyText.trim().split(/\s+/).filter(Boolean).length >= 300, hint: `${bodyText.trim().split(/\s+/).filter(Boolean).length} words (aim 300+)` },
+            { label: "Keyword in content", ok: !!kw && bodyText.toLowerCase().includes(kw), hint: "Mention the keyword in the page copy" },
+            { label: "Content length", ok: words >= 300, hint: `${words} words (aim 300+)` },
         ];
-    }, [metaTitle, metaDescription, focusKeyword, bodyText]);
+    }, [metaTitle, metaDescription, focusKeyword, bodyText, words]);
     const passed = checks.filter((c) => c.ok).length;
     const score = Math.round((passed / checks.length) * 100);
 
