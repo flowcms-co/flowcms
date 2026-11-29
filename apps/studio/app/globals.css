@@ -537,6 +537,6 @@ html.dark {
     cursor: pointer;
 }
 .dark .flow-prose .flow-link-assist {
-    background: color-mix(in srgb, var(--color-lilac) 22%, transparent);
-    text-decoration-color: var(--color-lilac);
+    background: color-mix(in srgb, var(--color-primary) 30%, transparent);
+    text-decoration-color: color-mix(in srgb, var(--color-primary) 60%, white);
 }
