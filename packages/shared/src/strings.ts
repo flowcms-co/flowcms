@@ -24,19 +24,26 @@ export function pluralize(word: string): string {
     return `${word}s`;
 }
 
+const NAMED: Record<string, string> = { quot: '"', apos: "'", lt: "<", gt: ">", amp: "&", nbsp: " ", rsquo: "'", lsquo: "'", ldquo: '"', rdquo: '"' };
+/** Decode HTML entities in one pass: the named ones above plus any decimal or hex
+ *  numeric entity (`&#39;`, `&#x27;`). One pass, so `&amp;lt;` reads back as `&lt;`. */
+export function decodeEntities(s: string): string {
+    return s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z]+));/gi, (m, dec, hex, name) => {
+        if (name) return NAMED[name.toLowerCase()] ?? m;
+        const n = dec ? Number(dec) : parseInt(hex, 16);
+        return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
+    });
+}
+
 /** Plain text from an HTML fragment: drops script/style blocks and tags,
- *  decodes common entities, collapses whitespace. */
+ *  decodes entities, collapses whitespace. */
 export function stripTags(html: string): string {
-    return html
-        .replace(/<script[\s\S]*?<\/script>/gi, " ")
-        .replace(/<style[\s\S]*?<\/style>/gi, " ")
-        .replace(/<[^>]+>/g, " ")
-        .replace(/&nbsp;/g, " ")
-        .replace(/&amp;/g, "&")
-        .replace(/&lt;/g, "<")
-        .replace(/&gt;/g, ">")
-        .replace(/&#39;|&rsquo;|&lsquo;/g, "'")
-        .replace(/&quot;|&ldquo;|&rdquo;/g, '"')
+    return decodeEntities(
+        html
+            .replace(/<script[\s\S]*?<\/script>/gi, " ")
+            .replace(/<style[\s\S]*?<\/style>/gi, " ")
+            .replace(/<[^>]+>/g, " "),
+    )
         .replace(/\s+/g, " ")
         .trim();
 }

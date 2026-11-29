@@ -70,6 +70,8 @@ type IssuesResult = {
     categories: CategoryMeta[];
     groups: IssueGroup[];
     quickWins: IssueGroup[];
+    /** Tips outside the issue totals (e.g. long sentences). */
+    suggestions?: IssueGroup[];
 };
 type AutoConfig = {
     enabled: boolean;
@@ -679,6 +681,17 @@ const Optimizer = () => {
                             aiSecondary={aiSecondary}
                             isBatchable={isBatchable}
                         />
+                    ))}
+                </div>
+            )}
+
+            {loaded && !building && (data?.suggestions ?? []).length > 0 && (
+                <div data-testid="opt-suggestions" className="flex flex-col gap-1 rounded-2xl border border-grey-light/70 px-4 py-3 dark:border-grey-light/12">
+                    <p className="text-caption-1 font-medium text-grey">Suggestions</p>
+                    {data!.suggestions!.map((g) => (
+                        <p key={g.key} className="text-caption-1 text-grey">
+                            {g.explanation} <span>{g.count} page{g.count === 1 ? "" : "s"}.</span>
+                        </p>
                     ))}
                 </div>
             )}

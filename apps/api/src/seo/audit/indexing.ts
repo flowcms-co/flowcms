@@ -6,7 +6,7 @@ import type { RenderedFinding } from "./audit-engine";
 
 /** Bump when detectors change what they report, so rows written by older rules are
  *  discarded instead of shown as current. Stored as a prefix of the row's hash. */
-export const RULES_VERSION = "r3";
+export const RULES_VERSION = "r4";
 export const withRules = (hash: string) => `${RULES_VERSION}:${hash}`;
 export const isCurrentRules = (stored: string) => stored === "" || stored.startsWith(`${RULES_VERSION}:`);
 

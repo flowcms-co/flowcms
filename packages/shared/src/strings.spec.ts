@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { slugify, stripTags, escapeHtml, isAltFieldName, pairedAltField } from "./strings";
+import { decodeEntities, slugify, stripTags, escapeHtml, isAltFieldName, pairedAltField } from "./strings";
 
 describe("slugify", () => {
     it("slugs, truncates without trailing dash, and falls back", () => {
@@ -13,6 +13,15 @@ describe("slugify", () => {
 describe("stripTags", () => {
     it("drops tags/script/style and decodes common entities", () => {
         expect(stripTags("<p>a &amp; b</p><script>x()</script><style>p{}</style>")).toBe("a & b");
+    });
+});
+
+describe("decodeEntities", () => {
+    it("decodes named, decimal and hex entities in one pass", () => {
+        expect(decodeEntities("won&#x27;t &#39;a&#39; &quot;b&quot; &amp;lt; &nbsp;x &unknown;")).toBe("won't 'a' \"b\" &lt;  x &unknown;");
+    });
+    it("lets stripTags measure real text", () => {
+        expect(stripTags("<p>won&#x27;t&nbsp;go</p>")).toBe("won't go");
     });
 });
 

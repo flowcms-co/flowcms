@@ -14,7 +14,7 @@
  */
 
 import type { SeoTask } from "../../ai/model-tiers";
-import { MASK_TOKEN, shingles, words as sharedWords } from "@flowcms/shared";
+import { MASK_TOKEN, decodeEntities, shingles, words as sharedWords } from "@flowcms/shared";
 import { SEO_CODES, lookupCode, codesForTask, type Severity } from "./seo-codes";
 
 export interface Finding {
@@ -119,17 +119,35 @@ export function trimMeta(s: string, max: number): string {
     return cut.replace(/[\s,;:.–—-]+$/, "").trim();
 }
 
+const KW_STOP = new Set("in the a an of for to and near me your my".split(" "));
+/** ponytail: suffix stem (s, es, ed, ing, then a trailing e), not a real stemmer. It joins
+ *  cost/costs, flood/flooded/floods, damage/damages, but not business/businesses or
+ *  irregular forms (flood/flooding is fine, leak/leaky is not). Swap in a stemmer lib if misses show up. */
+const stem = (w: string) => {
+    const r = w.replace(/(?:ing|ed|es|s)$/, "");
+    return (r.length >= 3 ? r : w).replace(/(?<=..)e$/, "");
+};
+/** The words of `s` that carry meaning: decoded, lowercased, punctuation and stopwords dropped, stemmed. */
+const kwWords = (s: string) =>
+    decodeEntities(s).toLowerCase().replace(/['\u2019]/g, "").split(/[^\p{L}\p{N}]+/u).filter((w) => w && !KW_STOP.has(w)).map(stem);
+/** Whether every meaningful word of `kw` is in `text`, in any order. The one matcher for keyword-in-X rules. */
+export function hasKeyword(text: string, kw: string): boolean {
+    const have = new Set(kwWords(text));
+    return kwWords(kw).every((w) => have.has(w));
+}
+
 export function detectMeta(p: PageInput): Finding[] {
     const out: Finding[] = [];
-    const t = (p.metaTitle ?? "").trim();
+    // Entities (`&#x27;`) are one character on the live page, so measure the decoded text.
+    const t = decodeEntities(p.metaTitle ?? "").trim();
     if (!t) out.push(mk("META_TITLE_MISSING"));
     else if (!p.titleTemplated) {
         if (t.length > 60) out.push(mk("META_TITLE_LONG", { len: t.length, cur: t, rec: trimMeta(t, 60), recLen: trimMeta(t, 60).length }));
         else if (t.length < 30) out.push(mk("META_TITLE_SHORT", { len: t.length, cur: t }));
-        if (p.focusKeyword && !t.toLowerCase().includes(p.focusKeyword.toLowerCase()))
+        if (p.focusKeyword && !hasKeyword(t, p.focusKeyword))
             out.push(mk("META_TITLE_NO_KEYWORD", { kw: p.focusKeyword, cur: t }));
     }
-    const d = (p.metaDescription ?? "").trim();
+    const d = decodeEntities(p.metaDescription ?? "").trim();
     if (!d) { if (!p.descriptionInherited) out.push(mk("META_DESC_MISSING")); }
     else if (d.length > 160) out.push(mk("META_DESC_LONG", { len: d.length, cur: d, rec: trimMeta(d, 160), recLen: trimMeta(d, 160).length }));
     return out;

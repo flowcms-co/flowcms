@@ -94,6 +94,19 @@ describe("structured data findings", () => {
     });
 });
 
+describe("service schema", () => {
+    it("never flags a blog article whose title says pricing, but still flags a service page", async () => {
+        const art = { ...page("cost", "/blog/cost", {}, { title: "Water Damage Repair Cost Per Square Foot: What Affects Pricing?" }), pageType: "blog" };
+        const done = { ...page("done", "/blog/done", {}, { title: "Pricing guide" }), pageType: null, typeJsonLd: null };
+        const svc = { ...page("price", "/pricing", {}, { title: "Pricing" }), pageType: "service" };
+        const byUrl: Record<string, string[]> = { "/blog/cost": ["BlogPosting"], "/blog/done": ["BlogPosting"], "/pricing": ["WebPage"] };
+        const { audit } = make({ pages: [art, done, svc], site: "https://x.com", live: (url) => ({ ...LIVE, ldTypes: byUrl[new URL(url).pathname] }) });
+        await audit.auditWorkspace("w");
+        const { groups } = await audit.issues("w");
+        expect(groups.find((g) => g.key === "SCHEMA_SERVICE_MISSING")?.pages.map((p) => p.id)).toEqual(["price"]);
+    });
+});
+
 describe("site-wide findings", () => {
     it("count as one issue, not zero, when they have no page list", async () => {
         const vitals = { hasData: true, vitals: [{ metric: "LCP", value: "5s", status: "poor" }], opportunities: [{ code: "PERF_UNMINIFIED", title: "Minify", savingsMs: 0 }] };
@@ -142,7 +155,7 @@ describe("rows from before", () => {
         expect(before.groups.flatMap((g) => g.pages).some((p) => !p.url && !p.title)).toBe(false);
         await audit.auditWorkspace("w");
         expect(ledger.map((r) => r.target)).toEqual(["p1"]);
-        expect(ledger[0].contentHash).toMatch(/^r3:/);
+        expect(ledger[0].contentHash).toMatch(/^r4:/);
     });
 
     it("while a run is in progress, lays the live run state over the snapshot", async () => {

@@ -1,6 +1,7 @@
 import { LicenseService } from "../../license/license.service";
 import { ConflictException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@flowcms/db";
+import { decodeEntities } from "@flowcms/shared";
 import { PrismaService } from "../../prisma/prisma.service";
 import { MODEL_REGISTRY, type ModelId } from "../../ai/model-tiers";
 import {
@@ -22,7 +23,7 @@ import { ESCALATE_ROUNDS, RUN_BUDGET, SAMPLE_SIZE, estimateSeconds, fetchOrder, 
 import { verifyType } from "./audit-sample";
 import { FetchSession } from "../../common/ssrf";
 import { resolveTokens, str } from "./parse-content";
-import { RULES_VERSION, expectsArticle, missingArticle, noindexFindings, rankSignal, toPaths, withRules } from "./indexing";
+import { RULES_VERSION, expectsArticle, hasArticle, missingArticle, noindexFindings, rankSignal, toPaths, withRules } from "./indexing";
 import { CacheService } from "../../cache/cache.service";
 import { ContentEntriesService } from "../../content/content-entries.service";
 import { altBackfillPatch, altLookupFrom, type AltLookup } from "../../content/alt-backfill";
@@ -868,7 +869,7 @@ export class SeoAuditService {
             const input = entryToPageInput({ id: e.id, slug: e.slug, data: d });
             const live = liveById.get(e.id);
             const ok = live?.status === 200;
-            entryMeta.push({ id: e.id, title, focusKeyword: fk, url: e.path, text: input.bodyText ?? "", metaTitle: ok ? live.title : input.metaTitle ?? "", metaDescription: ok ? live.description : input.metaDescription ?? "" });
+            entryMeta.push({ id: e.id, title, focusKeyword: fk, url: e.path, text: input.bodyText ?? "", metaTitle: decodeEntities(ok ? live.title : input.metaTitle ?? ""), metaDescription: decodeEntities(ok ? live.description : input.metaDescription ?? "") });
         }
 
         // --- similarity clusters (the workspace's rules over these pages): location
@@ -930,9 +931,10 @@ export class SeoAuditService {
             const hay = `${slug} ${title.toLowerCase()}`;
             const isHome = url === "/" || slug === "home";
             const isOrgPage = isHome || /^(about|contact|team|company|careers)/.test(slug);
-            const isService = /(service|pricing|solution|capabilit|what-we-do|offering|package)/.test(hay);
+            const isArticle = expectsArticle({ pageType: e.pageType, jsonLd: e.typeJsonLd }) || hasArticle(have);
+            const isService = !isArticle && /(service|pricing|solution|capabilit|what-we-do|offering|package)/.test(hay);
             const looksFaq = /\bfaq\b|frequently asked/.test(hay) || (questionsById.get(e.id) ?? 0) >= 3;
-            if (expectsArticle({ pageType: e.pageType, jsonLd: e.typeJsonLd }) && missingArticle(have))
+            if (isArticle && missingArticle(have))
                 schemaPages.article.push({ id: e.id, url, title, schemaType: "Article", priority: /\/blog\//.test(url) ? "high" : "med" });
             if (looksFaq && !have.has("faqpage"))
                 schemaPages.faq.push({ id: e.id, url, title, schemaType: "FAQ", priority: "med" });

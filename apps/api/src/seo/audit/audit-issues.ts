@@ -119,7 +119,12 @@ export interface IssuesResult {
     categories: CategoryMeta[];
     groups: IssueGroup[];
     quickWins: IssueGroup[];
+    /** Low-key tips (see SUGGESTION_CODES): shown apart, never in the totals, score, categories or quick wins. */
+    suggestions: IssueGroup[];
 }
+
+/** Codes that are advice, not SEO problems. */
+export const SUGGESTION_CODES = new Set(["READABILITY_HARD"]);
 
 export const CATEGORY_LABELS: Record<IssueCategory, string> = {
     metadata: "Metadata",
@@ -315,6 +320,8 @@ export function buildIssues(pageRows: PageRow[], site: SiteFinding[], score: num
         if (!row.url && !row.title) continue;
         if (row.inferred) inferred++;
         else if (!row.findings.length) clean++;
+        // A page whose only findings are suggestions is still clean.
+        if (!row.inferred && row.findings.length && row.findings.every((f) => SUGGESTION_CODES.has(f.code))) clean++;
         for (const f of row.findings) {
             const g = byCode.get(f.code) ?? { sample: f, pages: [] };
             g.pages.push({ id: row.entryId, url: row.url, title: row.title, detail: f.fixHint, fetchedAt: row.fetchedAt?.toISOString() ?? null, inferred: row.inferred || undefined, ...enrichPage(f.code, f, row.url) });
@@ -322,13 +329,15 @@ export function buildIssues(pageRows: PageRow[], site: SiteFinding[], score: num
         }
     }
 
-    const groups: IssueGroup[] = [];
-    for (const [code, g] of byCode) groups.push(toGroup(code, g.sample, "page", g.pages, g.pages.length));
+    const all: IssueGroup[] = [];
+    for (const [code, g] of byCode) all.push(toGroup(code, g.sample, "page", g.pages, g.pages.length));
     for (const s of site) {
         const pages = s.pages ?? [];
         // A site-wide finding with no page list (slow LCP, unminified CSS) is one issue, not zero.
-        groups.push(toGroup(s.finding.code, s.finding, "site", pages, s.count ?? (pages.length || 1)));
+        all.push(toGroup(s.finding.code, s.finding, "site", pages, s.count ?? (pages.length || 1)));
     }
+    const suggestions = all.filter((g) => SUGGESTION_CODES.has(g.key));
+    const groups = all.filter((g) => !SUGGESTION_CODES.has(g.key));
 
     // Sort: severity desc, then effort easy-first, then more-affected first.
     groups.sort((a, b) =>
@@ -363,5 +372,6 @@ export function buildIssues(pageRows: PageRow[], site: SiteFinding[], score: num
         categories,
         groups,
         quickWins,
+        suggestions,
     };
 }

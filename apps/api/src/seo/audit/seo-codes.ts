@@ -65,7 +65,7 @@ export const SEO_CODES: Record<string, SeoCode> = {
     THIN_CONTENT: { code: "THIN_CONTENT", task: "onpage_seo_audit", severity: 2, label: "Thin content", explanation: "Very low word count rarely ranks for competitive terms.", fixHint: "Expand with useful, original detail.", graphKey: "content.length", ai: "fix" },
 
     // ---- content (readability / originality) — onpage-adjacent, AI-fixable ----
-    READABILITY_HARD: { code: "READABILITY_HARD", task: "onpage_seo_audit", severity: 1, label: "Hard to read", explanation: "Flesch reading ease is low — sentences are long/complex.", fixHint: "Shorten sentences; use simpler words.", graphKey: "content.readability", ai: "fix" },
+    READABILITY_HARD: { code: "READABILITY_HARD", task: "onpage_seo_audit", severity: 1, label: "Some sentences are long", explanation: "Suggestion: some sentences are long. Shorter sentences are easier to read.", fixHint: "Shorten sentences; use simpler words.", graphKey: "content.readability", ai: "fix" },
     DUPLICATE_CONTENT: { code: "DUPLICATE_CONTENT", task: "onpage_seo_audit", severity: 2, label: "Duplicate passage", explanation: "A passage closely matches another page on this site.", fixHint: "Rewrite the duplicated passage or canonicalize.", graphKey: "content.duplicate", ai: "fix" },
 
     SIMILARITY_CLUSTER: { code: "SIMILARITY_CLUSTER", task: "onpage_seo_audit", severity: 2, label: "Similar pages in a cluster", explanation: "{kw} share a lot of the same text.", fixHint: "Open SEO > Similarity and add unique content to each page.", graphKey: "content.duplicate", ai: "none" },

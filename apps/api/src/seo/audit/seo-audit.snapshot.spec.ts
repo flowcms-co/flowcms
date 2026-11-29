@@ -5,7 +5,7 @@ import { make, page } from "./audit.harness";
 describe("issue set snapshot", () => {
     it("20 concurrent issues() calls with no snapshot start exactly one build", async () => {
         const { audit, ledger } = make({ pages: [page("p1", "/a"), page("p2", "/b")] });
-        ledger.push({ id: "r1", target: "p1", entryId: "p1", task: "page", url: "/a", contentHash: "r3:x", l1Findings: [], severity: 0 });
+        ledger.push({ id: "r1", target: "p1", entryId: "p1", task: "page", url: "/a", contentHash: "r4:x", l1Findings: [], severity: 0 });
         const build = vi.spyOn(audit as any, "buildIssueSet");
         const answers = await Promise.all(Array.from({ length: 20 }, () => audit.issues("w")));
         expect(answers.every((a) => a.building === true && a.groups.length === 0)).toBe(true);
