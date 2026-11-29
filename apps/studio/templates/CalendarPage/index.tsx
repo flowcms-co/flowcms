@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import Card from "@/components/ui/Card";
 import Icon from "@/components/ui/Icon";
-import Avatar from "@/components/ui/Avatar";
+import Avatar, { AgentMark } from "@/components/ui/Avatar";
 import EmptyState from "@/components/ui/EmptyState";
 import StatusPill from "@/components/ui/StatusPill";
 import { typeColor, type CalEvent } from "@/mocks/calendar";
@@ -19,9 +19,9 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 const TYPES: ContentType[] = ["Blog", "Page", "Landing", "Case Study"];
 
 /** A calendar event carrying its full year/month so the grid can span months. */
-type Ev = Omit<CalEvent, "author"> & { author: { name: string }; year: number; month: number };
+type Ev = Omit<CalEvent, "author"> & { author: { name: string; kind?: string }; year: number; month: number };
 
-type Entry = { id: string; title: string; status: string; scheduledAt: string | null; publishedAt: string | null; author: { name: string } | null; contentType: { name: string } };
+type Entry = { id: string; title: string; status: string; scheduledAt: string | null; publishedAt: string | null; author: { name: string; kind?: string } | null; contentType: { name: string } };
 
 const mapType = (name: string): ContentType => {
     const n = name.toLowerCase();
@@ -53,7 +53,7 @@ const toEv = (e: Entry): Ev | null => {
         day: d.getDate(),
         time: fmtTime(d),
         status: mapStatus(e.status),
-        author: { name: e.author?.name ?? "—" },
+        author: { name: e.author?.name ?? "—", kind: e.author?.kind },
         year: d.getFullYear(),
         month: d.getMonth(),
     } as Ev;
@@ -284,7 +284,7 @@ const ListRow = ({ event }: { event: Ev }) => {
                         <span className="w-2 h-2 rounded-[0.2rem]" style={{ backgroundColor: color }} />
                         {event.type}
                     </span>
-                    <span className="text-caption-2 text-grey">· {event.author.name}</span>
+                    <span className="text-caption-2 text-grey">· <AgentMark kind={event.author.kind} />{event.author.name}</span>
                 </div>
             </div>
             <StatusPill status={event.status} className="shrink-0" />
@@ -305,7 +305,7 @@ const UpcomingCard = ({ event }: { event: Ev }) => {
             <div className="min-w-0 grow">
                 <div className="truncate text-body-sm font-semibold text-black transition-colors group-hover:text-primary dark:text-white">{event.title}</div>
                 <div className="mt-1 flex items-center gap-1.5">
-                    <Avatar name={event.author.name} size={18} />
+                    <Avatar agent={event.author.kind === "agent"} name={event.author.name} size={18} />
                     <span className="text-caption-2 text-grey">{event.time ?? "TBD"} · {event.type}</span>
                 </div>
             </div>

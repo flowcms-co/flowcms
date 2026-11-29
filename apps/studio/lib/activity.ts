@@ -17,7 +17,7 @@ export type ActivityRow = {
     userAgent: string | null;
     createdAt: string;
     tokenId: string | null;
-    actor: { id: string | null; name: string; email: string | null; role: string | null } | null;
+    actor: { id: string | null; name: string; email: string | null; role: string | null; kind?: "user" | "agent" | "system" } | null;
 };
 
 /** Friendly labels for logged actions. */

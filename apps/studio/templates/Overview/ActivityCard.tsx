@@ -53,6 +53,8 @@ type ActivityRow = {
     authorId?: string | null;
     avatarUrl?: string | null;
     avatarStyle?: string | null;
+    /** "agent" for a change made through an API token. */
+    kind?: string;
 };
 
 const ROLE_BUCKET: Record<string, ActivityRole> = { super_admin: "super", admin: "admin", search_strategist: "seo", editor: "editor", system: "system" };
@@ -83,6 +85,7 @@ export function toActivityRows(activity: NonNullable<DashboardSummary["activity"
         authorId: a.authorId,
         avatarUrl: a.avatarUrl,
         avatarStyle: a.avatarStyle,
+        kind: a.kind,
     }));
 }
 
@@ -207,9 +210,10 @@ const ActivityCard = () => {
                                     transition={{ duration: 0.4, delay: i * 0.05 }}
                                     className="flex items-center gap-4 px-3 py-3.5 -mx-3 rounded-2xl transition-colors hover:bg-lavender-mist/70 dark:hover:bg-dark-3/60"
                                 >
-                                    {/* Actor avatar (uploaded photo or chosen character; initials fallback) + action badge */}
+                                    {/* Actor avatar (agent picture, uploaded photo or chosen character; initials fallback) + action badge */}
                                     <span className="relative shrink-0 w-11 h-11">
                                         <Avatar
+                                            agent={e.kind === "agent"}
                                             userId={e.authorId}
                                             src={e.avatarUrl}
                                             character={e.avatarStyle}

@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { actionLabel, type ActivityRow } from "@/lib/activity";
 import { useAuth } from "@/components/providers/AuthProvider";
 import ChangeList from "@/components/activity/ChangeList";
+import { AgentMark } from "@/components/ui/Avatar";
 
 const PAGE = 30;
 
@@ -55,6 +56,7 @@ const ActivityFeed = ({ entryId }: { entryId: string }) => {
                         <li key={r.id} className="flex flex-col gap-1">
                             <div className="flex items-baseline justify-between gap-2">
                                 <span className="text-body-sm text-black dark:text-white">
+                                    <AgentMark kind={r.actor?.kind} />
                                     <b className="font-semibold">{r.actor?.name ?? "System"}</b> {actionLabel(r.action).toLowerCase()}
                                 </span>
                                 <span className="shrink-0 text-[0.6875rem] text-grey" suppressHydrationWarning>{new Date(r.createdAt).toLocaleString()}</span>

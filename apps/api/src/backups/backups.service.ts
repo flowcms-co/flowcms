@@ -8,6 +8,7 @@ import { WebhooksService } from "../webhooks/webhooks.service";
 import { CacheService } from "../cache/cache.service";
 import { AuditService } from "../audit/audit.service";
 import { currentActor } from "../common/request-context";
+import { presentStored } from "../common/actor";
 
 type Row = Record<string, unknown> & { id: string };
 /** What a snapshot holds. Version history isn't copied (it would dwarf the
@@ -49,6 +50,12 @@ export const BULK_DELETE_SNAPSHOT_AT = 5;
  * rollback can itself be undone). Users, roles, tokens and settings are not part
  * of it: a rollback never locks anyone out.
  */
+/** A backup row as listed: who took it, by their shown name. */
+function presentBackup<T extends { createdBy: string | null; createdById: string | null }>({ createdById, ...row }: T) {
+    const by = presentStored(row.createdBy, createdById);
+    return { ...row, createdBy: by.name, createdByKind: by.kind };
+}
+
 @Injectable()
 export class BackupsService implements OnModuleInit, OnModuleDestroy {
     private readonly logger = new Logger(BackupsService.name);
@@ -110,10 +117,10 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
         const hash = createHash("sha256").update(JSON.stringify(content)).digest("hex");
         // Nothing changed since the last snapshot: a daily one would be a copy.
         if (kind === "daily") {
-            const last = await this.prisma.workspaceBackup.findFirst({ where: { workspaceId }, orderBy: { createdAt: "desc" }, select: { id: true, kind: true, note: true, counts: true, sizeBytes: true, createdBy: true, createdAt: true, hash: true } });
+            const last = await this.prisma.workspaceBackup.findFirst({ where: { workspaceId }, orderBy: { createdAt: "desc" }, select: { id: true, kind: true, note: true, counts: true, sizeBytes: true, createdBy: true, createdById: true, createdAt: true, hash: true } });
             if (last?.hash === hash) {
                 await this.prune(workspaceId);
-                return last;
+                return presentBackup(last);
             }
         }
         const data = compress(Buffer.from(JSON.stringify(snap)));
@@ -121,11 +128,11 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
         const counts = { types: snap.types.length, entries: snap.entries.length, media: snap.media.length, relations: snap.relations.length, folders: snap.folders.length };
         const row = await this.prisma.workspaceBackup.create({
             data: { workspaceId, kind, note: note ?? null, counts, sizeBytes: data.length, data, hash, createdById: who.userId, createdBy: who.name ?? (kind === "daily" ? "Daily backup" : null) },
-            select: { id: true, kind: true, note: true, counts: true, sizeBytes: true, createdBy: true, createdAt: true },
+            select: { id: true, kind: true, note: true, counts: true, sizeBytes: true, createdBy: true, createdById: true, createdAt: true },
         });
         await this.prune(workspaceId);
         if (kind !== "daily") await this.audit?.log({ workspaceId, action: "workspace.backup", resource: "WorkspaceBackup", resourceId: row.id, title: kind, metadata: { counts, ...(note ? { note } : {}) } });
-        return row;
+        return presentBackup(row);
     }
 
     /** Drop snapshots past 2 days, always keeping the newest one. */
@@ -135,11 +142,12 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
     }
 
     async list(workspaceId: string) {
-        return this.prisma.workspaceBackup.findMany({
+        const rows = await this.prisma.workspaceBackup.findMany({
             where: { workspaceId },
             orderBy: { createdAt: "desc" },
-            select: { id: true, kind: true, note: true, counts: true, sizeBytes: true, createdBy: true, createdAt: true },
+            select: { id: true, kind: true, note: true, counts: true, sizeBytes: true, createdBy: true, createdById: true, createdAt: true },
         });
+        return rows.map(presentBackup);
     }
 
     /** The snapshot as Brotli-compressed JSON, for keeping a copy off the server. */

@@ -12,7 +12,7 @@ const esc = (v: unknown) => {
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-const COLUMNS = ["createdAt", "action", "actor", "actorRole", "ip", "userAgent", "entryType", "resource", "resourceId", "title", "slug", "versionBefore", "versionAfter", "metadata"] as const;
+const COLUMNS = ["createdAt", "action", "actor", "actorRole", "ip", "userAgent", "entryType", "resource", "resourceId", "title", "slug", "versionBefore", "versionAfter", "metadata", "actorKind", "tokenId"] as const;
 
 /**
  * EE (Pro): export the activity log as CSV or JSON (for retention / SIEM
@@ -40,7 +40,7 @@ export class AuditExportController {
             if (json) {
                 res.write(`${first ? "" : ","}\n${JSON.stringify(r)}`);
             } else {
-                const row = { ...r, createdAt: r.createdAt.toISOString(), actor: r.actor?.email ?? r.actor?.name ?? "", actorRole: r.actor?.role ?? "", metadata: JSON.stringify(r.metadata ?? {}) };
+                const row = { ...r, createdAt: r.createdAt.toISOString(), actor: r.actor?.email ?? r.actor?.name ?? "", actorRole: r.actor?.role ?? "", actorKind: r.actor?.kind ?? "", metadata: JSON.stringify(r.metadata ?? {}) };
                 res.write(`${COLUMNS.map((c) => esc((row as Record<string, unknown>)[c])).join(",")}\n`);
             }
             first = false;

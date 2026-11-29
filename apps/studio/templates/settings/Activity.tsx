@@ -16,6 +16,7 @@ import { notice } from "@/components/providers/ConfirmProvider";
 import { api, ApiError, API_BASE } from "@/lib/api";
 import { ACTION_FILTERS, actionLabel, type ActivityRow } from "@/lib/activity";
 import { cn } from "@/lib/cn";
+import { AgentMark } from "@/components/ui/Avatar";
 
 const PAGE = 50;
 const FILTER_KEYS = ["user", "action", "type", "entry", "q", "from", "to"] as const;
@@ -161,6 +162,7 @@ const ActivityLog = () => {
                                     <tr onClick={() => setOpenId(open ? null : r.id)} className="cursor-pointer border-b border-grey-light/60 align-top hover:bg-lavender-mist/40 dark:border-grey-light/5 dark:hover:bg-dark-3/40">
                                         <td className="whitespace-nowrap py-2.5 pr-4 text-grey" suppressHydrationWarning>{new Date(r.createdAt).toLocaleString()}</td>
                                         <td className="py-2.5 pr-4 text-black dark:text-white">
+                                            <AgentMark kind={r.actor?.kind} />
                                             {r.actor?.name ?? "System"}
                                             {r.actor?.role && <span className="block text-caption-2 text-grey">{r.actor.role}</span>}
                                         </td>
@@ -228,7 +230,7 @@ const ActivityLog = () => {
     );
 };
 
-type DeletedItem = { id: string; kind: "entry" | "media"; itemId: string; title: string; detail: string | null; deletedBy: string | null; deletedAt: string; purgeAt: string };
+type DeletedItem = { id: string; kind: "entry" | "media"; itemId: string; title: string; detail: string | null; deletedBy: string | null; deletedByKind?: string | null; deletedAt: string; purgeAt: string };
 
 /** Entries and files deleted in the last 30 days, with restore. */
 const DeletedItems = () => {
@@ -273,7 +275,7 @@ const DeletedItems = () => {
                             <div className="min-w-0 grow">
                                 <div className="truncate text-body-sm text-black dark:text-white">{d.title}</div>
                                 <div className="text-caption-2 text-grey" suppressHydrationWarning>
-                                    {d.kind === "entry" ? d.detail ?? "Entry" : "File"} · deleted by {d.deletedBy ?? "unknown"} {new Date(d.deletedAt).toLocaleString()} · gone {new Date(d.purgeAt).toLocaleDateString()}
+                                    {d.kind === "entry" ? d.detail ?? "Entry" : "File"} · deleted by <AgentMark kind={d.deletedByKind} />{d.deletedBy ?? "unknown"} {new Date(d.deletedAt).toLocaleString()} · gone {new Date(d.purgeAt).toLocaleDateString()}
                                 </div>
                             </div>
                             {allowed(d) ? (

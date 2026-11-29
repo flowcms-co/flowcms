@@ -24,8 +24,8 @@ import { placeholdersIn, resolvePlaceholders, slugFromPattern } from "./slug-pat
 import { draftDiff, getPath, pickPaths, setPaths, type FieldChange } from "./draft-diff";
 import { eventForStatusChange, type ContentEvent } from "./content-events";
 import { AuditService } from "../audit/audit.service";
-import { currentActor } from "../common/request-context";
-import { apiActorAt } from "../common/token-at";
+import { currentActor, currentAgentName } from "../common/request-context";
+import { AGENT_NAME, agentAuthor, apiActorAt, presentActor, presentStored, versionUserId } from "../common/actor";
 
 /** The content-type columns every entry read needs: identity + the schema JSON,
  *  which carries the page type that `entryPath` uses to build the public path
@@ -301,18 +301,28 @@ export class ContentEntriesService {
         const tokens = rows.some((r) => !r.actorName && !r.createdById)
             ? await this.prisma.apiToken.findMany({ where: { workspaceId, type: { in: ["AGENT", "ADMIN"] } }, select: { name: true, createdAt: true, revokedAt: true } })
             : [];
-        const authorOf = (v: (typeof rows)[number]) => v.actorName ?? (v.createdById ? (nameOf(v.createdById) ?? "Former member") : apiActorAt(tokens, v.createdAt));
-        return rows.map((v) => ({
-            id: v.id,
-            versionNumber: v.versionNumber,
-            status: v.status,
-            label: v.label,
-            note: v.note,
-            title: ((v.data as { title?: string })?.title) ?? "Untitled",
-            author: authorOf(v),
-            createdAt: v.createdAt,
-            updatedAt: v.updatedAt,
-        }));
+        const authorOf = (v: (typeof rows)[number]) =>
+            presentActor({ storedName: v.actorName ?? (v.createdById ? nameOf(v.createdById) : apiActorAt(tokens, v.createdAt)), userId: versionUserId(v.actorName, v.createdById) });
+        return rows.map((v) => {
+            const author = authorOf(v);
+            return {
+                id: v.id,
+                versionNumber: v.versionNumber,
+                status: v.status,
+                label: v.label,
+                note: v.note,
+                title: ((v.data as { title?: string })?.title) ?? "Untitled",
+                author: author.name,
+                authorKind: author.kind,
+                createdAt: v.createdAt,
+                updatedAt: v.updatedAt,
+            };
+        });
+    }
+
+    private versionAuthor(v: { actorName: string | null; createdById: string | null }) {
+        const { name, kind } = presentStored(v.actorName, versionUserId(v.actorName, v.createdById));
+        return { author: name, authorKind: kind };
     }
 
     /** A version by its id or its number ("41" or "v41"), within the workspace. */
@@ -334,7 +344,7 @@ export class ContentEntriesService {
         const [meta] = (await this.versions(workspaceId, entryId)).filter((x) => x.id === v.id);
         const live = entry.status === "PUBLISHED" ? entry.data : null;
         return {
-            ...(meta ?? { id: v.id, versionNumber: v.versionNumber, status: v.status, label: v.label, note: v.note, author: v.actorName, createdAt: v.createdAt }),
+            ...(meta ?? { id: v.id, versionNumber: v.versionNumber, status: v.status, label: v.label, note: v.note, ...this.versionAuthor(v), createdAt: v.createdAt }),
             data: v.data,
             // What restoring this version would change on the live page (null when the
             // entry isn't live), and in the content being edited.
@@ -473,15 +483,19 @@ export class ContentEntriesService {
             where: { workspaceId, resourceId: entryId, action: { in: [...SIGNOFF_ACTIONS] } },
             orderBy: { createdAt: "desc" },
             take: 100,
-            select: { id: true, action: true, actorName: true, userId: true, createdAt: true, versionAfter: true, metadata: true, user: { select: { name: true, email: true } } },
+            select: { id: true, action: true, actorName: true, userId: true, tokenId: true, createdAt: true, versionAfter: true, metadata: true, user: { select: { name: true, email: true } } },
         });
         return rows.flatMap((r) => {
             const m = (r.metadata ?? {}) as { note?: string; reason?: string; fromVersion?: number; denied?: boolean };
             if (m.denied) return []; // refused attempts are in the activity log, not the sign-off log
+            // The name saved with the row comes first; the user's is for rows without one.
+            const who = presentActor({ tokenId: r.tokenId, storedName: r.actorName, userId: r.userId, user: r.actorName ? null : r.user });
             return [{
                 id: r.id,
                 action: r.action,
-                actor: r.actorName ?? r.user?.name ?? r.user?.email ?? (r.userId ? "Former member" : "System"),
+                actor: who.name,
+                actorKind: who.kind,
+                tokenId: r.tokenId,
                 at: r.createdAt,
                 version: r.versionAfter,
                 note: m.note ?? m.reason ?? null,
@@ -516,7 +530,8 @@ export class ContentEntriesService {
             create: { entryId, reviewerId, decision: d, note: note?.trim() || null },
         });
         const reviewer = await this.prisma.user.findUnique({ where: { id: reviewerId }, select: { name: true, email: true } });
-        const who = reviewer?.name ?? reviewer?.email ?? "A reviewer";
+        // A token's review is stored against its creator; the text names the agent.
+        const who = currentAgentName() ?? reviewer?.name ?? reviewer?.email ?? "A reviewer";
         const href = `/content/editor?id=${entryId}`;
         const reviewed = await this.prisma.contentVersion.findFirst({ where: { entryId }, orderBy: { versionNumber: "desc" }, select: { versionNumber: true } });
         const at = reviewed ? { before: reviewed.versionNumber, after: reviewed.versionNumber } : undefined;
@@ -525,7 +540,8 @@ export class ContentEntriesService {
             await this.logEvent(workspaceId, reviewerId, "content.request_changes", entryId, { versions: at, metadata: note?.trim() ? { note: note.trim() } : undefined });
             if (entry.status !== "DRAFT") await this.prisma.contentEntry.update({ where: { id: entryId }, data: { status: "DRAFT" } });
             const authorId = effectiveAuthorId(entry, await this.authorMode(workspaceId));
-            if (authorId && authorId !== reviewerId) {
+            // The creator of a token didn't do this themselves, so they hear about it too.
+            if (authorId && (authorId !== reviewerId || currentAgentName())) {
                 try {
                     await this.notifications.create(workspaceId, authorId, {
                         type: "changes_requested",
@@ -560,35 +576,40 @@ export class ContentEntriesService {
         return this.listReviews(workspaceId, entryId);
     }
 
-    /** Fire notifications for a status transition (best-effort, never blocks the write). */
+    /** Fire notifications for a status transition (best-effort, never blocks the write).
+     *  Sent for a person or an API token; the scheduler and jobs have neither. */
     private async notifyTransition(
         workspaceId: string,
-        actorId: string,
+        actorId: string | undefined,
         entry: { id: string; authorId: string | null; lastEditorId: string | null; authorOverrideId: string | null },
         title: string,
         from: ContentStatus,
         to: ContentStatus,
     ) {
-        if (from === to) return;
+        const agent = currentAgentName();
+        if (from === to || (!actorId && !agent)) return;
         const href = `/content/editor?id=${entry.id}`;
-        const actor = await this.prisma.user.findUnique({ where: { id: actorId }, select: { name: true, email: true } });
-        const who = actor?.name ?? actor?.email ?? "Someone";
+        const actor = !agent && actorId ? await this.prisma.user.findUnique({ where: { id: actorId }, select: { name: true, email: true } }) : null;
+        const who = agent ?? actor?.name ?? actor?.email ?? "Someone";
+        // Nobody is told about their own action. A token's action is nobody's own,
+        // even where it is stored against the token's creator.
+        const self = agent ? undefined : actorId;
         try {
             // "Your content was ..." goes to the entry's author as the workspace defines it.
             const authorId = effectiveAuthorId(entry, await this.authorMode(workspaceId));
             if (to === "IN_REVIEW") {
-                const reviewers = await this.notifications.reviewers(workspaceId, actorId);
+                const reviewers = await this.notifications.reviewers(workspaceId, self);
                 await this.notifications.createMany(workspaceId, reviewers, {
                     type: "review_requested",
                     title: "Content submitted for review",
                     body: `${who} submitted “${title}” for review.`,
                     href: "/content?status=review",
                 });
-            } else if (to === "APPROVED" && authorId && authorId !== actorId) {
+            } else if (to === "APPROVED" && authorId && authorId !== self) {
                 await this.notifications.create(workspaceId, authorId, { type: "approved", title: "Your content was approved", body: `“${title}” was approved by ${who}.`, href });
-            } else if (to === "PUBLISHED" && authorId && authorId !== actorId) {
+            } else if (to === "PUBLISHED" && authorId && authorId !== self) {
                 await this.notifications.create(workspaceId, authorId, { type: "published", title: "Your content was published", body: `“${title}” is now live.`, href });
-            } else if (to === "SCHEDULED" && authorId && authorId !== actorId) {
+            } else if (to === "SCHEDULED" && authorId && authorId !== self) {
                 await this.notifications.create(workspaceId, authorId, { type: "scheduled", title: "Your content was scheduled", body: `“${title}” was scheduled by ${who}.`, href });
             }
         } catch {
@@ -791,7 +812,8 @@ export class ContentEntriesService {
         const members = await this.prisma.membership.findMany({ where: { workspaceId }, select: { user: { select: { id: true, name: true, email: true } } } });
         const list = members.map((m) => ({ id: m.user.id, name: m.user.name ?? m.user.email })).sort((a, b) => a.name.localeCompare(b.name));
         const autoId = autoAuthorId(e, await this.authorMode(workspaceId));
-        return { overrideId: e.authorOverrideId, autoName: list.find((m) => m.id === autoId)?.name ?? null, members: list };
+        // No person as author: the entry was created through a token.
+        return { overrideId: e.authorOverrideId, autoName: autoId ? (list.find((m) => m.id === autoId)?.name ?? null) : AGENT_NAME, members: list };
     }
 
     /** Hand-pick an entry's author (any workspace member); null hands it back to the workspace setting. */
@@ -860,10 +882,13 @@ export class ContentEntriesService {
                 const authorId = effectiveAuthorId(r, mode);
                 const s = this.shape(r, nameOf(authorId));
                 const u = authorId ? userById.get(authorId) : null;
+                // No person as author: the entry was created through a token. Only
+                // this list says so; webhooks (shape) keep `author: null`.
+                if (!authorId) return { ...s, author: agentAuthor() };
                 return {
                     ...s,
                     author: s.author
-                        ? { id: authorId, name: s.author.name, title: u?.title ?? null, avatarUrl: u?.avatarUrl ?? null, avatarStyle: u?.avatarStyle ?? null }
+                        ? { id: authorId, kind: "user" as const, name: s.author.name, title: u?.title ?? null, avatarUrl: u?.avatarUrl ?? null, avatarStyle: u?.avatarStyle ?? null }
                         : null,
                 };
             });
@@ -1280,7 +1305,7 @@ export class ContentEntriesService {
             await this.relations.syncEntry(workspaceId, e.id, e.contentTypeId, e.contentType.schema, merged);
         }
         after.push(() => this.propagateReverse(workspaceId, e.id, e.contentType.schema, submittedReverse, { actorId, role, actorPermissions }));
-        if (actorId && targetStatus !== existing.status) {
+        if (targetStatus !== existing.status) {
             await this.notifyTransition(workspaceId, actorId, existing, this.title(e), existing.status, targetStatus);
         }
         // A new review cycle: clear prior sign-offs when (re-)entering review.
@@ -1392,7 +1417,7 @@ export class ContentEntriesService {
             data: { status, publishedAt, ...(status === "PUBLISHED" ? { firstPublishedAt: existing.firstPublishedAt ?? existing.publishedAt ?? publishedAt, scheduledAt: null } : {}) },
             include: { contentType: { select: CT_SELECT } },
         });
-        if (actorId && status !== existing.status) {
+        if (status !== existing.status) {
             await this.notifyTransition(workspaceId, actorId, existing, this.title(e), existing.status, status);
         }
         if (status !== existing.status) {

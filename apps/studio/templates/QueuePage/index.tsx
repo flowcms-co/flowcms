@@ -22,7 +22,7 @@ type ApiEntry = {
     status: string;
     scheduledAt: string | null;
     updatedAt: string;
-    author: { id?: string | null; name: string; title?: string | null; avatarUrl?: string | null; avatarStyle?: string | null } | null;
+    author: { id?: string | null; name: string; title?: string | null; avatarUrl?: string | null; avatarStyle?: string | null; kind?: string } | null;
     contentType: { name: string } | null;
 };
 
@@ -34,7 +34,7 @@ type Row = {
     title: string;
     status: StatusKey;
     type: string;
-    author: { id?: string | null; name: string; title?: string | null; avatarUrl?: string | null; avatarStyle?: string | null };
+    author: { id?: string | null; name: string; title?: string | null; avatarUrl?: string | null; avatarStyle?: string | null; kind?: string };
     dateObj: Date | null;
     time?: string;
     date?: string;
@@ -409,7 +409,7 @@ const QueueRow = ({
                 <span className={`inline-flex items-center rounded-[0.4rem] px-2 py-0.5 text-caption-2 font-semibold ${ACCENT_CHIP_TEXT}`} style={accentChipStyle(tColor)}>{item.type}</span>
                 <Link href={href} className="mt-1.5 block truncate text-title font-semibold text-black transition-colors hover:text-primary dark:text-white dark:hover:text-lilac">{item.title}</Link>
                 <div className="mt-1.5 flex items-center gap-2">
-                    <Avatar size={22} userId={item.author.id} character={item.author.avatarStyle} src={item.author.avatarUrl} name={item.author.name} />
+                    <Avatar size={22} agent={item.author.kind === "agent"} userId={item.author.id} character={item.author.avatarStyle} src={item.author.avatarUrl} name={item.author.name} />
                     <span className="text-caption-2 text-black dark:text-white">{item.author.name}</span>
                     {item.author.title && <span className="text-caption-2 text-grey">· {item.author.title}</span>}
                 </div>

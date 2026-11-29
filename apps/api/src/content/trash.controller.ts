@@ -5,6 +5,7 @@ import type { AuthUser } from "../auth/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { AssetsService } from "../assets/assets.service";
 import { ContentEntriesService } from "./content-entries.service";
+import { presentStored } from "../common/actor";
 
 /** "Deleted items": entries and media kept 30 days after a delete, with restore. */
 @Controller("trash")
@@ -28,11 +29,15 @@ export class TrashController {
                 orderBy: { deletedAt: "desc" },
                 take,
                 skip,
-                select: { id: true, kind: true, itemId: true, title: true, detail: true, deletedBy: true, deletedAt: true, purgeAt: true },
+                select: { id: true, kind: true, itemId: true, title: true, detail: true, deletedBy: true, deletedById: true, deletedAt: true, purgeAt: true },
             }),
             this.prisma.deletedItem.count({ where }),
         ]);
-        return { items, total };
+        const shown = items.map(({ deletedById, ...item }) => {
+            const by = presentStored(item.deletedBy, deletedById);
+            return { ...item, deletedBy: by.name, deletedByKind: by.kind };
+        });
+        return { items: shown, total };
     }
 
     /** Restore: an entry needs the Restore permission, a file needs media rights. */

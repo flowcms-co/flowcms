@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { generateToken } from "@flowcms/shared";
 import { PrismaService } from "../../prisma/prisma.service";
+import { stripReservedName } from "../../common/actor";
 
 const USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User";
 const LIST_SCHEMA = "urn:ietf:params:scim:api:messages:2.0:ListResponse";
@@ -83,11 +84,9 @@ export class ScimService {
     async createUser(workspaceId: string, body: ScimUserBody) {
         const email = String(body.userName || body.emails?.[0]?.value || "").toLowerCase().trim();
         if (!email) throw new BadRequestException("userName (email) is required.");
-        const name =
-            body.displayName ||
-            body.name?.formatted ||
-            [body.name?.givenName, body.name?.familyName].filter(Boolean).join(" ") ||
-            null;
+        const name = stripReservedName(
+            body.displayName || body.name?.formatted || [body.name?.givenName, body.name?.familyName].filter(Boolean).join(" "),
+        );
         let user = await this.prisma.user.findUnique({ where: { email } });
         if (!user) {
             user = await this.prisma.user.create({ data: { email, name, isActive: body.active !== false, emailVerifiedAt: new Date() } });
@@ -109,7 +108,7 @@ export class ScimService {
     async replaceUser(workspaceId: string, id: string, body: ScimUserBody) {
         const u = await this.member(workspaceId, id);
         if (!u) throw new NotFoundException("User not found.");
-        const name = body.displayName || body.name?.formatted || u.name;
+        const name = stripReservedName(body.displayName || body.name?.formatted) || u.name;
         const updated = await this.prisma.user.update({ where: { id: u.id }, data: { name, isActive: body.active !== false } });
         return this.toScim({ id: updated.id, email: updated.email, name: updated.name, isActive: updated.isActive });
     }

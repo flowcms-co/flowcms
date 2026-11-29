@@ -2,6 +2,7 @@ import { Inject, Injectable, Optional } from "@nestjs/common";
 import { Prisma } from "@flowcms/db";
 import { PrismaService } from "../prisma/prisma.service";
 import { RBAC_PORT, type RbacPort, type RoleRules } from "./rbac.port";
+import { AGENT_NAME, agentAuthor } from "../common/actor";
 
 export type EntryPageQuery = {
     q?: string;
@@ -144,14 +145,15 @@ export class ContentListService {
                     id: r.id, title: r.title, slug: r.slug, status: r.status, locale: r.locale,
                     publishedAt: r.publishedAt, scheduledAt: r.scheduledAt, updatedAt: r.updatedAt, hasDraft: r.hasDraft,
                     contentType: { id: r.typeId, name: r.typeName, apiId: r.typeApiId },
-                    author: r.authorId ? { id: r.authorId, name: nameOf(r.authorId), title: u?.title ?? null, avatarUrl: u?.avatarUrl ?? null, avatarStyle: u?.avatarStyle ?? null } : null,
+                    // No person as author: the entry was created through a token.
+                    author: r.authorId ? { id: r.authorId, kind: "user" as const, name: nameOf(r.authorId), title: u?.title ?? null, avatarUrl: u?.avatarUrl ?? null, avatarStyle: u?.avatarStyle ?? null } : agentAuthor(),
                     data: { seoScore: r.seoScore, views: r.views },
                 };
             }),
             ...(facets
                 ? {
                       stats: facets.stats,
-                      authors: facets.authorIds.map((id) => (id ? { id, name: nameOf(id) } : { id: "none", name: "Unassigned" })),
+                      authors: facets.authorIds.map((id) => (id ? { id, name: nameOf(id) } : { id: "none", name: AGENT_NAME })),
                   }
                 : {}),
         };

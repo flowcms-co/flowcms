@@ -9,6 +9,7 @@ import { api } from "@/lib/api";
 import IpPolicyCard from "@/templates/settings/IpPolicyCard";
 import SsoCard from "@/templates/settings/SsoCard";
 import ScimCard from "@/templates/settings/ScimCard";
+import { AgentMark } from "@/components/ui/Avatar";
 
 const inputCls =
     "w-full h-11 px-4 rounded-lg border border-grey-light bg-white text-black placeholder:text-grey outline-none transition-colors focus:border-primary dark:border-dark-3 dark:bg-dark-2 dark:text-white";
@@ -258,7 +259,7 @@ const AuditLog = () => {
                                         <span className="ml-1.5 text-caption-2 text-error">({(r.metadata as { reason?: string }).reason})</span>
                                     )}
                                 </td>
-                                <td className="py-2.5 pr-4 text-grey">{r.actor?.name || r.actor?.email || "System"}</td>
+                                <td className="py-2.5 pr-4 text-grey"><AgentMark kind={r.actor?.kind} />{r.actor?.name || r.actor?.email || "System"}</td>
                                 <td className="py-2.5 pr-4 font-mono text-caption-1 text-grey">{r.ip ?? "—"}</td>
                                 <td className="py-2.5 text-grey">{new Date(r.createdAt).toLocaleString()}</td>
                             </tr>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseExpiry } from "./api-tokens.service";
+import { ApiTokensService, parseExpiry } from "./api-tokens.service";
 
 describe("parseExpiry", () => {
     const now = new Date("2026-01-10T00:00:00Z");
@@ -14,5 +14,13 @@ describe("parseExpiry", () => {
         expect(() => parseExpiry("2026-01-09T00:00:00Z", now)).toThrow(/future/);
         expect(() => parseExpiry(now.toISOString(), now)).toThrow(/future/);
         expect(() => parseExpiry("next tuesday-ish", now)).toThrow(/valid date/);
+    });
+});
+
+describe("history name", () => {
+    it("is given for the tokens that can write", async () => {
+        const rows = ["AGENT", "ADMIN", "CONTENT"].map((type) => ({ name: "City pages script", type }));
+        const list = await new ApiTokensService({ apiToken: { findMany: async () => rows } } as never).list("w");
+        expect(list.map((t) => t.historyName)).toEqual(["Flow Agent · City pages script", "Flow Agent · City pages script", null]);
     });
 });

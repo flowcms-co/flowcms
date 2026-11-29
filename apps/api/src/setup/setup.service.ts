@@ -5,6 +5,7 @@ import { AuthService } from "../auth/auth.service";
 import { AvatarsService } from "../avatars/avatars.service";
 import { TelemetryService } from "../telemetry/telemetry.service";
 import type { ClaimDto } from "./dto";
+import { assertPersonName } from "../common/actor";
 
 const DEFAULT_SLUG = "default";
 
@@ -38,6 +39,7 @@ export class SetupService {
      *  check race-safe (two concurrent claims → one aborts), so it can't be replayed
      *  to mint a second super admin after the first. */
     async claim(dto: ClaimDto, meta?: { userAgent?: string; ip?: string }) {
+        assertPersonName(dto.name);
         const email = dto.email.toLowerCase().trim();
         const passwordHash = await hashPassword(dto.password); // outside the txn: scrypt takes a moment
 

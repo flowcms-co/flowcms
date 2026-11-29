@@ -12,6 +12,7 @@ import { MailService } from "../mail/mail.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { LicenseService } from "../license/license.service";
 import { CreateUserDto, UpdateUserDto } from "./dto";
+import { assertPersonName } from "../common/actor";
 
 const STUDIO = process.env.STUDIO_URL ?? "http://localhost:3000";
 const SUPER = "super_admin";
@@ -84,6 +85,7 @@ export class UsersService {
 
     async create(workspaceId: string, dto: CreateUserDto, inviterId: string | undefined, actorRoleKey: string, actorPerms: string[] = []) {
         if (dto.roleKey === SUPER) assertCanTouchSuper(actorRoleKey);
+        assertPersonName(dto.name);
         const email = dto.email.toLowerCase().trim();
         if (await this.prisma.user.findUnique({ where: { email } })) {
             throw new ConflictException("An account with this email already exists.");
@@ -139,6 +141,7 @@ export class UsersService {
             }
         }
 
+        assertPersonName(dto.name);
         const data: Record<string, unknown> = {};
         if (dto.name !== undefined) data.name = dto.name;
         if (dto.title !== undefined) data.title = dto.title;

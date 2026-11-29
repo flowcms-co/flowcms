@@ -11,6 +11,10 @@ import type { SyntheticEvent } from "react";
  */
 export const AVATAR_POOL: string[] = Array.from({ length: 14 }, (_, i) => String(i + 1));
 
+/** The picture of anything done through an API token. Swap this one file path
+ *  when there is a mascot. */
+export const AGENT_AVATAR_SRC = "/brand/icon.svg";
+
 /** Public path for a character image (v2 pack; see `withAvatarFallback`). */
 export const characterSrc = (key: string) => `/avatars/v2/${key}.webp`;
 
