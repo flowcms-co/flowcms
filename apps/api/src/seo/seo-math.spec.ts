@@ -1,28 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { crawlSeeds, parsePsi, pctChange, periods, psiReason, psiUrl, singleFlight, sitemapLocs, speedScore, weightedCtr, weightedPosition } from "./seo-math";
+import { crawlSeeds, parsePsi, pctChange, psiReason, psiUrl, singleFlight, sitemapLocs, speedScore } from "./seo-math";
 
-const NOW = Date.parse("2026-10-05T00:00:00Z");
-const day = (n: number, value: number) => ({ date: new Date(NOW - n * 86_400_000), value });
 
-describe("periods (summary honours its window)", () => {
-    const rows = Array.from({ length: 90 }, (_, i) => day(90 - i, 1));
-
-    it("sums only the selected days and compares with the equal period before", () => {
-        const p = periods(rows, 30, NOW);
-        expect(p.current).toHaveLength(30);
-        expect(p.previous).toHaveLength(30);
-    });
-
-    it("gives no previous period when the history does not cover it", () => {
-        expect(periods(rows, 60, NOW).previous).toHaveLength(0);
+describe("pctChange", () => {
+    it("is null when there is nothing to compare", () => {
         expect(pctChange(10, 0)).toBeNull();
-    });
-
-    it("weights CTR and position by impressions", () => {
-        const clicks = [day(2, 1), day(1, 10)];
-        const impressions = [day(2, 10), day(1, 1000)];
-        expect(weightedCtr(clicks, impressions)).toBeCloseTo((11 / 1010) * 100);
-        expect(weightedPosition([day(2, 50), day(1, 5)], impressions)).toBeCloseTo((50 * 10 + 5 * 1000) / 1010);
+        expect(pctChange(15, 10)).toBe(50);
     });
 });
 

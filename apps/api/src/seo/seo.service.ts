@@ -7,8 +7,9 @@ import { KnowledgeService, SEO_LEARN_START, SEO_LEARN_END } from "../knowledge/k
 import { FetchSession, safeFetch } from "../common/ssrf";
 import { CacheService } from "../cache/cache.service";
 import { ContentEntriesService } from "../content/content-entries.service";
+import { buildOverview, inWindow, lastDay, type Snap } from "../analytics/analytics-math";
 import { SitePagesService, absoluteUrl } from "./site-pages.service";
-import { sitemapLastmods, crawlSeeds, mapLimit, parsePsi, pctChange, periods, psiReason, psiUrl, singleFlight, sitemapLocs, speedScore, weightedCtr, weightedPosition, type PsiResult } from "./seo-math";
+import { sitemapLastmods, crawlSeeds, mapLimit, parsePsi, pctChange, psiReason, psiUrl, singleFlight, sitemapLocs, speedScore, type PsiResult } from "./seo-math";
 import type { LiveFacts } from "./audit/audit-engine";
 import { linkedPaths, norm } from "./link-opportunities";
 import { findLinksInWorker, openHeavy } from "./audit/audit-heavy";
@@ -710,21 +711,23 @@ export class SeoService {
         const hasData = all[0].length > 0 || all[4].length > 0;
         if (!hasData) return { hasData: false };
 
-        // The selected window, and the equal period before it for the deltas.
-        const [clicksP, impressionsP, , positionP, sessionsP, bounceP] = all.map((rows) => periods(rows, days));
-        const [clicks, impressions, position, sessions, bounce] = [clicksP, impressionsP, positionP, sessionsP, bounceP].map((p) => p.current);
+        // The same windows and totals as the Overview (analytics-math): each source's window ends on its own latest synced day.
+        const METRICS = ["clicks", "impressions", "ctr", "position", "sessions", "bounceRate"] as const;
+        const snaps: Snap[] = all.flatMap((rows, i) => rows.map((r) => ({ source: i < 4 ? "gsc" : "ga4", metric: METRICS[i], dimension: null, dimensionValue: null, value: r.value, date: r.date })));
+        const ov = buildOverview(snaps, days)!;
+        const gscEnd = lastDay(all[0]);
+        const ga4End = lastDay(all[4]);
+        const [clicks, impressions, position, sessions, bounce] = [all[0], all[1], all[3], all[4], all[5]].map((rows, i) => inWindow(rows, days, i < 3 ? gscEnd : ga4End));
 
         const sum = (a: { value: number }[]) => a.reduce((x, y) => x + y.value, 0);
         const avg = (a: { value: number }[]) => (a.length ? sum(a) / a.length : 0);
-        const delta = (p: { current: { value: number }[]; previous: { value: number }[] }, mode: "sum" | "avg") => {
-            const fn = mode === "sum" ? sum : avg;
-            return p.previous.length ? pctChange(fn(p.current), fn(p.previous)) : null;
-        };
-
-        const avgPos = weightedPosition(position, impressions);
-        const avgCtr = weightedCtr(clicks, impressions);
-        const prevPos = weightedPosition(positionP.previous, impressionsP.previous);
-        const prevCtr = weightedCtr(clicksP.previous, impressionsP.previous);
+        const prevBounce = inWindow(all[5], days, ga4End, 1);
+        const { totals, previous } = ov;
+        const change = (cur: number, prev: number | undefined) => (previous && prev !== undefined ? pctChange(cur, prev) : null);
+        // Without impressions in the earlier window there is no real position or CTR to compare against.
+        const compareRates = !!previous && previous.impressions > 0;
+        const avgPos = totals.position;
+        const avgCtr = totals.ctr;
         // Composite health: position-weighted, blended with CTR. Honest heuristic, GSC-only.
         // Gentle curve + floor so an indexed-but-low-ranking site lands in the teens, not 0.
         const positionScore = avgPos > 0 ? Math.max(8, Math.min(100, 100 - (avgPos - 1) * 1.6)) : 0;
@@ -776,12 +779,12 @@ export class SeoService {
             conflicts: cannibal.groups.length,
             traffic,
             kpis: {
-                clicks: { value: Math.round(sum(clicks)), delta: delta(clicksP, "sum"), goodWhenUp: true, spark: spark(clicks) },
-                impressions: { value: Math.round(sum(impressions)), delta: delta(impressionsP, "sum"), goodWhenUp: true, spark: spark(impressions) },
-                ctr: { value: round(avgCtr, 1), delta: clicksP.previous.length ? pctChange(avgCtr, prevCtr) : null, goodWhenUp: true, spark: [] as number[] },
-                position: { value: round(avgPos, 1), delta: positionP.previous.length ? pctChange(avgPos, prevPos) : null, goodWhenUp: false, spark: spark(position) },
-                sessions: { value: Math.round(sum(sessions)), delta: delta(sessionsP, "sum"), goodWhenUp: true, spark: spark(sessions) },
-                bounce: { value: round(avg(bounce) * 100, 1), delta: delta(bounceP, "avg"), goodWhenUp: false, spark: [] as number[] },
+                clicks: { value: Math.round(totals.clicks), delta: change(totals.clicks, previous?.clicks), goodWhenUp: true, spark: spark(clicks) },
+                impressions: { value: Math.round(totals.impressions), delta: change(totals.impressions, previous?.impressions), goodWhenUp: true, spark: spark(impressions) },
+                ctr: { value: round(avgCtr, 1), delta: compareRates ? pctChange(avgCtr, previous!.ctr) : null, goodWhenUp: true, spark: [] as number[] },
+                position: { value: round(avgPos, 1), delta: compareRates ? pctChange(avgPos, previous!.position) : null, goodWhenUp: false, spark: spark(position) },
+                sessions: { value: Math.round(totals.sessions), delta: change(totals.sessions, previous?.sessions), goodWhenUp: true, spark: spark(sessions) },
+                bounce: { value: round(avg(bounce) * 100, 1), delta: prevBounce.length ? pctChange(avg(bounce), avg(prevBounce)) : null, goodWhenUp: false, spark: [] as number[] },
             },
         };
     }

@@ -3,46 +3,10 @@
  * period maths, the PageSpeed parsing and the crawl seeding are unit-testable.
  */
 
-const DAY = 86_400_000;
-type Daily = { date: Date; value: number };
-
-/** Split daily rows into the last `days` days and the `days` before that. */
-export function splitWindow<T extends { date: Date }>(rows: T[], days: number, now = Date.now()): { current: T[]; previous: T[] } {
-    const start = now - days * DAY;
-    const prevStart = start - days * DAY;
-    return {
-        current: rows.filter((r) => r.date.getTime() >= start),
-        previous: rows.filter((r) => r.date.getTime() >= prevStart && r.date.getTime() < start),
-    };
-}
-
-const sum = (a: Daily[]) => a.reduce((x, y) => x + y.value, 0);
-
 /** Percent change vs the previous period; null when there is nothing to compare. */
 export function pctChange(current: number, previous: number): number | null {
     if (!previous) return null;
     return Math.round(((current - previous) / previous) * 1000) / 10;
-}
-
-/** CTR as clicks / impressions (percent), not a mean of daily CTRs. */
-export const weightedCtr = (clicks: Daily[], impressions: Daily[]): number => {
-    const i = sum(impressions);
-    return i > 0 ? (sum(clicks) / i) * 100 : 0;
-};
-
-/** Average position weighted by each day's impressions (a day with 2 impressions
- *  should not count as much as a day with 2,000). Falls back to a plain mean. */
-export function weightedPosition(position: Daily[], impressions: Daily[]): number {
-    const impByDay = new Map(impressions.map((r) => [r.date.getTime(), r.value]));
-    let w = 0;
-    let acc = 0;
-    for (const p of position) {
-        const i = impByDay.get(p.date.getTime()) ?? 0;
-        w += i;
-        acc += p.value * i;
-    }
-    if (w > 0) return acc / w;
-    return position.length ? sum(position) / position.length : 0;
 }
 
 // ─── PageSpeed Insights ─────────────────────────────────────────────────────
@@ -220,13 +184,4 @@ export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i:
         }),
     );
     return out;
-}
-
-/** The last `days` days and the equal period before it. The previous period is
- *  empty when the stored history does not reach back far enough to cover it, so a
- *  half-covered period is never compared against a full one. */
-export function periods<T extends { date: Date }>(rows: T[], days: number, now = Date.now()): { current: T[]; previous: T[] } {
-    const { current, previous } = splitWindow(rows, days, now);
-    const covered = rows.length > 0 && rows[0].date.getTime() <= now - 2 * days * DAY + DAY;
-    return { current, previous: covered ? previous : [] };
 }

@@ -8,7 +8,7 @@ export type Snap = { source: string; metric: string; dimension: string | null; d
 type Pt = { date: string; value: number };
 export type Totals = { clicks: number; impressions: number; ctr: number; position: number; sessions: number; pageviews: number };
 
-const ymd = (d: Date) => d.toISOString().slice(0, 10);
+export const ymd = (d: Date) => d.toISOString().slice(0, 10);
 const sum = (rows: { value: number }[]) => rows.reduce((a, b) => a + b.value, 0);
 
 /** Totals for one window. CTR is clicks / impressions and position is weighted by
@@ -20,6 +20,17 @@ export function totalsOf(s: Record<"clicks" | "impressions" | "position" | "sess
     const weighted = s.position.reduce((a, p) => a + p.value * (impByDate.get(p.date) ?? 0), 0);
     const position = impressions > 0 ? weighted / impressions : s.position.length ? sum(s.position) / s.position.length : 0;
     return { clicks, impressions, ctr: impressions > 0 ? (clicks / impressions) * 100 : 0, position, sessions: sum(s.sessions), pageviews: sum(s.pageviews) };
+}
+
+/** The latest day of a source's daily rows, or null with no rows. */
+export const lastDay = (rows: { date: Date }[]): number | null => (rows.length ? Math.max(...rows.map((r) => r.date.getTime())) : null);
+
+/** Rows in the `days`-day window `back` windows before the one that ends on `end` (the window is (end - days, end]). The one window definition: the Overview and the SEO dashboard both read it. */
+export function inWindow<T extends { date: Date }>(rows: T[], days: number, end: number | null, back = 0): T[] {
+    if (end == null) return [];
+    const hi = end - back * days * DAY_MS;
+    const lo = hi - days * DAY_MS;
+    return rows.filter((r) => r.date.getTime() > lo && r.date.getTime() <= hi);
 }
 
 /**
@@ -38,13 +49,7 @@ export function buildOverview(snaps: Snap[], days: number) {
     if (ends.gsc == null && ends.ga4 == null) return null;
 
     const slice = (source: "gsc" | "ga4", metric: string, back: number): Pt[] => {
-        const end = ends[source];
-        if (end == null) return [];
-        const hi = end - back * days * DAY_MS;
-        const lo = hi - days * DAY_MS;
-        return daily(source, metric)
-            .filter((s) => s.date.getTime() > lo && s.date.getTime() <= hi)
-            .map((s) => ({ date: ymd(s.date), value: s.value }));
+        return inWindow(daily(source, metric), days, ends[source], back).map((s) => ({ date: ymd(s.date), value: s.value }));
     };
     const window = (back: number) => ({
         clicks: slice("gsc", "clicks", back),
