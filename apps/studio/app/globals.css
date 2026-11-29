@@ -528,8 +528,15 @@ html.dark {
 
 /* Link Assist: a decoration, never part of the saved HTML. */
 .flow-prose .flow-link-assist {
-    text-decoration: underline dotted;
+    background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+    text-decoration: underline solid;
+    text-decoration-color: var(--color-primary);
     text-decoration-thickness: 2px;
     text-underline-offset: 3px;
+    border-radius: 3px;
     cursor: pointer;
+}
+.dark .flow-prose .flow-link-assist {
+    background: color-mix(in srgb, var(--color-lilac) 22%, transparent);
+    text-decoration-color: var(--color-lilac);
 }
