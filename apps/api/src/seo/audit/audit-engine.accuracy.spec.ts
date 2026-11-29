@@ -38,6 +38,10 @@ describe("title keyword match", () => {
         const t = "Water Damage Repair Before Insurance Approval?";
         expect(codes({ metaTitle: t, focusKeyword: "start water damage restoration" })).toContain("META_TITLE_NO_KEYWORD");
     });
+    it("joins speed and speeds", () => {
+        expect(hasKeyword("Speeds up drying", "speed drying")).toBe(true);
+        expect(hasKeyword("Speed up drying", "speeds drying")).toBe(true);
+    });
     it("reads entities and ignores a keyword of only stopwords", () => {
         expect(hasKeyword("Don&#x27;t Wait: Mold Removal", "dont wait mold removal")).toBe(true);
         expect(hasKeyword("Anything", "near me")).toBe(true);

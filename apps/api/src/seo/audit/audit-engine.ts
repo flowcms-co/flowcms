@@ -120,11 +120,11 @@ export function trimMeta(s: string, max: number): string {
 }
 
 const KW_STOP = new Set("in the a an of for to and near me your my".split(" "));
-/** ponytail: suffix stem (s, es, ed, ing, then a trailing e), not a real stemmer. It joins
+/** ponytail: suffix stem (s, es, ed except after e, ing, then a trailing e), not a real stemmer. It joins
  *  cost/costs, flood/flooded/floods, damage/damages, but not business/businesses or
  *  irregular forms (flood/flooding is fine, leak/leaky is not). Swap in a stemmer lib if misses show up. */
 const stem = (w: string) => {
-    const r = w.replace(/(?:ing|ed|es|s)$/, "");
+    const r = w.replace(/(?:ing|(?<!e)ed|es|s)$/, "");
     return (r.length >= 3 ? r : w).replace(/(?<=..)e$/, "");
 };
 /** The words of `s` that carry meaning: decoded, lowercased, punctuation and stopwords dropped, stemmed. */
