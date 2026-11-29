@@ -18,4 +18,13 @@ describe("entryText", () => {
         expect(entryText({ body: "<h2>Hello there</h2><p>General Kenobi</p>" })).toBe("Hello there General Kenobi");
         expect(entryText(null)).toBe("");
     });
+
+    it("reads resources-style component fields, nested, with entities decoded", () => {
+        const text = entryText({
+            servicePageContent: { introText: "<p>Don&#x27;t wait</p>" },
+            sections: [{ content: "<p>Dry the room fast</p>" }],
+            howItWorksSteps: [{ title: "Step", content: "<p>Call us today</p>" }],
+        });
+        expect(text).toBe("Don't wait Dry the room fast Call us today");
+    });
 });

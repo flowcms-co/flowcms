@@ -1,3 +1,5 @@
+import { stripTags } from "@flowcms/shared";
+
 /** Entry keys that are settings or metadata, never page copy. */
 const META = new Set(["title", "slug", "summary", "excerpt", "metatitle", "metadescription", "focuskeyword", "canonical", "robots", "jsonld", "jsonldtype", "locale", "author", "status"]);
 
@@ -12,7 +14,7 @@ export function entryText(data: unknown): string {
     const out: string[] = [];
     const walk = (v: unknown, key = "") => {
         if (typeof v === "string") {
-            const s = v.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+            const s = stripTags(v);
             if (s && !isUrlish(s)) out.push(s);
         } else if (Array.isArray(v)) {
             v.forEach((x) => walk(x));

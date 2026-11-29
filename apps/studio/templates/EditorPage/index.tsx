@@ -11,6 +11,7 @@ import SaveStatus from "@/components/ui/SaveStatus";
 import Select from "@/components/ui/Select";
 import EditorCanvas from "@/components/editor/EditorCanvas";
 import RightPanel from "@/components/editor/RightPanel";
+import { entryText } from "@/lib/entryText";
 import { LinkAssistContext } from "@/components/editor/LinkAssist";
 import FieldsForm, { RefTypesContext, type RefType } from "@/components/editor/FieldsForm";
 import ScheduleModal from "@/components/editor/ScheduleModal";
@@ -389,15 +390,12 @@ const EditorPage = () => {
         setError(e.message);
     };
 
-    // Live word count across the body + all section text (drives the footer stats).
-    const wordCount = useMemo(() => {
-        const strip = (h: string) => h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-        const parts: string[] = [];
-        if (hasBody) parts.push(strip(editor?.getHTML() ?? initialBody ?? ""));
-        for (const s of sections) for (const [k, v] of Object.entries(s)) if (!k.startsWith("__") && typeof v === "string") parts.push(strip(v));
-        return parts.join(" ").split(/\s+/).filter(Boolean).length;
+    // Live word count across every text field of the entry (body, sections, nested components), as the SEO panel reads it.
+    const wordCount = useMemo(
+        () => entryText(hasBody ? { ...entryData, body: editor?.getHTML() ?? initialBody ?? "" } : entryData).split(/\s+/).filter(Boolean).length,
         // eslint-disable-next-line react-hooks/exhaustive-deps -- rev ticks on every edit so this recomputes live
-    }, [sections, editor, initialBody, hasBody, rev]);
+        [entryData, editor, initialBody, hasBody, rev],
+    );
 
     const persist = useCallback(async (): Promise<string | null> => {
         // Block saving a slug that already belongs to another page (the server also
