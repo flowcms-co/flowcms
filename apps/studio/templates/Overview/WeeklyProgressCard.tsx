@@ -54,7 +54,7 @@ export function buildTiles(o: Overview): Tile[] {
     const ses = o.series.sessions ?? [];
     const ctrSeries = clk.map((c, i) => (imp[i]?.value ? +((c.value / imp[i].value) * 100).toFixed(2) : 0));
     return [
-        { key: "organic", icon: PATHS.search, color: "#6C5CE7", value: fmt(t.clicks), label: "Organic traffic", delta: pctDelta(p?.clicks, t.clicks), spark: clk.map((x) => x.value), href: "/seo" },
+        { key: "organic", icon: PATHS.search, color: "#6C5CE7", value: fmt(t.clicks), label: "Search clicks", delta: pctDelta(p?.clicks, t.clicks), spark: clk.map((x) => x.value), href: "/seo" },
         { key: "impr", icon: PATHS.eye, color: "#00B894", value: fmt(t.impressions), label: "Impressions", delta: pctDelta(p?.impressions, t.impressions), spark: imp.map((x) => x.value), href: "/seo" },
         { key: "sessions", icon: PATHS.users, color: "#3B82F6", value: fmt(t.sessions), label: "Total visits", delta: pctDelta(p?.sessions, t.sessions), spark: ses.map((x) => x.value), href: "/seo" },
         { key: "ctr", icon: PATHS.cursor, color: "#F5A623", value: `${t.ctr.toFixed(1)}%`, label: "Click-through rate", delta: pctDelta(p?.ctr, t.ctr), spark: ctrSeries, href: "/seo" },

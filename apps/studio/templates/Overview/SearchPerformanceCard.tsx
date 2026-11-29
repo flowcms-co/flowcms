@@ -56,7 +56,7 @@ type Metric = { key: string; label: string; value: string; delta: number | null;
 type Built = { big: string; bigLabel: string; bigDelta: number | null; source: string; chart: { x: string; cur: number; prev: number }[]; scale: ReturnType<typeof niceScale>; metrics: Metric[] };
 
 const METRICS = [
-    { key: "organic", label: "Organic traffic", color: "#6C5CE7", icon: PATHS.search },
+    { key: "organic", label: "Search clicks", color: "#6C5CE7", icon: PATHS.search },
     { key: "impr", label: "Impressions", color: "#00B894", icon: PATHS.eye },
     { key: "pos", label: "Avg. position", color: "#E91E63", icon: PATHS.target },
     { key: "ctr", label: "Click through rate", color: "#F59E0B", icon: PATHS.cursor },
