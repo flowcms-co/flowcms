@@ -34,7 +34,7 @@ describe("agent rows", () => {
     it("show the agent picture, not initials", () => {
         dashboard.data = { activity: [{ ...ev("g", "system", "Agent", "edited"), person: "Flow Agent · City pages script", kind: "agent" }] };
         const { container, queryByText } = render(<ActivityCard />);
-        expect(container.querySelector('img[src="/brand/icon.svg"]')).not.toBeNull();
+        expect(container.querySelector("[data-agent-mascot]")).not.toBeNull();
         expect(queryByText("FA")).toBeNull();
     });
 });
