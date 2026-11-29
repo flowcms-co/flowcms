@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/react";
 import type { EditorView } from "@tiptap/pm/view";
 import { api } from "@/lib/api";
@@ -150,7 +151,8 @@ export function LinkAssistPopover({ editor, open, close, keep, leave }: { editor
         editor.view.dispatch(editor.state.tr.setMeta(linkAssistKey, { ignore: hit.text.toLowerCase() }));
         close();
     };
-    return (
+    // A portal: an animated or transformed ancestor would make `fixed` relative to itself, not the window, and push the box off.
+    return createPortal(
         <div ref={box} onMouseEnter={keep} onMouseLeave={leave} role="dialog" aria-label={`Link “${hit.text}”`} style={{ left: open.x, top: open.y }} className="fixed z-50 w-72 rounded-2xl border border-grey-light bg-white p-2 shadow-[0_0.75rem_2rem_rgba(26,26,46,0.16)] dark:border-grey-light/10 dark:bg-dark-2">
             <p className="px-2 pb-1 text-caption-2 text-grey">Link “{hit.text}” to</p>
             <ul className="flex flex-col">
@@ -165,6 +167,7 @@ export function LinkAssistPopover({ editor, open, close, keep, leave }: { editor
                 ))}
             </ul>
             <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={ignore} className="mt-1 w-full rounded-xl px-2 py-1.5 text-left text-caption-1 text-grey hover:bg-lavender-mist dark:hover:bg-dark-3">Ignore here</button>
-        </div>
+        </div>,
+        document.body,
     );
 }
