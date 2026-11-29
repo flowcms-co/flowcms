@@ -69,7 +69,9 @@ const Avatar = ({
     const cls = cn("shrink-0 bg-lavender-mist object-cover dark:bg-dark-3", shape, ring && "ring-2 ring-white dark:ring-dark-1", className);
 
     if (agent) {
-        return <AgentMascot size={size} label={name || undefined} className={cls} />;
+        // The backing circle is a tint of the theme colour, so the whole mark follows the workspace accent.
+        const agentCls = cn("shrink-0 bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] dark:bg-[color-mix(in_srgb,var(--color-primary)_24%,transparent)]", shape, ring && "ring-2 ring-white dark:ring-dark-1", className);
+        return <AgentMascot size={size} label={name || undefined} className={agentCls} />;
     }
 
     // Initials fallback (no identity, or an image failed to load).
