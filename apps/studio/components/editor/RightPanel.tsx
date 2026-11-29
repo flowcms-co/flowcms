@@ -16,6 +16,7 @@ import ActivityFeed from "@/components/activity/ActivityFeed";
 import { actionLabel } from "@/lib/activity";
 import SimilarityBadge from "./SimilarityBadge";
 import { entryText } from "@/lib/entryText";
+import { useSuggestions } from "@/components/editor/LinkAssist";
 import { AgentMark } from "@/components/ui/Avatar";
 
 type PanelTab = "seo" | "ai" | "review" | "schema" | "versions" | "activity";
@@ -152,6 +153,7 @@ const SeoTab = ({ editor, title, data, patchData, entryId, getDraft, tick }: { e
             { label: "Content length", ok: words >= 300, hint: `${words} words (aim 300+)` },
         ];
     }, [metaTitle, metaDescription, focusKeyword, bodyText, words]);
+    const suggestions = useSuggestions();
     const passed = checks.filter((c) => c.ok).length;
     const score = Math.round((passed / checks.length) * 100);
 
@@ -172,6 +174,22 @@ const SeoTab = ({ editor, title, data, patchData, entryId, getDraft, tick }: { e
                     <p className="mt-1 text-caption-2 text-grey">Live score updates as you edit.</p>
                 </div>
             </div>
+
+            {suggestions.length > 0 && (
+                <div data-testid="link-suggestions" className="flex flex-col gap-1.5">
+                    <div className="text-body-sm font-medium text-black dark:text-white">{suggestions.length} link suggestion{suggestions.length === 1 ? "" : "s"}</div>
+                    <ul className="flex flex-col">
+                        {suggestions.map((s, i) => (
+                            <li key={`${s.hit.from}:${s.hit.text}:${i}`}>
+                                <button type="button" onClick={s.show} className="w-full rounded-xl px-2 py-1 text-left text-caption-1 hover:bg-lavender-mist dark:hover:bg-dark-3">
+                                    <span className="font-medium text-primary">{s.hit.text}</span>
+                                    <span className="text-grey"> to {s.hit.candidates[0]?.title}</span>
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
 
             {getDraft && <SimilarityBadge entryId={entryId} getDraft={getDraft} tick={tick} scope={str(data.slug)} />}
 

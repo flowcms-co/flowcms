@@ -97,7 +97,7 @@ export const SCAN_DELAY_MS = 400;
  * Underlines phrases that match another page. Decorations only: the document, `getHTML()` and anything saved are untouched.
  * ponytail: rescans the whole open field 400 ms after typing stops (fields are small); scan only changed blocks if one gets huge.
  */
-export function createLinkAssist(o: { getMatcher: () => Matcher | null; getSelfId: () => string | undefined; getMax?: () => number | undefined; onOpen: (hit: Hit | null, view: EditorView, viaKeyboard?: boolean) => void }): { extension: AnyExtension; rescanAll: () => void } {
+export function createLinkAssist(o: { getMatcher: () => Matcher | null; getSelfId: () => string | undefined; getMax?: () => number | undefined; onOpen: (hit: Hit | null, view: EditorView, viaKeyboard?: boolean) => void; onHits?: (hits: Hit[], view: EditorView) => void; onHover?: (hit: Hit | null, view: EditorView) => void }): { extension: AnyExtension; rescanAll: () => void } {
     const scanners = new Set<() => void>();
     const extension = Extension.create({
         name: "linkAssist",
@@ -118,6 +118,21 @@ export function createLinkAssist(o: { getMatcher: () => Matcher | null; getSelfI
                         },
                     },
                     props: {
+                        // Hover: the phrase under the pointer (null when it leaves); the caller delays and closes.
+                        handleDOMEvents: {
+                            mouseover(view, e) {
+                                const el = (e.target as HTMLElement).closest?.(".flow-link-assist");
+                                if (!el || !o.onHover) return false;
+                                const pos = view.posAtDOM(el, 0);
+                                const d = linkAssistKey.getState(view.state)?.deco.find(pos, pos + 1)[0];
+                                if (d) o.onHover({ ...(d.spec as { hit: Hit }).hit, from: d.from, to: d.to }, view);
+                                return false;
+                            },
+                            mouseout(view, e) {
+                                if ((e.target as HTMLElement).closest?.(".flow-link-assist")) o.onHover?.(null, view);
+                                return false;
+                            },
+                        },
                         decorations: (state) => linkAssistKey.getState(state)?.deco,
                         handleClick(view, pos) {
                             const d = linkAssistKey.getState(view.state)?.deco.find(pos, pos)[0];
@@ -141,6 +156,7 @@ export function createLinkAssist(o: { getMatcher: () => Matcher | null; getSelfI
                             if (!match || view.isDestroyed) return;
                             const hits = scanDoc(view.state.doc, match, { selfId: o.getSelfId(), ignored: linkAssistKey.getState(view.state)?.ignored, max: o.getMax?.() });
                             view.dispatch(view.state.tr.setMeta(linkAssistKey, { hits }).setMeta("addToHistory", false));
+                            o.onHits?.(hits, view);
                         };
                         const later = () => { clearTimeout(timer); timer = setTimeout(scan, SCAN_DELAY_MS); };
                         scanners.add(later);
@@ -148,7 +164,7 @@ export function createLinkAssist(o: { getMatcher: () => Matcher | null; getSelfI
                         return {
                             // Any edit moves the text under an open suggestion: close it, then rescan.
                             update: (v, prev) => { if (!v.state.doc.eq(prev.doc)) { o.onOpen(null, v); later(); } },
-                            destroy: () => { clearTimeout(timer); scanners.delete(later); },
+                            destroy: () => { clearTimeout(timer); scanners.delete(later); o.onHits?.([], view); },
                         };
                     },
                 }),
@@ -156,4 +172,20 @@ export function createLinkAssist(o: { getMatcher: () => Matcher | null; getSelfI
         },
     });
     return { extension, rescanAll: () => scanners.forEach((f) => f()) };
+}
+
+export const HOVER_OPEN_MS = 150;
+export const HOVER_CLOSE_MS = 250;
+
+/** Hover intent: `enter` shows after a short wait, `leave` hides after a short grace (cancelled by `keep`, e.g. the pointer reaching the popover). Leaving before the wait ends shows nothing. */
+export function hoverIntent<T>(show: (t: T) => void, hide: () => void, openMs = HOVER_OPEN_MS, closeMs = HOVER_CLOSE_MS) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let shown = false;
+    return {
+        enter(t: T) { clearTimeout(timer); timer = setTimeout(() => { shown = true; show(t); }, openMs); },
+        leave() { clearTimeout(timer); if (shown) timer = setTimeout(() => { shown = false; hide(); }, closeMs); },
+        keep() { clearTimeout(timer); },
+        /** Something else opened or closed it: forget the hover. */
+        reset() { clearTimeout(timer); shown = false; },
+    };
 }

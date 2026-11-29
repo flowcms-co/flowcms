@@ -12,7 +12,7 @@ import Select from "@/components/ui/Select";
 import EditorCanvas from "@/components/editor/EditorCanvas";
 import RightPanel from "@/components/editor/RightPanel";
 import { entryText } from "@/lib/entryText";
-import { LinkAssistContext } from "@/components/editor/LinkAssist";
+import { LinkAssistContext, createHitsStore } from "@/components/editor/LinkAssist";
 import FieldsForm, { RefTypesContext, type RefType } from "@/components/editor/FieldsForm";
 import ScheduleModal from "@/components/editor/ScheduleModal";
 import FixPanel from "@/components/editor/FixPanel";
@@ -133,7 +133,7 @@ const EditorPage = () => {
     const [panelOpen, setPanelOpen] = useState(false);
     const [editor, setEditor] = useState<Editor | null>(null);
     const [entryId, setEntryId] = useState<string | null>(idParam);
-    const linkAssistCtx = useMemo(() => ({ selfId: entryId ?? undefined }), [entryId]);
+    const linkAssistCtx = useMemo(() => ({ selfId: entryId ?? undefined, hits: createHitsStore() }), [entryId]);
     const [title, setTitle] = useState("Untitled");
     // Back returns to the content list as it was left (filters, sort, page).
     const [backHref, setBackHref] = useState("/content");

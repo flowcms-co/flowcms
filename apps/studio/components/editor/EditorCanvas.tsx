@@ -243,7 +243,7 @@ const EditorCanvas = ({
             </BubbleMenu>
 
             <EditorContent editor={editor} />
-            <LinkAssistPopover editor={editor} open={la.open} close={la.close} />
+            <LinkAssistPopover editor={editor} open={la.open} close={la.close} keep={la.keep} leave={la.leave} />
 
             {imgPicker && (
                 <MediaPicker

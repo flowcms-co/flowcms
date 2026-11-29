@@ -263,7 +263,7 @@ const RichTextField = ({
 
             <div className="max-h-[20rem] overflow-auto bg-white dark:bg-dark-1 scrollbar-thin">
                 <EditorContent editor={editor} />
-                <LinkAssistPopover editor={editor} open={la.open} close={la.close} />
+                <LinkAssistPopover editor={editor} open={la.open} close={la.close} keep={la.keep} leave={la.leave} />
             </div>
             {imgPicker && (
                 <MediaPicker
