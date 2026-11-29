@@ -29,10 +29,10 @@ export class NotificationsService {
     }
 
     /** Create one notification + fire a best-effort email alert (no-op without SMTP). */
-    async create(workspaceId: string, userId: string, n: NotificationInput) {
+    async create(workspaceId: string, userId: string, n: NotificationInput, opts: { email?: boolean } = {}) {
         const created = await this.prisma.notification.create({ data: { workspaceId, userId, ...n } });
         void this.pushRealtime(workspaceId, userId, created);
-        void this.emailAlert(workspaceId, userId, n).catch(() => {});
+        if (opts.email !== false) void this.emailAlert(workspaceId, userId, n).catch(() => {});
         return created;
     }
 

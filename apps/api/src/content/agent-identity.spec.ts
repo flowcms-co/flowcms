@@ -125,6 +125,7 @@ describe("notifications for a token's status changes", () => {
             user: { findUnique: async () => creator, findMany: async () => [creator] },
             workspace: { findUnique: async () => ({ authorMode: "creator", approvalsRequired: 1 }) },
             auditLog: { findMany: async () => [] },
+            $transaction: async (fn: (tx: unknown) => unknown) => fn({ $executeRaw: async () => 0 }),
         };
         const noop = { delByPrefix: async () => undefined, dispatch: async () => undefined, syncEntry: async () => undefined };
         const entries = new ContentEntriesService(prisma as never, noop as never, { create, createMany, reviewers } as never, noop as never, noop as never, {} as never, noop as never);

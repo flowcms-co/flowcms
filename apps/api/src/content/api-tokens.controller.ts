@@ -68,14 +68,14 @@ export class ApiTokensController {
     /** Change what an Agent or Admin token may do (e.g. grant media or restore). */
     @Patch(":id")
     async updateScopes(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() dto: UpdateScopesDto, @Req() req: Request) {
-        const { before, after } = await this.tokens.updateScopes(user.workspaceId, id, dto.scopes);
+        const { before, after } = await this.tokens.updateScopes(user.workspaceId, id, dto.scopes, user.id);
         this.audit.record({ workspaceId: user.workspaceId, userId: user.id, action: "apitoken.update", resource: "ApiToken", resourceId: id, title: after.name, metadata: { changes: [{ path: "scopes", before, after: after.scopes }] }, ip: req.ip });
         return after;
     }
 
     @Delete(":id")
     async revoke(@CurrentUser() user: AuthUser, @Param("id") id: string, @Req() req: Request) {
-        const res = await this.tokens.revoke(user.workspaceId, id);
+        const res = await this.tokens.revoke(user.workspaceId, id, user.id);
         this.audit.record({ workspaceId: user.workspaceId, userId: user.id, action: "apitoken.revoke", resource: "ApiToken", resourceId: id, ip: req.ip });
         return res;
     }
