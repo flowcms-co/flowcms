@@ -2,10 +2,16 @@
 // Lives here, not in similarity.service: that file imports SeoService, which imports this one (a cycle Nest cannot resolve).
 export const isNoindex = (d: Record<string, unknown> | null | undefined) => !!d && (d.allowIndexing === false || d.noindex === true || /noindex/i.test(String(d.robots ?? "")));
 
+/** What a page says about being found, from its content type and the crawl. Absent means unknown, which does not exclude. */
+export type Indexing = { noindexIntended?: boolean; indexable?: boolean; isPage?: boolean; status?: string };
+/** Whether a page may be linked to: a published page of a page type, not noindex by its own data, its type (`noindexIntended`) or what the crawl saw (`indexable === false`). The one filter for the target index, the link finder and its orphan list. */
+export const isLinkable = (p: { data: Record<string, unknown> } & Indexing): boolean =>
+    !isNoindex(p.data) && p.noindexIntended !== true && p.indexable !== false && p.isPage !== false && (p.status === undefined || p.status === "PUBLISHED");
+
 /** Where a phrase came from, best first: the focus keyword, the title, the editor's own "Link phrases". */
 export type PhraseKind = "keyword" | "title" | "phrase";
 export type LinkTarget = { id: string; path: string; title: string; impressions: number; phrases: { text: string; kind: PhraseKind }[] };
-type PageLike = { id: string; path: string; data: Record<string, unknown> };
+type PageLike = { id: string; path: string; data: Record<string, unknown> } & Indexing;
 /** Entries or paths the workspace never links to (the Enterprise never-link list; slice 6 stores it). */
 export type NeverLink = { ids?: Iterable<string>; paths?: Iterable<string> };
 
@@ -27,7 +33,7 @@ export function buildLinkTargets(pages: PageLike[], impressions: Map<string, num
     const neverPaths = new Set([...(never.paths ?? [])].map(key));
     const out: LinkTarget[] = [];
     for (const p of pages) {
-        if (p.path === "/" || isNoindex(p.data) || p.data.neverLink === true || neverIds.has(p.id) || neverPaths.has(key(p.path))) continue;
+        if (p.path === "/" || !isLinkable(p) || p.data.neverLink === true || neverIds.has(p.id) || neverPaths.has(key(p.path))) continue;
         const d = p.data;
         const title = tidy(typeof d.title === "string" ? d.title : "");
         const found: { text: string; kind: PhraseKind }[] = [

@@ -58,7 +58,7 @@ describe("never-link list", () => {
     });
 
     it("the stored list drops out of link targets", async () => {
-        const seo = new SeoService({ workspace: { findUnique: async () => ({ linkAssistConfig: { neverPaths: ["/water-damage/"] } }) } } as any, null as any, null as any, null as any, null as any, { pages: async () => SITE } as any);
+        const seo = new SeoService({ workspace: { findUnique: async () => ({ linkAssistConfig: { neverPaths: ["/water-damage/"] } }) } } as any, null as any, null as any, null as any, { get: async () => null } as any, { pages: async () => SITE } as any);
         (seo as any).impressionsByPath = async () => new Map();
         const r = await seo.linkTargets("w");
         expect(r.targets.length).toBeGreaterThan(0);

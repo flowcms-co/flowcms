@@ -16,7 +16,7 @@ import { findLinksInWorker, openHeavy } from "./audit/audit-heavy";
 import { entitySignals, isListingPath, ldNodes, readiness, spreadByType, type LdNode } from "./readiness";
 import { linkMany, linkableHtml, type LinkRequest } from "./link-edit";
 import type { RoleRules } from "../content/rbac.port";
-import { buildLinkTargets, type LinkTarget } from "./link-targets";
+import { buildLinkTargets, type Indexing, type LinkTarget } from "./link-targets";
 import { dismissKey, neverOf, parseLinkSettings, withDismissed, type LinkSettings } from "./link-settings";
 import { HostGate, DEFAULT_RATE, Stopped, fetchTarget, politeRequest, rateLimitOf, realUrl, retryAfterMs, type Rate, type RateLimit } from "./polite";
 import { navHrefs, rankSignal, toPaths } from "./audit/indexing";
@@ -97,12 +97,19 @@ export class SeoService {
         return out;
     }
 
+    /** Pages the stored crawl saw as noindex get `indexable: false`, so no link points at them even when their type does not say so. */
+    private withCrawl<T extends { path: string }>(pages: T[], crawl: SeoCacheResult | null): (T & Indexing)[] {
+        const seen = new Map<string, boolean>();
+        for (const c of (crawl?.pages ?? []) as { path?: string; indexable?: boolean }[]) if (c.path && typeof c.indexable === "boolean") seen.set(norm(c.path), c.indexable);
+        return pages.map((p) => (seen.get(norm(p.path)) === false ? { ...p, indexable: false } : p));
+    }
+
     /** The Link Assist target index: published, indexable pages at their routed paths, with link phrases. */
     async linkTargets(workspaceId: string): Promise<{ enabled: boolean; maxLinks: number; targets: LinkTarget[] }> {
         const cfg = await this.linkSettings(workspaceId);
         if (!cfg.enabled) return { enabled: false, maxLinks: cfg.maxLinks, targets: [] };
-        const [pages, impressions] = await Promise.all([this.sitePages.pages(workspaceId), this.impressionsByPath(workspaceId)]);
-        return { enabled: true, maxLinks: cfg.maxLinks, targets: buildLinkTargets(pages, impressions, neverOf(cfg)) };
+        const [pages, impressions, crawl] = await Promise.all([this.sitePages.pages(workspaceId), this.impressionsByPath(workspaceId), this.cache.get<SeoCacheResult>(this.crawlKey(workspaceId)).catch(() => null)]);
+        return { enabled: true, maxLinks: cfg.maxLinks, targets: buildLinkTargets(this.withCrawl(pages, crawl), impressions, neverOf(cfg)) };
     }
 
     /** The stored Link Assist settings (defaults when none are stored). The caller decides whether they apply (Enterprise). */
@@ -189,7 +196,7 @@ export class SeoService {
         const heavy = openHeavy();
         let found;
         try {
-            found = await findLinksInWorker(heavy, pages, { impressions, layoutPaths, siteHost, headless: !!siteUrl, renderedLinks, ...(cfg ? { never: neverOf(cfg), maxLinks: cfg.maxLinks, dismissed: new Set(cfg.dismissed) } : {}) });
+            found = await findLinksInWorker(heavy, this.withCrawl(pages, crawl as SeoCacheResult | null), { impressions, layoutPaths, siteHost, headless: !!siteUrl, renderedLinks, ...(cfg ? { never: neverOf(cfg), maxLinks: cfg.maxLinks, dismissed: new Set(cfg.dismissed) } : {}) });
         } finally {
             heavy.close();
         }

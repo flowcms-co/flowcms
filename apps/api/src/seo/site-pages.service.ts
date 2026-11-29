@@ -20,6 +20,7 @@ export type SitePage = {
     typeJsonLd: string | null;
     /** The type keeps its pages out of search on purpose, so noindex is not a warning. */
     noindexIntended: boolean;
+    status?: string;
     publishedAt: Date | null;
     /** When anything this page is built from last changed: the entry, an entry it
      *  references, its content type (schema, URL pattern), or a component it uses. */
@@ -175,7 +176,7 @@ export class SitePagesService {
         const load = (extra: object) =>
             this.prisma.contentEntry.findMany({
                 where: { workspaceId, status: "PUBLISHED", contentTypeId: { in: [...typeById.keys()] }, ...extra },
-                select: { id: true, slug: true, locale: true, title: true, contentTypeId: true, publishedAt: true, updatedAt: true, data: true, ...(working ? { draftData: true } : {}) },
+                select: { id: true, slug: true, locale: true, title: true, contentTypeId: true, status: true, publishedAt: true, updatedAt: true, data: true, ...(working ? { draftData: true } : {}) },
                 orderBy: { id: "asc" },
                 take: PAGE_CHUNK,
             });
@@ -236,6 +237,7 @@ export class SitePagesService {
                 pageType: typeof ts.pageType === "string" ? ts.pageType : null,
                 typeJsonLd: typeof ts.jsonLd === "string" ? ts.jsonLd : null,
                 noindexIntended: ts.noindexIntended === true,
+                status: e.status,
                 publishedAt: e.publishedAt,
                 changedAt: new Date(
                     Math.max(

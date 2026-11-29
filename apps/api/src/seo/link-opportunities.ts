@@ -1,6 +1,6 @@
 import { stripTags } from "@flowcms/shared";
 import { linkableHtml, maskProtected } from "./link-edit";
-import { buildLinkTargets, isNoindex, MAX_PHRASE_WORDS, type LinkTarget, type NeverLink, type PhraseKind } from "./link-targets";
+import { buildLinkTargets, isLinkable, MAX_PHRASE_WORDS, type Indexing, type LinkTarget, type NeverLink, type PhraseKind } from "./link-targets";
 
 /**
  * Site-wide link opportunities (v2), on the same target index as Link Assist.
@@ -24,7 +24,7 @@ export type LinkOpportunity = Candidate & {
     candidates: Candidate[];
 };
 export type Orphan = { id: string; path: string; title: string };
-export type LinkPage = { id: string; path: string; title: string; data: Record<string, unknown> };
+export type LinkPage = { id: string; path: string; title: string; data: Record<string, unknown> } & Indexing;
 export type LinkScanOptions = {
     impressions?: Map<string, number>;
     never?: NeverLink;
@@ -260,7 +260,7 @@ export async function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOpt
     const checkable = (id: string) => !opts.headless || (hubOf.has(id) ? crawled(hubOf.get(id)!) : crawled(homeId));
     const unchecked = opts.headless ? pages.filter((p) => !crawled(p.id) && !checkable(p.id)).length : 0;
     const orphans = pages
-        .filter((p) => p.path !== "/" && !isNoindex(p.data) && !inbound.has(p.id) && !layout.has(norm(p.path)) && checkable(p.id))
+        .filter((p) => p.path !== "/" && isLinkable(p) && !inbound.has(p.id) && !layout.has(norm(p.path)) && checkable(p.id))
         .map((p) => ({ id: p.id, path: p.path, title: p.title }))
         .sort((a, b) => (opts.impressions?.get(b.path) ?? 0) - (opts.impressions?.get(a.path) ?? 0) || (a.path < b.path ? -1 : 1));
     return { opportunities: limited, orphans, unchecked, pages: pages.length, total: pages.length, hidden };
