@@ -455,14 +455,14 @@ const SeoDashboard = () => {
                     description="Connect Google Analytics 4 (or an AEO provider) to see sessions and visibility across AI answer engines."
                     ctaLabel="Connect analytics"
                 >
-                <Card className="!p-6">
+                <Card className="min-w-0 !p-6">
                     <div className="mb-5 flex items-center gap-2">
                         <h2 className="text-h5 text-black dark:text-white">AI Search & Answer Engines</h2>
                         <LiveBadge live={aiLive} source={aiSource} reason={noData} />
                     </div>
                     <div className="mb-7 grid grid-cols-3">
                         {aiStats.map((s, i) => (
-                            <div key={s.label} className={cn(i > 0 && "border-l border-grey-light pl-5 dark:border-grey-light/10")}>
+                            <div key={s.label} className={cn("min-w-0", i > 0 && "border-l border-grey-light pl-5 dark:border-grey-light/10")}>
                                 <TripleStat value={s.value} label={s.label} delta={s.delta} caption={s.caption} />
                             </div>
                         ))}
@@ -496,7 +496,7 @@ const SeoDashboard = () => {
                     description="Connect Google Analytics 4 or a backlinks provider to see your referring domains and link growth."
                     ctaLabel="Connect a source"
                 >
-                <Card className="!p-6">
+                <Card className="min-w-0 !p-6">
                     <div className="mb-5 flex items-center gap-2">
                         {/* Without a backlinks provider these are GA4 referral sessions, so say so. */}
                         <h2 className="text-h5 text-black dark:text-white">{blProvider ? "Backlinks Overview" : "Referral traffic"}</h2>
@@ -504,7 +504,7 @@ const SeoDashboard = () => {
                     </div>
                     <div className="mb-7 grid grid-cols-3">
                         {blStats.map((s, i) => (
-                            <div key={s.label} className={cn(i > 0 && "border-l border-grey-light pl-5 dark:border-grey-light/10")}>
+                            <div key={s.label} className={cn("min-w-0", i > 0 && "border-l border-grey-light pl-5 dark:border-grey-light/10")}>
                                 <TripleStat value={s.value} label={s.label} delta={s.delta} caption={s.caption} />
                             </div>
                         ))}
@@ -628,7 +628,8 @@ const TripleStat = ({ value, label, delta, caption }: { value: string; label: st
     // min-w-0 + truncate: a text value (a long referrer domain) must clip inside its column,
     // not widen the card and scroll the whole page sideways. Full value on hover.
     <div className="min-w-0" title={value}>
-        <StatNumber value={value} className="block truncate font-poppins text-h3 font-extrabold text-black dark:text-white" />
+        {/* A number gets the big size; text (a domain) a smaller one. */}
+        <StatNumber value={value} className={cn("block truncate font-poppins text-black dark:text-white", /^[0-9]/.test(value) ? "text-h3 font-extrabold" : "text-body font-semibold")} />
         <div className="mt-0.5 truncate text-caption-2 text-grey">{label}</div>
         {delta && (
             <div className="mt-1.5">
