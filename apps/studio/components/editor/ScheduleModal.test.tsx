@@ -28,7 +28,8 @@ const checked = (group: string) =>
         .queryAllByRole("radio", { checked: true })
         .map((r) => r.textContent);
 const clockButton = () => screen.getByRole("button", { name: "Choose time" });
-const grid = () => screen.queryByRole("group", { name: "Hour and minute" });
+const grid = () => screen.getByRole("group", { name: "Hour and minute" });
+const gridOpen = () => clockButton().getAttribute("aria-expanded") === "true";
 const key = (el: Element, k: string, init = {}) => fireEvent.keyDown(el, { key: k, ...init });
 
 describe("schedule publish dialog", () => {
@@ -132,9 +133,6 @@ describe("schedule publish dialog", () => {
 
     it("picks an hour and a minute from the grid", () => {
         const onSchedule = open();
-        expect(grid()).toBeNull();
-        fireEvent.click(clockButton());
-        expect(clockButton().getAttribute("aria-expanded")).toBe("true");
         expect(checked("Hour")).toEqual(["2"]);
         fireEvent.click(radio("Hour", "5"));
         fireEvent.click(radio("Minute", "45"));
@@ -143,9 +141,21 @@ describe("schedule publish dialog", () => {
         expect(onSchedule).toHaveBeenCalledWith("Dec 8, 5:45 PM", new Date(2026, 11, 8, 17, 45).toISOString());
     });
 
+    it("swaps the calendar for the grid on a narrow screen, and back", () => {
+        open();
+        const calendar = () => screen.getByText("December 2026").closest(".row-start-1")!;
+        expect(grid().className).toContain("max-sm:invisible");
+        expect(calendar().className).not.toContain("max-sm:invisible");
+        fireEvent.click(clockButton());
+        expect(gridOpen()).toBe(true);
+        expect(grid().className).not.toContain("max-sm:invisible");
+        expect(calendar().className).toContain("max-sm:invisible");
+        fireEvent.click(clockButton());
+        expect(gridOpen()).toBe(false);
+    });
+
     it("moves through the grid with the arrow keys", () => {
         open();
-        fireEvent.click(clockButton());
         fireEvent.click(radio("Hour", "4"));
         radio("Hour", "4").focus();
         key(radio("Hour", "4"), "ArrowRight");
@@ -164,7 +174,7 @@ describe("schedule publish dialog", () => {
         key(field(), "ArrowDown"); // the caret stays on the hour
         expect(field().value).toBe("12:00");
         key(field(), "ArrowDown", { altKey: true });
-        expect(grid()).not.toBeNull();
+        expect(gridOpen()).toBe(true);
     });
 
     it("closes only the grid on Escape, and the dialog on the next one", () => {
@@ -173,10 +183,19 @@ describe("schedule publish dialog", () => {
         fireEvent.click(clockButton());
         radio("Hour", "5").focus();
         key(radio("Hour", "5"), "Escape");
-        expect(grid()).toBeNull();
+        expect(gridOpen()).toBe(false);
         expect(onClose).not.toHaveBeenCalled();
         expect(document.activeElement).toBe(clockButton());
         key(clockButton(), "Escape");
+        expect(onClose).toHaveBeenCalled();
+    });
+
+    it("closes the dialog on Escape when the grid sits beside the calendar", () => {
+        const onClose = vi.fn();
+        open(undefined, onClose);
+        fireEvent.click(clockButton());
+        clockButton().style.display = "none"; // what `sm:hidden` does on a wide screen
+        key(radio("Hour", "5"), "Escape");
         expect(onClose).toHaveBeenCalled();
     });
 

@@ -54,6 +54,8 @@ const Picker = ({ onClose, onSchedule, value }: Props) => {
     const [cursor, setCursor] = useState({ y: start.day.y, m: start.day.m });
     const [selected, setSelected] = useState<Ymd>(start.day);
     const [time, setTime] = useState<Time>(start.time);
+    // Narrow screens swap the calendar for the hour and minute grid.
+    const [picking, setPicking] = useState(false);
 
     // Time moves on while the dialog is open.
     useEffect(() => {
@@ -96,16 +98,16 @@ const Picker = ({ onClose, onSchedule, value }: Props) => {
 
     return (
         <>
-            <div className="flex items-start justify-between mb-5">
+            <div className="mb-4 flex shrink-0 items-start justify-between short:mb-3 tiny:mb-2">
                 <div className="flex items-center gap-3">
-                    <span className="flex items-center justify-center w-10 h-10 rounded-[0.75rem] bg-lavender-mist dark:bg-dark-3">
+                    <span className="flex items-center justify-center w-10 h-10 tiny:h-8 tiny:w-8 rounded-[0.75rem] bg-lavender-mist dark:bg-dark-3">
                         <Icon className="w-5 h-5 fill-primary" name="calendar" />
                     </span>
                     <div>
                         <Dialog.Title className="text-h5 text-black dark:text-white">
                             Schedule publish
                         </Dialog.Title>
-                        <p className="text-caption-2 text-grey">
+                        <p className="text-caption-2 text-grey tiny:hidden">
                             Pick a date &amp; time to go live
                         </p>
                     </div>
@@ -114,116 +116,124 @@ const Picker = ({ onClose, onSchedule, value }: Props) => {
                     type="button"
                     onClick={onClose}
                     aria-label="Close"
-                    className="btn-circle w-9 h-9 dark:bg-dark-3"
+                    className="btn-circle w-9 h-9 tiny:h-8 tiny:w-8 dark:bg-dark-3"
                 >
                     <Icon className="w-4 h-4 fill-grey" name="close" />
                 </button>
             </div>
 
-            {/* Month header */}
-            <div className="flex items-center justify-between mb-3">
-                <span className="text-title text-black dark:text-white">
-                    {MONTHS[cursor.m]} {cursor.y}
-                </span>
-                <div className="flex items-center gap-1.5">
-                    <button
-                        type="button"
-                        aria-label="Previous month"
-                        onClick={() => step(-1)}
-                        className="btn-circle w-8 h-8 dark:bg-dark-3"
-                    >
-                        <Icon className="w-4 h-4 fill-black dark:fill-white" name="arrow-left" />
-                    </button>
-                    <button
-                        type="button"
-                        aria-label="Next month"
-                        onClick={() => step(1)}
-                        className="btn-circle w-8 h-8 dark:bg-dark-3"
-                    >
-                        <Icon className="w-4 h-4 fill-black dark:fill-white" name="arrow-right" />
-                    </button>
+            {/* Only this part scrolls, and only on screens too small for everything else. */}
+            <div className="-m-1 min-h-0 overflow-y-auto p-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 sm:grid-rows-[auto_1fr] sm:gap-x-6">
+                    <div className={cn("col-start-1 row-start-1 sm:row-span-2", picking && "max-sm:invisible")}>
+                        {/* Month header */}
+                        <div className="flex items-center justify-between mb-3 short:mb-1">
+                            <span className="text-title text-black dark:text-white">
+                                {MONTHS[cursor.m]} {cursor.y}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    aria-label="Previous month"
+                                    onClick={() => step(-1)}
+                                    className="btn-circle w-8 h-8 tiny:h-7 tiny:w-7 dark:bg-dark-3"
+                                >
+                                    <Icon className="w-4 h-4 fill-black dark:fill-white" name="arrow-left" />
+                                </button>
+                                <button
+                                    type="button"
+                                    aria-label="Next month"
+                                    onClick={() => step(1)}
+                                    className="btn-circle w-8 h-8 tiny:h-7 tiny:w-7 dark:bg-dark-3"
+                                >
+                                    <Icon className="w-4 h-4 fill-black dark:fill-white" name="arrow-right" />
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Weekday row */}
+                        <div className="grid grid-cols-7 mb-1">
+                            {WEEK.map((w) => (
+                                <span
+                                    key={w}
+                                    className="text-center text-caption-2 font-semibold text-grey"
+                                >
+                                    {w}
+                                </span>
+                            ))}
+                        </div>
+
+                        {/* Day grid */}
+                        <div className="grid grid-cols-7 gap-1 tiny:gap-0.5">
+                            {cells.map((d, i) =>
+                                d === null ? (
+                                    <span key={`b${i}`} />
+                                ) : (
+                                    <button
+                                        key={d}
+                                        type="button"
+                                        disabled={isPast(d)}
+                                        onClick={() =>
+                                            setSelected({ y: cursor.y, m: cursor.m, d })
+                                        }
+                                        className={cn(
+                                            "relative flex items-center justify-center h-9 short:h-8 tiny:h-[1.625rem] rounded-[0.625rem] text-body-sm transition-colors",
+                                            isSel(d)
+                                                ? "bg-primary font-bold text-white"
+                                                : isPast(d)
+                                                  ? "text-grey-light cursor-not-allowed dark:text-grey-light/20"
+                                                  : "text-black hover:bg-lavender-mist dark:text-white dark:hover:bg-dark-3",
+                                        )}
+                                    >
+                                        {d}
+                                        {isToday(d) && !isSel(d) && (
+                                            <span className="absolute bottom-1 tiny:bottom-0.5 w-1 h-1 rounded-full bg-primary" />
+                                        )}
+                                    </button>
+                                ),
+                            )}
+                        </div>
+                    </div>
+                    <TimeField time={time} onChange={setTime} open={picking} onOpenChange={setPicking} />
                 </div>
             </div>
 
-            {/* Weekday row */}
-            <div className="grid grid-cols-7 mb-1">
-                {WEEK.map((w) => (
-                    <span
-                        key={w}
-                        className="text-center text-caption-2 font-semibold text-grey"
+            <div className="mt-4 flex shrink-0 flex-col gap-2 short:mt-3 tiny:mt-2 sm:flex-row sm:items-center sm:gap-4">
+                <div className="min-w-0 grow">
+                    <p className="text-caption-2 text-grey">Your time zone: {zoneLabel(at ?? new Date(now))}</p>
+                    {problem && (
+                        <p role="alert" className="text-caption-1 text-error">
+                            {problem}
+                        </p>
+                    )}
+                </div>
+                <div className="flex shrink-0 gap-3">
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="btn-secondary grow tiny:h-9"
                     >
-                        {w}
-                    </span>
-                ))}
-            </div>
-
-            {/* Day grid */}
-            <div className="grid grid-cols-7 gap-1">
-                {cells.map((d, i) =>
-                    d === null ? (
-                        <span key={`b${i}`} />
-                    ) : (
-                        <button
-                            key={d}
-                            type="button"
-                            disabled={isPast(d)}
-                            onClick={() =>
-                                setSelected({ y: cursor.y, m: cursor.m, d })
-                            }
-                            className={cn(
-                                "relative flex items-center justify-center h-9 rounded-[0.625rem] text-body-sm transition-colors",
-                                isSel(d)
-                                    ? "bg-primary font-bold text-white"
-                                    : isPast(d)
-                                      ? "text-grey-light cursor-not-allowed dark:text-grey-light/20"
-                                      : "text-black hover:bg-lavender-mist dark:text-white dark:hover:bg-dark-3",
-                            )}
-                        >
-                            {d}
-                            {isToday(d) && !isSel(d) && (
-                                <span className="absolute bottom-1 w-1 h-1 rounded-full bg-primary" />
-                            )}
-                        </button>
-                    ),
-                )}
-            </div>
-
-            {/* Time picker */}
-            <div className="mt-5">
-                <TimeField time={time} onChange={setTime} />
-                <p className="mt-2 text-caption-2 text-grey">Your time zone: {zoneLabel(at ?? new Date(now))}</p>
-                {problem && (
-                    <p role="alert" className="mt-1 text-caption-1 text-error">
-                        {problem}
-                    </p>
-                )}
-            </div>
-
-            <div className="mt-6 flex gap-3">
-                <button
-                    type="button"
-                    onClick={onClose}
-                    className="btn-secondary grow"
-                >
-                    Cancel
-                </button>
-                <button
-                    type="button"
-                    onClick={confirm}
-                    disabled={!!problem}
-                    className="btn-primary grow gap-2 disabled:opacity-45"
-                >
-                    <Icon className="w-4 h-4 fill-white" name="calendar" />
-                    Schedule
-                </button>
+                        Cancel
+                    </button>
+                    <button
+                        type="button"
+                        onClick={confirm}
+                        disabled={!!problem}
+                        className="btn-primary grow gap-2 tiny:h-9 disabled:opacity-45"
+                    >
+                        <Icon className="w-4 h-4 fill-white" name="calendar" />
+                        Schedule
+                    </button>
+                </div>
             </div>
         </>
     );
 };
 
 /**
- * Schedule-publish modal: a month calendar and a time field, both in the browser's time
- * zone. A time that has passed cannot be scheduled.
+ * Schedule-publish modal: a month calendar and a time picker, both in the browser's time
+ * zone. It always fits the viewport: side by side from `sm` up, one swapped column below.
+ * A time that has passed cannot be scheduled.
  */
 const ScheduleModal = ({ open, onClose, onSchedule, value }: Props & { open: boolean }) => {
     return (
@@ -241,8 +251,8 @@ const ScheduleModal = ({ open, onClose, onSchedule, value }: Props & { open: boo
                     <div className="fixed inset-0 bg-ink/40 backdrop-blur-sm" />
                 </Transition.Child>
 
-                <div className="fixed inset-0 overflow-y-auto">
-                    <div className="flex min-h-full items-center justify-center p-4">
+                <div className="fixed inset-0">
+                    <div className="flex h-dvh items-center justify-center p-2 sm:p-4 tiny:py-1">
                         <Transition.Child
                             as={Fragment}
                             enter="ease-out duration-200"
@@ -252,7 +262,7 @@ const ScheduleModal = ({ open, onClose, onSchedule, value }: Props & { open: boo
                             leaveFrom="opacity-100 scale-100"
                             leaveTo="opacity-0 scale-95"
                         >
-                            <Dialog.Panel className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-[0_1.25rem_3rem_rgba(26,26,46,0.18)] dark:bg-dark-1">
+                            <Dialog.Panel className="flex max-h-full w-full max-w-sm flex-col rounded-3xl bg-white p-6 short:p-4 tiny:p-3 sm:max-w-2xl shadow-[0_1.25rem_3rem_rgba(26,26,46,0.18)] dark:bg-dark-1">
                                 <Picker onClose={onClose} onSchedule={onSchedule} value={value} />
                             </Dialog.Panel>
                         </Transition.Child>

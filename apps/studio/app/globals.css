@@ -3,6 +3,9 @@
 
 /* Dark mode driven by the `.dark` class that next-themes sets on <html>. */
 @custom-variant dark (&:where(.dark, .dark *));
+/* Low viewports (laptops, landscape phones): dialogs tighten up. `tiny` comes last so it wins. */
+@custom-variant short (@media (max-height: 700px));
+@custom-variant tiny (@media (max-height: 440px));
 
 /**
  * Flow CMS design system (Tailwind v4, CSS-first).
