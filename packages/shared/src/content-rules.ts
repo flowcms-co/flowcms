@@ -71,6 +71,8 @@ export type ContentRules = {
     guide?: { label?: string; url: string };
     /** Quietly tidy accidental formatting on save and in the editor. On unless false. */
     tidy?: boolean;
+    /** Whether a failing hard rule stops publishing. On unless false: then the problems still show as errors. */
+    blockPublish?: boolean;
     fields: Record<string, FieldRules>;
 };
 
@@ -691,7 +693,7 @@ function textRules(w: Walk, f: RuleField, path: string, pattern: string, where: 
 
 /**
  * Check an entry's data against a content type's rules. Returns every problem, each
- * with a level: "block" stops publishing, "warn" is shown but never stops anything.
+ * with a level: "block" stops publishing (unless the set has `blockPublish: false`), "warn" is shown but never stops anything.
  * Fields the data does not have are checked as empty; paths that match no field are ignored.
  */
 export function checkContentRules(rules: ContentRules | null | undefined, fields: RuleField[], components: RuleComponents, data: Record<string, unknown>): RuleIssue[] {
@@ -756,6 +758,7 @@ export function configProblems(raw: unknown, fields: RuleField[], components: Ru
     const r = raw as Record<string, unknown>;
     if (!r.fields || typeof r.fields !== "object" || Array.isArray(r.fields)) return ["contentRules needs a `fields` map of field path to rules."];
     if (r.guide !== undefined && (typeof r.guide !== "object" || !r.guide || typeof (r.guide as { url?: unknown }).url !== "string")) bad.push("contentRules.guide needs a `url`.");
+    if (r.blockPublish !== undefined && typeof r.blockPublish !== "boolean") bad.push("contentRules.blockPublish must be true or false.");
     const known = new Map<string, RuleField>();
     const walk = (list: RuleField[], pat: string) => {
         for (const f of list) {

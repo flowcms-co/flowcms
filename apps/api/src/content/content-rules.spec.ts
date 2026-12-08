@@ -498,3 +498,80 @@ describe("the guide link setting (Enterprise)", () => {
         expect((update.mock.calls[0][0] as { data: { schema: { contentRules: Record<string, unknown> } } }).data.schema.contentRules).not.toHaveProperty("guide");
     });
 });
+
+describe("blockPublish: false shows the errors and lets the entry go live", () => {
+    const open = { ...SCHEMA, contentRules: { ...RESOURCES_RULES(), blockPublish: false } };
+    const status = (update: ReturnType<typeof setup>["update"]) => update.mock.calls.at(-1)![0].data.status;
+
+    it("publish, agent publish, schedule and status approve all go through", async () => {
+        const a = setup({ schema: open });
+        await a.service.publish("w1", "e1", "u1", PUBLISHER);
+        expect(status(a.update)).toBe("PUBLISHED");
+
+        const agent = setup({ schema: open, status: "APPROVED" });
+        await agent.service.publish("w1", "e1");
+        expect(status(agent.update)).toBe("PUBLISHED");
+
+        for (const dto of [{ status: "SCHEDULED", scheduledAt: "2030-01-01T00:00:00Z" }, { status: "APPROVED" }]) {
+            const b = setup({ schema: open });
+            const out = (await b.service.update("w1", "e1", dto as never, "u1", undefined, PUBLISHER)) as { warnings?: { level: string }[] };
+            expect(status(b.update)).toBe(dto.status);
+            expect(out.warnings?.some((i) => i.level === "block")).toBe(true);
+        }
+    });
+
+    it("a reviewer's approve, a pending draft and restore-and-publish go through", async () => {
+        const r = setup({ schema: open, status: "IN_REVIEW" });
+        await r.service.recordReview("w1", "e1", "r1", "approve");
+        expect(r.upsert).toHaveBeenCalled();
+
+        const live = setup({ schema: open, status: "PUBLISHED", data: clone(CLEAN_FIXTURE), draftData: clone(BAD_WATER_DAMAGE), draftApproved: true });
+        await live.service.approveDraft("w1", "e1", "u1");
+        await live.service.publish("w1", "e1", "u1", PUBLISHER);
+
+        const old = setup({ schema: open });
+        (old.prisma.contentVersion as unknown as Record<string, unknown>).findFirst = vi.fn(async () => ({ id: "v1", entryId: "e1", versionNumber: 1, data: clone(BAD_WATER_DAMAGE), status: "DRAFT", label: "draft", createdAt: new Date() }));
+        await old.service.restore("w1", "e1", "1", "u1", { mode: "publish", actorPermissions: PUBLISHER });
+    });
+
+    it("the scheduler publishes it", async () => {
+        const update = vi.fn(async (_a: unknown) => ({}));
+        const rows = [{ id: "e1", slug: "s", title: "T", workspaceId: "w1", scheduledAt: new Date("2026-10-05T09:00:00Z"), publishedAt: null, firstPublishedAt: null, data: clone(BAD_WATER_DAMAGE), contentType: { apiId: "resources", schema: open } }];
+        const prisma = { contentEntry: { findMany: vi.fn(async () => rows), update }, contentType: { findMany: vi.fn(async () => []) }, auditLog: { create: vi.fn(async () => ({})) }, contentVersion: { findFirst: vi.fn(async () => null), create: vi.fn(async () => ({})) } };
+        const s = new ContentSchedulerService(prisma as never, { tryAcquire: vi.fn(async () => true) } as never, { dispatch: vi.fn() } as never, { delByPrefix: vi.fn() } as never, portFor(true));
+        expect(await s.publishDue()).toBe(1);
+        expect((update.mock.calls[0][0] as { data: { status: string } }).data.status).toBe("PUBLISHED");
+    });
+
+    it("required fields, type checks and broken elements still block, and true is the same as unset", () => {
+        const fields = RESOURCES_FIELDS as never;
+        const rules = open.contentRules;
+        const broken = { ...clone(CLEAN_FIXTURE), servicePageContent: { ...clone(CLEAN_FIXTURE.servicePageContent), introText: '<div data-flow-element="steps" data-values="{x"></div>' } };
+        expect(() => validateEntryData(fields, broken, { enforceRequired: true, slug: "s", rules })).toThrow("Validation failed.");
+        const typed = [{ name: "title", type: "Text", required: true }, { name: "count", type: "Number" }];
+        const bare = { fields: {}, blockPublish: false };
+        expect(() => validateEntryData(typed, {}, { enforceRequired: true, rules: bare })).toThrow("Validation failed.");
+        expect(() => validateEntryData(typed, { title: "T", count: "many" }, { enforceRequired: true, rules: bare })).toThrow("Validation failed.");
+        expect(() => validateEntryData(fields, clone(BAD_WATER_DAMAGE), { enforceRequired: false, enforceRules: true, rules: { ...rules, blockPublish: true } })).toThrow(/can't be published yet/);
+    });
+
+    it("the key is kept by the guide link setting, a builder save and a model PATCH; a non-boolean is refused", async () => {
+        const update = vi.fn(async ({ data }: { data: { schema: { contentRules: { blockPublish?: boolean } } } }) => ({ id: "t1", workspaceId: "w1", name: "R", apiId: "resources", kind: "COLLECTION", schema: data.schema }));
+        const row = { id: "t1", workspaceId: "w1", name: "R", apiId: "resources", kind: "COLLECTION", schema: clone(open), _count: { entries: 0 } };
+        const prisma = { contentType: { findFirst: vi.fn(async () => row), findMany: vi.fn(async () => [row]), update } };
+        const kept = () => update.mock.calls.at(-1)![0].data.schema.contentRules.blockPublish;
+        await new ContentRulesService({ has: async () => true } as never, prisma as never).setGuide("w1", { url: "https://docs.example.org/g" });
+        expect(kept()).toBe(false);
+
+        const svc = new ContentTypesService(prisma as never, undefined, portFor(true));
+        await svc.update("w1", "t1", { schema: { fields: RESOURCES_FIELDS } } as never);
+        expect(kept()).toBe(false);
+
+        const types = { findByRef: vi.fn(async () => row), settleRules: svc.settleRules.bind(svc), shape: (r: { schema: unknown }) => ({ schema: r.schema }), update: svc.update.bind(svc) };
+        const ctrl = new AgentModelController(types as never, { record: vi.fn() } as never);
+        const req = { apiToken: { workspaceId: "w1", scopes: ["model.update", "model.read"] } } as never;
+        const dry = (await ctrl.update(req, "types", "resources", { schema: { contentRules: open.contentRules } } as never, "true")) as unknown as { type: { schema: { contentRules: { blockPublish?: boolean } } } };
+        expect(dry.type.schema.contentRules.blockPublish).toBe(false);
+        await expect(ctrl.update(req, "types", "resources", { schema: { contentRules: { ...open.contentRules, blockPublish: "no" } } } as never, "true")).rejects.toThrow(/blockPublish must be true or false/);
+    });
+});

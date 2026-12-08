@@ -158,7 +158,7 @@ export type ValidateOpts = {
  * - Required fields are enforced only when `enforceRequired` is true (i.e. when
  *   publishing / scheduling / approving) — drafts can be incomplete.
  * - The type's content rules block the same moments: a failing hard rule stops the
- *   entry going live. Warnings never block.
+ *   entry going live, unless the rule set has `blockPublish: false`. Warnings never block.
  * - "Slug" fields map to the entry's slug column (passed separately).
  * Throws BadRequestException with a field-keyed error map (and, for rule failures, the
  * structured `issues`) on failure.
@@ -177,7 +177,8 @@ export function validateEntryData(fields: SchemaField[], data: Record<string, un
             if (bad.length) errors[r.path] = errors[r.path] ? `${errors[r.path]} ${bad.join(" ")}` : bad.join(" ");
         }
     }
-    const hard = opts.rules && (opts.enforceRules ?? opts.enforceRequired) ? blocking(checkContentRules(opts.rules, fields, opts.components ?? {}, data)) : [];
+    // `blockPublish: false` wins over `enforceRules`: the problems are only reported (see contentWarnings).
+    const hard = opts.rules && opts.rules.blockPublish !== false && (opts.enforceRules ?? opts.enforceRequired) ? blocking(checkContentRules(opts.rules, fields, opts.components ?? {}, data)) : [];
     if (hard.length > 0) {
         // A rule problem reads better than a bare required/type message on the same path.
         const ruleErrors = issueErrors(hard);

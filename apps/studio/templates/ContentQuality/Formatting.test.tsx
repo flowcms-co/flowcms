@@ -50,6 +50,16 @@ describe("Content > Quality > Formatting", () => {
         expect(vi.mocked(api)).toHaveBeenCalledWith("/entries/e1/tidy", { method: "POST" });
     });
 
+    it("counts them as errors when the type's rules do not block publishing", async () => {
+        setup();
+        const base = vi.mocked(api).getMockImplementation()!;
+        vi.mocked(api).mockImplementation(async (path: string) => (path === "/content-types" ? ([{ ...type, contentRules: { ...type.contentRules, blockPublish: false } }] as never) : base(path)));
+        render(<ContentQuality />);
+        await screen.findByText("Costs");
+        expect(screen.getByText("1 error")).toBeTruthy();
+        expect(screen.queryByText(/before publishing/)).toBeNull();
+    });
+
     it("tidy all flagged asks first, then queues one job for the flagged pages", async () => {
         setup();
         render(<ContentQuality />);

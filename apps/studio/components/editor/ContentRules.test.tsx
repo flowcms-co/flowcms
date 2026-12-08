@@ -77,4 +77,12 @@ describe("the fix panel", () => {
         fireEvent.click(screen.getByText(/This box has a bullet list/));
         expect(onJump).toHaveBeenCalledWith("introText");
     });
+
+    it("calls them errors, not a publish lock, when the rules do not block", () => {
+        const issues = checkContentRules({ ...rules, blockPublish: false, fields: { introText: rules.fields.introText } }, fields as never, {}, { introText: "<ul><li>a</li></ul>" });
+        render(<FixPanel issues={issues} blocksPublish={false} onJump={() => {}} onClose={() => {}} />);
+        expect(screen.getByText("Errors (1)")).toBeTruthy();
+        expect(screen.getByRole("region", { name: "Content errors" })).toBeTruthy();
+        expect(screen.queryByText(/before publishing/)).toBeNull();
+    });
 });

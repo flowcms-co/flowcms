@@ -330,7 +330,8 @@ const EditorPage = () => {
     }, [components]);
     // ── Formatting rules (set per content type) ────────────────────────────────
     // The same engine the API runs on publish, so what is listed here is what would be
-    // refused there. Saving is never blocked; publish, schedule and approve are.
+    // refused there. Saving is never blocked; publish, schedule and approve are,
+    // unless the type's rules say `blockPublish: false` (then they are only shown as errors).
     // Enterprise `content_rules`: without the license the stored rules do nothing here, as on the server.
     const rules = has("content_rules") ? (types.find((t) => t.id === typeId)?.contentRules ?? null) : null;
     const deferredData = useDeferredValue(entryData);
@@ -341,6 +342,8 @@ const EditorPage = () => {
     const [serverIssues, setServerIssues] = useState<RuleIssue[]>([]);
     const listed = issues.length ? issues : serverIssues;
     const hardIssues = blocking(issues);
+    const blocksPublish = rules?.blockPublish !== false;
+    const errorCount = blocking(listed).length;
     const [fixOpen, setFixOpen] = useState(false);
     const [tidyMsg, setTidyMsg] = useState<string | null>(null);
     const tidyAcc = useRef<TidyCounts>(emptyCounts());
@@ -374,7 +377,7 @@ const EditorPage = () => {
     }, []);
     /** Stops publish, schedule and approve while a hard rule fails: opens the list instead. */
     const blocked = (): boolean => {
-        if (!hardIssues.length) return false;
+        if (!blocksPublish || !hardIssues.length) return false;
         setFixOpen(true);
         setError(publishBlockedMessage(hardIssues.length));
         return true;
@@ -955,9 +958,9 @@ const EditorPage = () => {
                             <button
                                 type="button"
                                 onClick={() => setFixOpen((v) => !v)}
-                                className={cn("rounded-md px-1.5 py-0.5 text-[0.6875rem] font-semibold transition-colors", listed.some((i) => i.level === "block") ? "bg-error/10 text-error hover:bg-error/20" : "bg-warning/15 text-warning-ink hover:bg-warning/25")}
+                                className={cn("rounded-md px-1.5 py-0.5 text-[0.6875rem] font-semibold transition-colors", errorCount ? "bg-error/10 text-error hover:bg-error/20" : "bg-warning/15 text-warning-ink hover:bg-warning/25")}
                             >
-                                {listed.some((i) => i.level === "block") ? `${listed.filter((i) => i.level === "block").length} to fix before publishing` : `${listed.length} to look at`}
+                                {!errorCount ? `${listed.length} to look at` : blocksPublish ? `${errorCount} to fix before publishing` : `${errorCount} error${errorCount === 1 ? "" : "s"}`}
                             </button>
                         )}
                         {error && <span className="text-error">· {error}</span>}
@@ -1168,7 +1171,7 @@ const EditorPage = () => {
                                     </div>,
                                     document.body,
                                 )}
-                            {fixOpen && listed.length > 0 && <FixPanel issues={listed} onJump={jumpTo} onClose={() => setFixOpen(false)} />}
+                            {fixOpen && listed.length > 0 && <FixPanel issues={listed} blocksPublish={blocksPublish} onJump={jumpTo} onClose={() => setFixOpen(false)} />}
                             <FieldsForm
                                 fields={formFields}
                                 data={entryData}

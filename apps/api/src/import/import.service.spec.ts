@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { ImportService } from "./import.service";
 import type { PrismaService } from "../prisma/prisma.service";
 
@@ -98,5 +98,28 @@ describe("import schema inference (JSON)", () => {
         const fields = res.groups[0].fields ?? [];
         expect(res.groups[0].count).toBe(1);
         expect(fields.find((f) => f.name === "heroBanner")?.type).toBe("Component");
+    });
+});
+
+describe("import and content rules", () => {
+    const importOne = async (blockPublish?: boolean) => {
+        const create = vi.fn(async (_a: { data: { status: string } }) => ({}));
+        const type = { id: "t1", schema: { fields: [{ name: "title", type: "Text" }] } };
+        const prisma = { contentType: { findUnique: vi.fn(async () => type), findMany: vi.fn(async () => []) }, contentEntry: { findFirst: vi.fn(async () => null), create } };
+        const port = { rulesFor: async () => ({ blockPublish, fields: { title: { maxChars: 2 } } }), assertCanEdit: async () => undefined };
+        const svc = new ImportService(prisma as never, port);
+        Object.assign(svc, {
+            collect: async () => [{ apiId: "page", name: "Page", items: [{ title: "Too long", slug: "a", locale: "en", status: "PUBLISHED", data: {} }] }],
+            ensureType: async () => type,
+            buildAssetIndex: async () => new Map(),
+            workspaceLiveOrigin: async () => undefined,
+        });
+        await svc.run("w1", "u1", { kind: "json" } as never);
+        return create.mock.calls[0][0].data.status;
+    };
+
+    it("a failing entry arrives as a draft while rules block, and stays live when they do not", async () => {
+        expect(await importOne()).toBe("DRAFT");
+        expect(await importOne(false)).toBe("PUBLISHED");
     });
 });

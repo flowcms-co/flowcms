@@ -5,11 +5,11 @@ import type { RuleIssue } from "@flowcms/shared/content-rules";
 import { cn } from "@/lib/cn";
 
 /**
- * The list of everything that stops an article going live, with a jump link for each.
- * Hard problems first ("Fix before publishing"), soft ones after ("Worth a look"). The text
+ * The list of an article's rule problems, with a jump link for each. Hard problems first
+ * ("Fix before publishing", or "Errors" when they do not block), soft ones after ("Worth a look"). The text
  * of each row comes from the shared rules, so it reads the same as the API's answer.
  */
-const FixPanel = ({ issues, onJump, onClose }: { issues: RuleIssue[]; onJump: (path: string) => void; onClose: () => void }) => {
+const FixPanel = ({ issues, blocksPublish = true, onJump, onClose }: { issues: RuleIssue[]; blocksPublish?: boolean; onJump: (path: string) => void; onClose: () => void }) => {
     const ref = useRef<HTMLElement>(null);
     const hard = issues.filter((i) => i.level === "block");
     const soft = issues.filter((i) => i.level === "warn");
@@ -46,12 +46,12 @@ const FixPanel = ({ issues, onJump, onClose }: { issues: RuleIssue[]; onJump: (p
         <section
             ref={ref}
             id="fix-panel"
-            aria-label="Fix before publishing"
+            aria-label={blocksPublish ? "Fix before publishing" : "Content errors"}
             className={cn("mb-4 rounded-xl border bg-white p-3 shadow-sm dark:bg-dark-2", hard.length ? "border-error/50" : "border-warning/50")}
         >
             <div className="flex items-start justify-between gap-3 px-1.5 pb-1">
                 <div>
-                    <h3 className="text-body-sm font-semibold text-dark-1 dark:text-white">{hard.length ? `Fix before publishing (${hard.length})` : "Nothing stops publishing"}</h3>
+                    <h3 className="text-body-sm font-semibold text-dark-1 dark:text-white">{hard.length ? `${blocksPublish ? "Fix before publishing" : "Errors"} (${hard.length})` : "Nothing stops publishing"}</h3>
                     <p className="text-caption-2 text-grey">{hard.length ? "Click an item to jump to it." : "These are worth a look. Click one to jump to it."}</p>
                 </div>
                 <button type="button" onClick={onClose} className="btn-ghost btn-sm shrink-0" aria-label="Close this list">

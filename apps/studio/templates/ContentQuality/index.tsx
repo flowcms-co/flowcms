@@ -179,7 +179,7 @@ const ContentQuality = () => {
     const [progress, setProgress] = useState<{ loaded: number; total: number }>({ loaded: 0, total: 0 });
     // Formatting rules are set per content type and checked on drafts as well as live pages:
     // the point is to find articles that could not be published as they are.
-    const [formatting, setFormatting] = useState<{ id: string; title: string; slug: string; updatedAt: number; hard: number; soft: number }[]>([]);
+    const [formatting, setFormatting] = useState<{ id: string; title: string; slug: string; updatedAt: number; hard: number; soft: number; blocks: boolean }[]>([]);
     const [tidyNotes, setTidyNotes] = useState<Record<string, string>>({});
     const [tidying, setTidying] = useState<string | null>(null);
     const [covered, setCovered] = useState<{ scanned: number; total: number }>({ scanned: 0, total: 0 });
@@ -240,7 +240,7 @@ const ContentQuality = () => {
                     const found = checkContentRules(ty.contentRules, ty.fields, components, (e.data ?? {}) as Record<string, unknown>);
                     if (!found.length) continue;
                     const hard = blocking(found).length;
-                    rows.push({ id: e.id, title: e.title || "Untitled", slug: e.slug ?? "", updatedAt: e.updatedAt ? +new Date(e.updatedAt) : 0, hard, soft: found.length - hard });
+                    rows.push({ id: e.id, title: e.title || "Untitled", slug: e.slug ?? "", updatedAt: e.updatedAt ? +new Date(e.updatedAt) : 0, hard, soft: found.length - hard, blocks: ty.contentRules?.blockPublish !== false });
                 }
             }
             if (!off) setFormatting(rows);
@@ -285,7 +285,7 @@ const ContentQuality = () => {
     const allItems = useMemo<Item[]>(() => {
         const items: Item[] = [];
         for (const f of formatting) {
-            const detail = [f.hard ? `${f.hard} to fix before publishing` : "", f.soft ? `${f.soft} worth a look` : ""].filter(Boolean).join(", ");
+            const detail = [f.hard ? (f.blocks ? `${f.hard} to fix before publishing` : `${f.hard} error${f.hard === 1 ? "" : "s"}`) : "", f.soft ? `${f.soft} worth a look` : ""].filter(Boolean).join(", ");
             items.push({ key: `${f.id}-f`, id: f.id, title: f.title, slug: f.slug, updatedAt: f.updatedAt, kind: "formatting", issues: f.hard + f.soft, detail, href: `/content/editor?id=${f.id}` });
         }
         for (const r of results) {

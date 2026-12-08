@@ -375,3 +375,11 @@ describe("elements in rich text", () => {
         expect(intro(`<p>Hi</p>${el}`, { allow: ["paragraph", "element"] })).toEqual([]);
     });
 });
+
+describe("blockPublish", () => {
+    it("accepts true and false, refuses anything else, and does not change the issue levels", () => {
+        for (const blockPublish of [true, false]) expect(configProblems({ ...RESOURCES_RULES(), blockPublish }, RESOURCES_FIELDS, {})).toEqual([]);
+        for (const blockPublish of ["no", 0, null]) expect(configProblems({ ...RESOURCES_RULES(), blockPublish }, RESOURCES_FIELDS, {})).toEqual(["contentRules.blockPublish must be true or false."]);
+        expect(blocking(run({ ...RESOURCES_RULES(), blockPublish: false }, BAD_WATER_DAMAGE))).toEqual(blocking(run(RESOURCES_RULES(), BAD_WATER_DAMAGE)));
+    });
+});
