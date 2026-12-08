@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { Dialog, Transition } from "@headlessui/react";
 import Icon from "@/components/ui/Icon";
+import TimeField, { timeOf, type Time } from "@/components/editor/TimeField";
 import { cn } from "@/lib/cn";
 
 const MONTHS = [
@@ -10,16 +11,7 @@ const MONTHS = [
     "July", "August", "September", "October", "November", "December",
 ];
 const WEEK = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
-/** The quick picks, as 24-hour "HH:MM". Any other time goes in the custom input. */
-const QUICK = [
-    { label: "9:00 AM", value: "09:00" },
-    { label: "12:00 PM", value: "12:00" },
-    { label: "3:00 PM", value: "15:00" },
-    { label: "6:00 PM", value: "18:00" },
-];
-
 type Ymd = { y: number; m: number; d: number };
-type Time = { value: string; custom: boolean };
 
 const ymd = (d: Date): Ymd => ({ y: d.getFullYear(), m: d.getMonth(), d: d.getDate() });
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -38,17 +30,14 @@ const zoneLabel = (at: Date) => {
     return short && short !== name ? `${name} (${short})` : name;
 };
 
-/** What the dialog opens on: the entry's scheduled time, else the next quick pick still ahead. */
+/** What the dialog opens on: the entry's scheduled time, else the next full hour. */
 const startFrom = (value: string | null | undefined): { day: Ymd; time: Time } => {
-    const set = value ? new Date(value) : null;
-    if (set && !Number.isNaN(set.getTime())) {
-        const hm = `${pad(set.getHours())}:${pad(set.getMinutes())}`;
-        return { day: ymd(set), time: { value: hm, custom: !QUICK.some((q) => q.value === hm) } };
+    let at = value ? new Date(value) : null;
+    if (!at || Number.isNaN(at.getTime())) {
+        const now = new Date();
+        at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours() + 1);
     }
-    const now = new Date();
-    const next = QUICK.find((q) => momentOf(ymd(now), q.value)!.getTime() > now.getTime());
-    if (next) return { day: ymd(now), time: { value: next.value, custom: false } };
-    return { day: ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)), time: { value: QUICK[0].value, custom: false } };
+    return { day: ymd(at), time: timeOf(`${pad(at.getHours())}:${pad(at.getMinutes())}`) };
 };
 
 type Props = {
@@ -74,7 +63,6 @@ const Picker = ({ onClose, onSchedule, value }: Props) => {
 
     const today = ymd(new Date(now));
     const at = momentOf(selected, time.value);
-    const passed = (hm: string) => momentOf(selected, hm)!.getTime() <= now;
     const problem = !at ? "Enter a time." : at.getTime() <= now ? "That time has already passed. Pick a later date or time." : null;
 
     const leading = (new Date(cursor.y, cursor.m, 1).getDay() + 6) % 7;
@@ -202,42 +190,7 @@ const Picker = ({ onClose, onSchedule, value }: Props) => {
 
             {/* Time picker */}
             <div className="mt-5">
-                <div className="mb-2 text-caption-1 text-black dark:text-white">
-                    Time
-                </div>
-                <div className="grid grid-cols-4 gap-2">
-                    {QUICK.map((q) => {
-                        const on = !time.custom && time.value === q.value;
-                        return (
-                            <button
-                                key={q.value}
-                                type="button"
-                                aria-pressed={on}
-                                onClick={() => setTime({ value: q.value, custom: false })}
-                                className={cn(
-                                    "h-9 rounded-xl text-caption-1 font-semibold transition-colors",
-                                    on ? "bg-primary text-white" : "bg-lavender-mist text-grey hover:text-primary dark:bg-dark-3",
-                                    !on && passed(q.value) && "opacity-50",
-                                )}
-                            >
-                                {q.label}
-                            </button>
-                        );
-                    })}
-                </div>
-                <label className="mt-2 flex items-center justify-between gap-3">
-                    <span className="text-caption-1 text-grey">Custom time</span>
-                    <input
-                        type="time"
-                        value={time.custom ? time.value : ""}
-                        onChange={(e) => setTime({ value: e.target.value, custom: true })}
-                        // A half-typed time fires no change event, so let go of the quick pick at the first key.
-                        onKeyDown={(e) => {
-                            if (!time.custom && /^(\d|ArrowUp|ArrowDown)$/.test(e.key)) setTime({ value: "", custom: true });
-                        }}
-                        className={cn("flow-input h-9 !w-36 py-1 dark:[color-scheme:dark]", time.custom && "!border-primary ring-1 ring-primary")}
-                    />
-                </label>
+                <TimeField time={time} onChange={setTime} />
                 <p className="mt-2 text-caption-2 text-grey">Your time zone: {zoneLabel(at ?? new Date(now))}</p>
                 {problem && (
                     <p role="alert" className="mt-1 text-caption-1 text-error">
@@ -269,8 +222,8 @@ const Picker = ({ onClose, onSchedule, value }: Props) => {
 };
 
 /**
- * Schedule-publish modal: a month calendar, four quick times and a custom time, all in the
- * browser's time zone. A time that has passed cannot be scheduled.
+ * Schedule-publish modal: a month calendar and a time field, both in the browser's time
+ * zone. A time that has passed cannot be scheduled.
  */
 const ScheduleModal = ({ open, onClose, onSchedule, value }: Props & { open: boolean }) => {
     return (
