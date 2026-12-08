@@ -52,6 +52,7 @@ type ApiEntry = {
     // Draft-over-published overlay: a live entry with pending, not-yet-published edits.
     hasDraft?: boolean;
     draftApproved?: boolean;
+    scheduledAt?: string | null;
 };
 
 /** Content type as returned by /content-types (includes the field schema). */
@@ -172,6 +173,7 @@ const EditorPage = () => {
     // Approval state for the primary action button (Submit for approval → Approve → Publish).
     const [review, setReview] = useState<ReviewInfo | null>(null);
     const [scheduleOpen, setScheduleOpen] = useState(false);
+    const [scheduledAt, setScheduledAt] = useState<string | null>(null);
     const { can } = useAuth();
     const { has } = usePlan();
 
@@ -231,6 +233,7 @@ const EditorPage = () => {
                     setSlugEdited(!!(e.slug && e.slug.trim()));
                     setLocale(e.locale || "en");
                     setStatus(e.status);
+                    setScheduledAt(e.scheduledAt ?? null);
                     setTypeId(e.contentType.id);
                     setInitialBody(typeof e.data?.body === "string" ? (e.data.body as string) : "");
                     body.load(typeof e.data?.body === "string" ? (e.data.body as string) : "");
@@ -251,6 +254,7 @@ const EditorPage = () => {
                 setSlugCheck({ status: "idle" });
                 setLocale("en");
                 setStatus("DRAFT");
+                setScheduledAt(null);
                 setInitialBody("");
                 body.load("");
                 setEntryData({});
@@ -553,6 +557,7 @@ const EditorPage = () => {
             }
             const e = await api<ApiEntry>(`/entries/${id}`, { method: "PATCH", body: JSON.stringify({ status: "SCHEDULED", scheduledAt: iso }) });
             setStatus(e.status);
+            setScheduledAt(e.scheduledAt ?? iso);
             setSaveState("saved");
             await loadReview();
         } catch (e) {
@@ -1269,7 +1274,7 @@ const EditorPage = () => {
                 </aside>
             </div>
 
-            <ScheduleModal open={scheduleOpen} onClose={() => setScheduleOpen(false)} onSchedule={(_label, iso) => void doSchedule(iso)} />
+            <ScheduleModal open={scheduleOpen} value={status === "SCHEDULED" ? scheduledAt : null} onClose={() => setScheduleOpen(false)} onSchedule={(_label, iso) => void doSchedule(iso)} />
         </div>
         </LinkAssistContext.Provider>
         </RefTypesContext.Provider>

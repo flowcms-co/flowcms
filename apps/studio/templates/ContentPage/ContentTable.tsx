@@ -50,6 +50,7 @@ type EntryRow = {
     locale: string;
     seoScore: number | null;
     updatedAt: string;
+    scheduledAt?: string | null;
     views: number;
 };
 
@@ -68,6 +69,7 @@ type ApiEntry = {
         kind?: string;
     } | null;
     updatedAt: string;
+    scheduledAt?: string | null;
     data: Record<string, unknown> | null;
 };
 
@@ -91,6 +93,7 @@ const mapEntry = (e: ApiEntry): EntryRow => ({
     locale: e.locale ?? "en",
     seoScore: typeof e.data?.seoScore === "number" ? (e.data.seoScore as number) : null,
     updatedAt: e.updatedAt,
+    scheduledAt: e.scheduledAt,
     views: typeof e.data?.views === "number" ? (e.data.views as number) : 0,
 });
 
@@ -558,7 +561,7 @@ const ContentTable = ({ lockedTypeId }: { lockedTypeId?: string } = {}) => {
 
             <BulkActionBar count={selected.size} onClear={() => setSelected(new Set())} onAction={bulkAction} busy={bulkBusy} canSchedule={canSchedule} />
 
-            <ScheduleModal open={!!scheduleIds} onClose={() => setScheduleIds(null)} onSchedule={(_label, iso) => void doSchedule(iso)} />
+            <ScheduleModal open={!!scheduleIds} value={scheduleIds?.length === 1 ? pagedRows.find((r) => r.id === scheduleIds[0] && r.status === "scheduled")?.scheduledAt : null} onClose={() => setScheduleIds(null)} onSchedule={(_label, iso) => void doSchedule(iso)} />
 
             <VersionsModal
                 entryId={historyId}

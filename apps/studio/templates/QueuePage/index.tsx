@@ -319,7 +319,7 @@ const QueuePage = () => {
                 ))
             )}
 
-            <ScheduleModal open={!!scheduleFor} onClose={() => setScheduleFor(null)} onSchedule={(_label, iso) => void doSchedule(iso)} />
+            <ScheduleModal open={!!scheduleFor} value={all.find((r) => r.id === scheduleFor && r.status === "scheduled")?.dateObj?.toISOString()} onClose={() => setScheduleFor(null)} onSchedule={(_label, iso) => void doSchedule(iso)} />
         </div>
     );
 };
