@@ -5,6 +5,8 @@ import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import Sections, { findSections } from "../Sections";
 import { safeHtml } from "@/lib/safeHtml";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { formatZoned } from "@/lib/format";
 
 /**
  * Bundled EXAMPLE FRONTEND — a stand-in for a customer's real site, used to
@@ -40,6 +42,7 @@ const MORE = [
 ];
 
 const SiteDemoClient = () => {
+    const tz = useTimeZone();
     const id = useSearchParams().get("id");
     const [entry, setEntry] = useState<Entry | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -59,7 +62,7 @@ const SiteDemoClient = () => {
     const summary = str(entry?.data?.summary);
     const client = str(entry?.data?.client);
     const dateStr = entry?.publishedAt || entry?.updatedAt;
-    const date = dateStr ? new Date(dateStr).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }) : "";
+    const date = dateStr ? formatZoned(dateStr, tz, "dateLong") : "";
     const minutes = Math.max(1, Math.round((body.replace(/<[^>]+>/g, " ").split(/\s+/).filter(Boolean).length || 0) / 200));
     const coverSeed = entry?.slug || entry?.id || "cover";
     // Prefer the entry's own Headline / Hero-image fields (a Landing Page maps its

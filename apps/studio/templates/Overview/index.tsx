@@ -10,11 +10,14 @@ import { useHeaderReveal } from "@/lib/useReveal";
 import SharedOverview from "@/templates/Overview/SharedOverview";
 import EditorOverview from "@/templates/Overview/EditorOverview";
 import SeoOverview from "@/templates/Overview/SeoOverview";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { zonedClock } from "@flowcms/shared/time";
+import { formatZoned } from "@/lib/format";
 
 /** Time-of-day greeting + matching emoji (computed in the browser). Bold, clearly
  *  legible glyphs at small size: sun → partly-sunny → sunset → moon. */
-function greetingFor(d: Date): { hello: string; emoji: string; label: string } {
-    const h = d.getHours();
+function greetingFor(d: Date, tz: string): { hello: string; emoji: string; label: string } {
+    const h = zonedClock(d, tz).hour;
     if (h < 12) return { hello: "Good morning", emoji: "☀️", label: "morning sun" };
     if (h < 17) return { hello: "Good afternoon", emoji: "⛅", label: "afternoon sun behind cloud" };
     if (h < 22) return { hello: "Good evening", emoji: "🌙", label: "evening moon" };
@@ -29,6 +32,7 @@ function greetingFor(d: Date): { hello: string; emoji: string; label: string } {
  *   - super / admin → full shared dashboard (SharedOverview)
  */
 const Overview = () => {
+    const tz = useTimeZone();
     const { role, meta, realRole, viewAs } = useRole();
     const previewNote = layoutPreviewNote(realRole, viewAs);
     const { user } = useAuth();
@@ -40,8 +44,8 @@ const Overview = () => {
     // Rendered with suppressHydrationWarning: prerendered at build time but
     // recomputed in the browser, so the two strings can legitimately differ.
     const now = new Date();
-    const { hello, emoji, label: emojiLabel } = greetingFor(now);
-    const today = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+    const { hello, emoji, label: emojiLabel } = greetingFor(now, tz);
+    const today = formatZoned(now, tz, "monthDay");
 
     const scope = useRef<HTMLDivElement>(null);
     useHeaderReveal(scope);

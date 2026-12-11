@@ -10,6 +10,8 @@ import Select from "@/components/ui/Select";
 import { api } from "@/lib/api";
 import { metaFor, relTime, useNotifications, type Notif } from "@/lib/useNotifications";
 import { cn } from "@/lib/cn";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { zonedDayKey, zonedDayStart } from "@flowcms/shared/time";
 
 type DigestFreq = "off" | "daily" | "weekly";
 
@@ -78,15 +80,10 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 
 const DAY_ORDER = ["Today", "Yesterday", "Earlier"] as const;
-const dayBucket = (iso: string): (typeof DAY_ORDER)[number] => {
-    const d = new Date(iso);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const day = new Date(d);
-    day.setHours(0, 0, 0, 0);
-    const diff = Math.round((+today - +day) / 86_400_000);
-    if (diff <= 0) return "Today";
-    if (diff === 1) return "Yesterday";
+const dayBucket = (iso: string, tz: string, now = new Date()): (typeof DAY_ORDER)[number] => {
+    const key = zonedDayKey(new Date(iso), tz);
+    if (key >= zonedDayKey(now, tz)) return "Today";
+    if (key === zonedDayKey(zonedDayStart(now, tz, -1), tz)) return "Yesterday";
     return "Earlier";
 };
 
@@ -95,6 +92,7 @@ const dayBucket = (iso: string): (typeof DAY_ORDER)[number] => {
  * grouped by day. Clicking a row marks it read and follows its link.
  */
 const NotificationsPage = () => {
+    const tz = useTimeZone();
     const { items, unread, markRead, markAll } = useNotifications(20000);
     const [tab, setTab] = useState<Tab>("all");
     const topRef = useRef<HTMLDivElement>(null);
@@ -104,7 +102,7 @@ const NotificationsPage = () => {
         const list: Notif[] = items ?? [];
         return tab === "unread" ? list.filter((n) => !n.read) : list;
     }, [tab, items]);
-    const groups = DAY_ORDER.map((day) => ({ day, items: filtered.filter((n) => dayBucket(n.createdAt) === day) })).filter((g) => g.items.length > 0);
+    const groups = DAY_ORDER.map((day) => ({ day, items: filtered.filter((n) => dayBucket(n.createdAt, tz) === day) })).filter((g) => g.items.length > 0);
 
     return (
         <>

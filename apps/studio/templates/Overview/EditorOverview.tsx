@@ -10,6 +10,8 @@ import CountUp from "@/components/motion/CountUp";
 import MetricBar from "@/components/ui/MetricBar";
 import { useDashboard, type DashboardSummary, type WorkItem } from "@/lib/useDashboard";
 import { useRevealBatch } from "@/lib/useReveal";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { formatDate } from "@/lib/format";
 
 /* Inline outline icons for precise sizing/colour (lucide-style). */
 const PATHS = {
@@ -45,7 +47,7 @@ export const relTime = (iso?: string, now = Date.now()) => {
     const d = Math.floor(h / 24);
     return d === 1 ? "yesterday" : `${d} days ago`;
 };
-const dayLabel = (iso?: string) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "");
+const dayLabel = (iso: string | undefined, tz: string) => formatDate(iso ?? "", tz);
 
 const EditorOverview = () => {
     const { data: summary, loading, error } = useDashboard();
@@ -151,6 +153,7 @@ const STATE_CTA: Record<string, string> = { IN_REVIEW: "Review", DRAFT: "Continu
 const PER_GROUP = 2;
 
 const MyWork = ({ work }: { work: DashboardSummary["my"]["work"] }) => {
+    const tz = useTimeZone();
     const groups: { key: string; label: string; items: WorkItem[] }[] = [
         { key: "review", label: "Awaiting Review", items: work.awaitingReview },
         { key: "approved", label: "Ready to Publish", items: work.approved },
@@ -201,7 +204,7 @@ const MyWork = ({ work }: { work: DashboardSummary["my"]["work"] }) => {
                                                 <div className="min-w-0 grow">
                                                     <div className="truncate text-body-sm font-medium text-black dark:text-white">{t.title}</div>
                                                     <div className="mt-0.5 text-caption-2 text-grey">
-                                                        {t.type} &middot; {g.key === "sched" ? dayLabel(t.due) : relTime(t.due)}
+                                                        {t.type} &middot; {g.key === "sched" ? dayLabel(t.due, tz) : relTime(t.due)}
                                                     </div>
                                                 </div>
                                                 {isReview ? (

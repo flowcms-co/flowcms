@@ -10,6 +10,8 @@ import { api } from "@/lib/api";
 import { confirm } from "@/components/providers/ConfirmProvider";
 import { usePlanIfAny } from "@/components/providers/LicenseProvider";
 import { aiErrorMessage, extractJson, runAi, useAiProviders } from "@/lib/useAi";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { formatDateTimeYear } from "@/lib/format";
 
 type Kind = "phrase" | "hub" | "to-hub" | "sibling";
 type Candidate = { targetId: string; targetTitle: string; targetUrl: string; kind: Kind };
@@ -61,6 +63,7 @@ const AI_SYSTEM =
  * Single apply is Community; selecting many, apply all, dismiss and the weekly email are Link Assist (Enterprise).
  */
 const InternalLinks = () => {
+    const tz = useTimeZone();
     const { hasProvider } = useAiProviders();
     const bulk = usePlanIfAny()?.has("link_assist") ?? false;
     const fromDigest = useSearchParams()?.get("from") === "digest";
@@ -260,7 +263,7 @@ const InternalLinks = () => {
                     {stat(data?.unchecked ?? 0, "not checked")}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                    {data?.scannedAt && <span className="mr-auto text-caption-2 text-grey">Last scan {new Date(data.scannedAt).toLocaleString()}</span>}
+                    {data?.scannedAt && <span className="mr-auto text-caption-2 text-grey">Last scan {formatDateTimeYear(data.scannedAt, tz)}</span>}
                     {hasProvider && opps.some((o) => o.anchor) && (
                         <button type="button" onClick={() => void refineWithAi()} disabled={aiBusy} className="btn-secondary h-10 px-4 disabled:opacity-60">
                             <Icon className="h-4 w-4 fill-primary dark:fill-lilac" name="sparkles" />

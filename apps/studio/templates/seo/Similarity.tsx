@@ -15,6 +15,8 @@ import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { BAND_STYLE, pct, rowsOf, type Report, type Row } from "@/lib/similarity";
 import SimilarityRules from "./SimilarityRules";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { formatDateTimeYear } from "@/lib/format";
 
 type History = { reports: { createdAt: string; clusters: { key: string; meanPairwise: number }[] }[] };
 
@@ -84,6 +86,7 @@ const Trend = ({ row, history }: { row: Row; history?: History | null }) => {
 };
 
 const Similarity = () => {
+    const tz = useTimeZone();
     const { can } = useAuth();
     const { locked } = usePlan();
     const { enqueue, jobs } = useJobs();
@@ -178,7 +181,7 @@ const Similarity = () => {
                     <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
                         <div className="min-w-0">
                             <h2 className="text-h5 text-black dark:text-white">Clusters, most worth fixing first</h2>
-                            <p className="text-caption-2 text-grey">Last scan {lastScan ? new Date(lastScan).toLocaleString() : "never"}. Priority is the share repeated times the pages&rsquo; Search Console impressions, or the page count when there is no data.</p>
+                            <p className="text-caption-2 text-grey">Last scan {lastScan ? formatDateTimeYear(lastScan, tz) : "never"}. Priority is the share repeated times the pages&rsquo; Search Console impressions, or the page count when there is no data.</p>
                         </div>
                         {ScanButton}
                     </div>
