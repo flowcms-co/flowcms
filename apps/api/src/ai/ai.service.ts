@@ -2,6 +2,7 @@ import { BadRequestException, HttpException, Inject, Injectable, Logger, Optiona
 import { Integration } from "@flowcms/db";
 import { decryptSecret } from "@flowcms/shared";
 import { PrismaService } from "../prisma/prisma.service";
+import { workspaceDayKey } from "../common/workspace-day";
 import { safeFetch } from "../common/ssrf";
 import { getProvider, type ProviderDef } from "../integrations/providers";
 import { KnowledgeService } from "../knowledge/knowledge.service";
@@ -91,14 +92,15 @@ export class AiService {
         return { tier, plan: info.plan, connectedProviders: ctx.connectedProviders, tasks };
     }
 
-    private utcDay(): string {
-        return new Date().toISOString().slice(0, 10);
+    /** Today on the workspace's calendar (its time zone), the key of the free-quota ledger. */
+    private dayKey(workspaceId: string): Promise<string> {
+        return workspaceDayKey(this.prisma, workspaceId);
     }
 
     /** Per-model free-quota availability today, so the gateway respects the same free
      *  Gemini daily cap as the SEO engine (both write the shared AiQuotaDaily ledger). */
     private async quotaMap(workspaceId: string): Promise<Partial<Record<ModelId, boolean>>> {
-        const date = this.utcDay();
+        const date = await this.dayKey(workspaceId);
         const rows = await this.prisma.aiQuotaDaily.findMany({ where: { workspaceId, date } });
         const byModel = new Map(rows.map((r) => [r.model, r]));
         const out: Partial<Record<ModelId, boolean>> = {};
@@ -112,7 +114,7 @@ export class AiService {
 
     /** Increment today's free-quota counter after a $0 call (routing id, e.g. gemini-2.5-flash). */
     private async recordFreeUse(workspaceId: string, model: ModelId) {
-        const date = this.utcDay();
+        const date = await this.dayKey(workspaceId);
         await this.prisma.aiQuotaDaily.upsert({
             where: { workspaceId_model_date: { workspaceId, model, date } },
             create: { workspaceId, model, date, count: 1 },
@@ -122,7 +124,7 @@ export class AiService {
 
     /** Flag a free model as exhausted today (on a real 429) so the chooser skips it. */
     private async markExhausted(workspaceId: string, model: ModelId) {
-        const date = this.utcDay();
+        const date = await this.dayKey(workspaceId);
         await this.prisma.aiQuotaDaily.upsert({
             where: { workspaceId_model_date: { workspaceId, model, date } },
             create: { workspaceId, model, date, count: 0, exhausted: true },

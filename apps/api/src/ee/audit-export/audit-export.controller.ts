@@ -6,6 +6,8 @@ import type { AuthUser } from "../../auth/types";
 import { AuditService } from "../../audit/audit.service";
 import { activityFilter } from "../../audit/audit.controller";
 import { FeatureGuard, RequireFeature } from "../../license/feature.guard";
+import { PrismaService } from "../../prisma/prisma.service";
+import { workspaceDayKey } from "../../common/workspace-day";
 
 const esc = (v: unknown) => {
     const s = v == null ? "" : String(v);
@@ -24,14 +26,14 @@ const COLUMNS = ["createdAt", "action", "actor", "actorRole", "ip", "userAgent",
 @UseGuards(FeatureGuard)
 @RequireFeature("audit_export")
 export class AuditExportController {
-    constructor(private readonly audit: AuditService) {}
+    constructor(private readonly audit: AuditService, private readonly prisma: PrismaService) {}
 
     @Get("export")
     async export(@CurrentUser() user: AuthUser, @Query() q: Record<string, string | undefined>, @Res() res: Response) {
         const json = q.format === "json";
         const max = Math.min(Number(q.max) || 100_000, 100_000);
         const filter = { ...activityFilter(q), limit: undefined, offset: undefined };
-        const day = new Date().toISOString().slice(0, 10);
+        const day = await workspaceDayKey(this.prisma, user.workspaceId);
         res.setHeader("Content-Type", json ? "application/json; charset=utf-8" : "text/csv; charset=utf-8");
         res.setHeader("Content-Disposition", `attachment; filename="flowcms-activity-${day}.${json ? "json" : "csv"}"`);
         let first = true;
