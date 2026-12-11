@@ -5,7 +5,7 @@ import Card from "@/components/ui/Card";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { api } from "@/lib/api";
 import { useTimeZone } from "@/components/providers/TimeZoneProvider";
-import { formatDateTimeYear, formatDateYear } from "@/lib/format";
+import { formatDateYear } from "@/lib/format";
 
 type LicenseInfo = {
     valid: boolean;

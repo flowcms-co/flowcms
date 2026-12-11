@@ -7,7 +7,7 @@ import { api, ApiError, API_BASE } from "@/lib/api";
 import { useWorkspace } from "@/lib/useWorkspace";
 import { AgentMark } from "@/components/ui/Avatar";
 import { useTimeZone } from "@/components/providers/TimeZoneProvider";
-import { formatDateTimeYear, formatDateYear } from "@/lib/format";
+import { formatDateTimeYear } from "@/lib/format";
 
 type Snapshot = { id: string; kind: string; note: string | null; counts: { types: number; entries: number; media: number }; sizeBytes: number; createdBy: string | null; createdByKind?: string | null; createdAt: string };
 

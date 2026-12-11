@@ -14,7 +14,7 @@ import { usePlan } from "@/components/providers/LicenseProvider";
 import { confirm, notice } from "@/components/providers/ConfirmProvider";
 import { ACCENT_CHIP_TEXT, accentChipStyle } from "@/lib/accentChip";
 import { useTimeZone } from "@/components/providers/TimeZoneProvider";
-import { formatDateTimeYear, formatDateYear } from "@/lib/format";
+import { formatDateYear } from "@/lib/format";
 
 // Community has no seat cap; once a team grows past this many members we show a
 // dismissible, non-blocking suggestion to consider Pro (for governance, not seats).

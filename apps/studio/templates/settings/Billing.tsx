@@ -9,7 +9,7 @@ import { useAuth } from "@/components/providers/AuthProvider";
 import { usePlan } from "@/components/providers/LicenseProvider";
 import { PLAN_LABEL, PLAN_RANK, PLANS, type Plan } from "@/lib/plans";
 import { useTimeZone } from "@/components/providers/TimeZoneProvider";
-import { formatDateTimeYear, formatDateYear } from "@/lib/format";
+import { formatDateYear } from "@/lib/format";
 
 const ADMIN_URL = process.env.NEXT_PUBLIC_ADMIN_URL || "https://admin.flowcms.co";
 const SALES_EMAIL = "sales@flowcms.co";

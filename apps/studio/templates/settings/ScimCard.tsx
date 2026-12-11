@@ -7,7 +7,7 @@ import { usePlan } from "@/components/providers/LicenseProvider";
 import { api, ApiError, API_ORIGIN } from "@/lib/api";
 import { confirm, notice } from "@/components/providers/ConfirmProvider";
 import { useTimeZone } from "@/components/providers/TimeZoneProvider";
-import { formatDateTimeYear, formatDateYear } from "@/lib/format";
+import { formatDateYear } from "@/lib/format";
 
 type ScimToken = { id: string; name: string; prefix: string; lastUsedAt: string | null; createdAt: string };
 type Minted = { token: string; id: string; name: string; prefix: string };

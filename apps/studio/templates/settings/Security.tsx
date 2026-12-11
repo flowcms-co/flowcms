@@ -11,7 +11,7 @@ import SsoCard from "@/templates/settings/SsoCard";
 import ScimCard from "@/templates/settings/ScimCard";
 import { AgentMark } from "@/components/ui/Avatar";
 import { useTimeZone } from "@/components/providers/TimeZoneProvider";
-import { formatDateTimeYear, formatDateYear } from "@/lib/format";
+import { formatDateTimeYear } from "@/lib/format";
 
 const inputCls =
     "w-full h-11 px-4 rounded-lg border border-grey-light bg-white text-black placeholder:text-grey outline-none transition-colors focus:border-primary dark:border-dark-3 dark:bg-dark-2 dark:text-white";
