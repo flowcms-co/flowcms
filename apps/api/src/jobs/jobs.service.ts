@@ -29,7 +29,13 @@ export type JobHandler = (
 ) => Promise<{ summary?: string; result?: unknown } | void>;
 
 const QUEUE_NAME = "flowcms-jobs";
+const FAST_QUEUE_NAME = "flowcms-jobs-fast";
 const CONCURRENCY = 3;
+const FAST_CONCURRENCY = 3;
+/** Heavy background work: it waits behind everything else in its lane. */
+const LOW_PRIORITY_TYPES = new Set(["seo.auditPages", "seo.auditSweep", "seo.similarityScan", "assets.bulkProcess"]);
+/** Quick content jobs (publish, duplicate, delete...) get their own lane so heavy jobs never block them. */
+export const isFastJob = (type: string) => type.startsWith("content.");
 /** An active job row untouched this long is dead. */
 const STALE_JOB_MS = 3 * 3600 * 1000;
 /** A running job touches its row this often, so a long quiet stretch (a pause, a wait) is not mistaken for death. */
@@ -49,9 +55,13 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
     private readonly handlers = new Map<string, JobHandler>();
     private queue: Queue | null = null;
     private worker: Worker | null = null;
-    // in-process fallback
+    private fastQueue: Queue | null = null;
+    private fastWorker: Worker | null = null;
+    // in-process fallback: one pump per lane
     private pending: string[] = [];
     private active = 0;
+    private fastPending: string[] = [];
+    private fastActive = 0;
 
     constructor(
         private readonly prisma: PrismaService,
@@ -71,11 +81,19 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
                 async (bull: BullJob<{ jobId: string }>) => { await this.runJob(bull.data.jobId); },
                 { connection, concurrency: CONCURRENCY },
             );
-            this.worker.on("failed", (b, err) => {
-                this.logger.warn(`Worker job failed: ${err?.message}`);
-                // A job BullMQ gave up on (stalled, crashed) must not stay QUEUED or RUNNING for ever.
-                if (b?.data?.jobId) void this.failRow(b.data.jobId, err?.message ?? "The worker failed.").catch(() => undefined);
-            });
+            this.fastQueue = new Queue(FAST_QUEUE_NAME, { connection });
+            this.fastWorker = new Worker(
+                FAST_QUEUE_NAME,
+                async (bull: BullJob<{ jobId: string }>) => { await this.runJob(bull.data.jobId); },
+                { connection, concurrency: FAST_CONCURRENCY },
+            );
+            for (const w of [this.worker, this.fastWorker]) {
+                w.on("failed", (b, err) => {
+                    this.logger.warn(`Worker job failed: ${err?.message}`);
+                    // A job BullMQ gave up on (stalled, crashed) must not stay QUEUED or RUNNING for ever.
+                    if (b?.data?.jobId) void this.failRow(b.data.jobId, err?.message ?? "The worker failed.").catch(() => undefined);
+                });
+            }
             this.logger.log("Jobs: BullMQ executor (Redis).");
             // BullMQ recovers its own stalled jobs, so we don't sweep RUNNING rows
             // here (another instance may legitimately be running them).
@@ -103,7 +121,9 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
 
     async onModuleDestroy() {
         await this.worker?.close().catch(() => undefined);
+        await this.fastWorker?.close().catch(() => undefined);
         await this.queue?.close().catch(() => undefined);
+        await this.fastQueue?.close().catch(() => undefined);
     }
 
     /** Feature modules call this in their onModuleInit to register a handler by type. */
@@ -116,17 +136,20 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
         const job = await this.prisma.job.create({
             data: { workspaceId, userId, type, label, payload, total, status: "QUEUED" },
         });
-        if (this.queue) {
-            // `low`: BullMQ runs jobs without a priority first, so long background work waits its turn.
+        const fast = isFastJob(type);
+        const lane = fast ? this.fastQueue : this.queue;
+        if (lane) {
+            // Low priority: BullMQ runs jobs without a priority first, so long background work waits its turn.
+            const low = opts.low || LOW_PRIORITY_TYPES.has(type);
             try {
-                await this.queue.add(type, { jobId: job.id }, { removeOnComplete: 500, removeOnFail: 500, attempts: 1, ...(opts.low ? { priority: 10 } : {}) });
+                await lane.add(type, { jobId: job.id }, { removeOnComplete: 500, removeOnFail: 500, attempts: 1, ...(low ? { priority: 10 } : {}) });
             } catch (e) {
                 // Never queued: the row must not sit there as active and block the workspace.
                 await this.failRow(job.id, "Could not be queued.").catch(() => undefined);
                 throw e;
             }
         } else {
-            this.pending.push(job.id);
+            (fast ? this.fastPending : this.pending).push(job.id);
             this.pump();
         }
         return job;
@@ -161,6 +184,11 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
             const id = this.pending.shift()!;
             this.active++;
             void this.runJob(id).finally(() => { this.active--; this.pump(); });
+        }
+        while (this.fastActive < FAST_CONCURRENCY && this.fastPending.length) {
+            const id = this.fastPending.shift()!;
+            this.fastActive++;
+            void this.runJob(id).finally(() => { this.fastActive--; this.pump(); });
         }
     }
 

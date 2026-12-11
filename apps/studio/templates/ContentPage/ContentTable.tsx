@@ -20,6 +20,7 @@ import { fetchEntryIds, fetchEntryPage, type EntryPageQuery } from "@/lib/entrie
 import { useAuth } from "@/components/providers/AuthProvider";
 import { useJobs } from "@/components/providers/JobsProvider";
 import { formatDate } from "@/lib/format";
+import { duplicateMany, duplicatesDirectly } from "@/lib/duplicateMany";
 import CountUp from "@/components/motion/CountUp";
 import { useWorkspace, localeName } from "@/lib/useWorkspace";
 import { cn } from "@/lib/cn";
@@ -296,6 +297,17 @@ const ContentTable = ({ lockedTypeId }: { lockedTypeId?: string } = {}) => {
         if (action === "delete" && !(await confirm({ title: `Delete ${ids.length} item${ids.length === 1 ? "" : "s"}?`, message: "This can't be undone.", confirmLabel: "Delete", tone: "danger" }))) return;
         setBulkBusy(true);
         try {
+            if (action === "duplicate" && duplicatesDirectly(ids.length)) {
+                // A few items: copy straight away and show the new rows at once, no queue.
+                setSelected(new Set());
+                const { done, failed } = await duplicateMany(ids, (id) => api<ApiEntry>(`/entries/${id}/duplicate`, { method: "POST" }), (e) => {
+                    setRows((prev) => [mapEntry(e), ...prev.filter((r) => r.id !== e.id)]);
+                    setTotal((t) => t + 1);
+                });
+                void load();
+                if (failed.length) await notice({ title: `Duplicated ${done} of ${ids.length}`, message: `${failed.length} could not be copied: ${failed[0].reason}` });
+                return;
+            }
             await enqueue(`/entries/bulk/${action}`, { ids });
             setSelected(new Set());
             setTimeout(() => void load(), 1500);

@@ -176,13 +176,16 @@ export class ContentEntriesService {
         actorId: string | null | undefined,
         action: ContentEvent,
         entryId: string,
-        extra: { changes?: FieldChange[]; versions?: { before: number | null; after: number | null }; metadata?: Record<string, unknown> } = {},
+        extra: { changes?: FieldChange[]; versions?: { before: number | null; after: number | null }; metadata?: Record<string, unknown>; known?: { slug: string | null; data: unknown; draftData: unknown; apiId: string } } = {},
     ) {
         if (!this.audit) return;
-        const e = await this.prisma.contentEntry.findFirst({
-            where: { id: entryId },
-            select: { slug: true, data: true, draftData: true, contentType: { select: { apiId: true } } },
-        });
+        // The caller may pass what it just wrote, so no second read is needed.
+        const e = extra.known
+            ? { slug: extra.known.slug, data: extra.known.data, draftData: extra.known.draftData, contentType: { apiId: extra.known.apiId } }
+            : await this.prisma.contentEntry.findFirst({
+                where: { id: entryId },
+                select: { slug: true, data: true, draftData: true, contentType: { select: { apiId: true } } },
+            });
         const changes = extra.changes?.map((c) => ({ path: c.path, before: c.before, after: c.after, ...(c.formattingOnly ? { formattingOnly: true } : {}) }));
         await this.audit.log({
             workspaceId,
@@ -1537,29 +1540,49 @@ export class ContentEntriesService {
         return this.shape(e);
     }
 
+    /** The first free slug at or after `base` (base, base-01, base-02, ...), found from one query
+     *  that lists the slugs already starting with `base`. */
+    static nextFreeSlug(base: string, taken: Iterable<string | null>): string {
+        const used = new Set(taken);
+        let candidate = base;
+        for (let n = 1; used.has(candidate); n++) candidate = `${base}-${String(n).padStart(2, "0")}`;
+        return candidate;
+    }
+
     async duplicate(workspaceId: string, userId: string, id: string) {
         const src = await this.prisma.contentEntry.findFirst({ where: { id, workspaceId } });
         if (!src) throw new NotFoundException("Entry not found.");
         const data = { ...((src.data ?? {}) as { title?: string }) };
         data.title = `${data.title ?? "Untitled"} (Copy)`;
-        // Keep the copy's slug unique within the type + locale: "-copy", then
-        // "-copy-2", "-copy-3", … so two duplicates never collide.
-        const slug = src.slug ? await this.uniqueSlug(workspaceId, src.contentTypeId, `${src.slug}-copy`, src.locale) : null;
-        const e = await this.prisma.contentEntry.create({
-            data: {
-                workspaceId,
-                contentTypeId: src.contentTypeId,
-                data,
-                slug,
-                locale: src.locale,
-                status: "DRAFT",
-                authorId: userId,
-            },
-            include: { contentType: { select: CT_SELECT } },
-        });
+        const actorName = await this.actorNameFor(userId);
+        // Create, first version and slug check in one transaction. The slug is the first free
+        // "-copy", "-copy-01", "-copy-02" ..., picked from one query, under the per-slug lock.
+        const e = await this.prisma.$transaction(async (tx) => {
+            let slug: string | null = null;
+            if (src.slug) {
+                const base = `${src.slug}-copy`;
+                await this.lockSlug(tx, workspaceId, src.contentTypeId, src.locale, base);
+                const rows = await tx.contentEntry.findMany({
+                    where: { workspaceId, contentTypeId: src.contentTypeId, locale: src.locale, slug: { startsWith: base } },
+                    select: { slug: true },
+                });
+                slug = ContentEntriesService.nextFreeSlug(base, rows.map((r) => r.slug));
+            }
+            const created = await tx.contentEntry.create({
+                data: { workspaceId, contentTypeId: src.contentTypeId, data, slug, locale: src.locale, status: "DRAFT", authorId: userId },
+                include: { contentType: { select: CT_SELECT } },
+            });
+            await tx.contentVersion.create({
+                data: { entryId: created.id, data, status: "DRAFT", versionNumber: 1, createdById: userId, actorName, label: "draft", note: `copy of ${this.title(src)}` },
+            });
+            return created;
+        }, { timeout: 30_000, maxWait: 10_000 });
         await this.relations.syncEntry(workspaceId, e.id, e.contentTypeId, e.contentType.schema, data);
-        const versions = await this.snapshot(e.id, data, "DRAFT", userId, { note: `copy of ${this.title(src)}` });
-        await this.logEvent(workspaceId, userId, "content.create", e.id, { versions, metadata: { duplicatedFrom: src.id } });
+        await this.logEvent(workspaceId, userId, "content.create", e.id, {
+            versions: { before: null, after: 1 },
+            metadata: { duplicatedFrom: src.id },
+            known: { slug: e.slug, data: e.data, draftData: e.draftData, apiId: e.contentType.apiId },
+        });
         return this.shape(e);
     }
 
