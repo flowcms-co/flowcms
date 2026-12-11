@@ -91,6 +91,7 @@ describe("formatInZone", () => {
         expect(formatInZone(t, NY, "dateTime")).toBe("Jun 16, 11:04 PM");
         expect(formatInZone(t, NY, "time")).toBe("11:04 PM");
         expect(formatInZone(t, NY, "dateYear")).toBe("Jun 16, 2026");
+        expect(formatInZone(t, NY, "dateLong")).toBe("June 16, 2026");
         expect(formatInZone(t, NY, "monthDay")).toBe("Tuesday, June 16");
         expect(formatInZone(t.toISOString(), NY, "date")).toBe("Jun 16");
     });

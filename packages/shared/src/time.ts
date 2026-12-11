@@ -125,6 +125,7 @@ export function zonedWall(at: Date, tz: string): ZonedWall {
 export type DateStyle =
     /** "Jun 16" */ | "date"
     /** "Jun 16, 2026" */ | "dateYear"
+    /** "June 16, 2026" */ | "dateLong"
     /** "Jun 16, 11:04 PM" */ | "dateTime"
     /** "Jun 16, 2026, 11:04 PM" */ | "dateTimeYear"
     /** "11:04 PM" */ | "time"
@@ -134,6 +135,7 @@ export type DateStyle =
 const STYLE_OPTIONS: Record<Exclude<DateStyle, "relative">, Intl.DateTimeFormatOptions> = {
     date: { month: "short", day: "numeric" },
     dateYear: { year: "numeric", month: "short", day: "numeric" },
+    dateLong: { year: "numeric", month: "long", day: "numeric" },
     dateTime: { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" },
     dateTimeYear: { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" },
     time: { hour: "numeric", minute: "2-digit" },

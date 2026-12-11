@@ -13,7 +13,7 @@ const EVENT = "flowcms:timezone";
 /** Tell the provider the workspace zone just changed (called after saving it). */
 export const announceTimeZone = (tz: string) => window.dispatchEvent(new CustomEvent(EVENT, { detail: tz }));
 
-const TimeZoneContext = createContext<string | null>(null);
+export const TimeZoneContext = createContext<string | null>(null);
 
 /**
  * Every date the studio shows follows the workspace time zone (Settings > System),
