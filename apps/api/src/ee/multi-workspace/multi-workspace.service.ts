@@ -29,6 +29,7 @@ export class MultiWorkspaceService {
                 permissions: r.permissions,
                 dashboard: r.dashboard,
                 isSystem: true,
+                appliedDefaults: r.permissions,
             })),
         });
         const owner = await this.prisma.role.findUniqueOrThrow({

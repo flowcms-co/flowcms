@@ -1,5 +1,6 @@
 import { describe, it, expect, afterAll } from "vitest";
 import { PrismaClient } from "@prisma/client";
+import { SYSTEM_ROLES } from "@flowcms/shared";
 import { bootstrap } from "./bootstrap";
 
 /**
@@ -75,5 +76,53 @@ describe.skipIf(!RUN)("bootstrap + isolation (integration)", () => {
         expect(active.length).toBe(0);
         const row = await prisma.apiToken.findUnique({ where: { id: tok.id } });
         expect(row?.revokedAt).not.toBeNull();
+    });
+
+    describe("role edits survive bootstrap", () => {
+        const def = (k: string) => SYSTEM_ROLES.find((r) => r.key === k)!;
+        const get = async (workspaceId: string, key: string) => prisma.role.findUniqueOrThrow({ where: { workspaceId_key: { workspaceId, key } } });
+
+        it("an edited role keeps its name and permissions across two runs", async () => {
+            const { workspaceId } = await bootstrap(prisma);
+            await prisma.role.update({ where: { workspaceId_key: { workspaceId, key: "editor" } }, data: { name: "Writers", permissions: ["content.read"], customizedAt: new Date() } });
+            await bootstrap(prisma);
+            await bootstrap(prisma);
+            const r = await get(workspaceId, "editor");
+            expect(r.name).toBe("Writers");
+            expect(r.permissions).toEqual(["content.read"]);
+            expect(r.customizedAt).not.toBeNull();
+            await prisma.role.update({ where: { id: r.id }, data: { name: def("editor").name, permissions: def("editor").permissions, customizedAt: null } });
+        });
+
+        it("an untouched role gains a new default key; an edited one only gets it pending", async () => {
+            const { workspaceId } = await bootstrap(prisma);
+            const old = (key: string) => def(key).permissions.filter((k) => k !== "chat.use");
+            // Simulate an older release that did not yet ship "chat.use".
+            await prisma.role.update({ where: { workspaceId_key: { workspaceId, key: "search_strategist" } }, data: { permissions: old("search_strategist"), appliedDefaults: old("search_strategist"), customizedAt: null, pendingDefaults: [] } });
+            await prisma.role.update({ where: { workspaceId_key: { workspaceId, key: "admin" } }, data: { permissions: old("admin"), appliedDefaults: old("admin"), customizedAt: new Date(), pendingDefaults: [] } });
+            await bootstrap(prisma);
+            const u = await get(workspaceId, "search_strategist");
+            expect(u.permissions as string[]).toContain("chat.use");
+            const e = await get(workspaceId, "admin");
+            expect(e.permissions as string[]).not.toContain("chat.use");
+            expect(e.pendingDefaults as string[]).toContain("chat.use");
+            await prisma.role.update({ where: { id: e.id }, data: { permissions: def("admin").permissions, pendingDefaults: [], customizedAt: null } });
+            await prisma.role.update({ where: { id: u.id }, data: { permissions: def("search_strategist").permissions } });
+        });
+
+        it("first-boot backfill marks a differing role customized and an equal one untouched", async () => {
+            const { workspaceId } = await bootstrap(prisma);
+            await prisma.role.update({ where: { workspaceId_key: { workspaceId, key: "editor" } }, data: { permissions: ["content.read"], customizedAt: null } });
+            await prisma.$executeRawUnsafe(`UPDATE "Role" SET "appliedDefaults" = NULL WHERE "workspaceId" = $1 AND key IN ('editor','admin')`, workspaceId);
+            await prisma.role.update({ where: { workspaceId_key: { workspaceId, key: "admin" } }, data: { permissions: def("admin").permissions, name: def("admin").name, description: def("admin").description, dashboard: def("admin").dashboard, customizedAt: null } });
+            await bootstrap(prisma);
+            const ed = await get(workspaceId, "editor");
+            const ad = await get(workspaceId, "admin");
+            expect(ed.customizedAt).not.toBeNull();
+            expect(ed.permissions).toEqual(["content.read"]);
+            expect(ad.customizedAt).toBeNull();
+            expect(ed.appliedDefaults).toEqual(def("editor").permissions);
+            await prisma.role.update({ where: { id: ed.id }, data: { permissions: def("editor").permissions, customizedAt: null } });
+        });
     });
 });

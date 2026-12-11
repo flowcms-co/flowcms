@@ -78,3 +78,33 @@ describe("role privilege escalation and validation", () => {
         expect(prisma.role.update).not.toHaveBeenCalled();
     });
 });
+
+describe("role edits are pinned", () => {
+    it("update() sets customizedAt", async () => {
+        const { svc, prisma } = setup();
+        await svc.update("w1", "r1", { name: "Y" } as never, "super_admin");
+        const arg = (prisma.role.update.mock.calls[0] as unknown as [{ data: { customizedAt?: unknown } }])[0];
+        expect(arg.data.customizedAt).toBeInstanceOf(Date);
+    });
+
+    it("reset() restores defaults and clears customizedAt and pendingDefaults", async () => {
+        const prisma = {
+            role: {
+                findFirst: vi.fn(async () => ({ id: "r1", key: "editor", isSystem: true })),
+                update: vi.fn(async () => ({})),
+            },
+        };
+        const svc = new RolesService(prisma as never);
+        await svc.reset("w1", "r1");
+        const arg = (prisma.role.update.mock.calls[0] as unknown as [{ data: Record<string, unknown> }])[0];
+        expect(arg.data.name).toBe("Editor");
+        expect(arg.data.customizedAt).toBeNull();
+        expect(arg.data.pendingDefaults).toEqual([]);
+        expect(Array.isArray(arg.data.permissions)).toBe(true);
+    });
+
+    it("reset() refuses a custom role", async () => {
+        const prisma = { role: { findFirst: vi.fn(async () => ({ id: "r1", key: "custom_x", isSystem: false })), update: vi.fn() } };
+        await expect(new RolesService(prisma as never).reset("w1", "r1")).rejects.toThrow(/system roles/);
+    });
+});

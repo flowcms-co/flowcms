@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
-import { PERMISSIONS } from "@flowcms/shared";
+import { PERMISSIONS, SYSTEM_ROLES } from "@flowcms/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { CreateRoleDto, UpdateRoleDto } from "./dto";
 
@@ -97,6 +97,8 @@ export class RolesService {
             lockSeoMeta: r.lockSeoMeta,
             allowedTypeIds: (r.allowedTypeIds as string[]) ?? [],
             isSystem: r.isSystem,
+            customized: r.customizedAt !== null,
+            pendingDefaults: ((r.pendingDefaults as string[] | null) ?? []).filter((k) => !(r.permissions as string[]).includes(k)),
             memberCount: r._count.memberships,
         }));
     }
@@ -169,8 +171,42 @@ export class RolesService {
                 dashboard: dto.dashboard ?? role.dashboard,
                 lockSeoMeta: dto.lockSeoMeta ?? role.lockSeoMeta,
                 allowedTypeIds: dto.allowedTypeIds ?? (role.allowedTypeIds as string[]),
+                // Any edit pins the role: redeploys never change it again until someone resets it.
+                customizedAt: new Date(),
             },
         });
+        return { ok: true };
+    }
+
+    /** Put a system role back to the shipped defaults (name, description, dashboard, permissions). */
+    async reset(workspaceId: string, roleId: string) {
+        const role = await this.prisma.role.findFirst({ where: { id: roleId, workspaceId } });
+        if (!role) throw new NotFoundException("Role not found.");
+        const def = SYSTEM_ROLES.find((d) => d.key === role.key);
+        if (!role.isSystem || !def) throw new BadRequestException("Only system roles can be reset to default.");
+        await this.prisma.role.update({
+            where: { id: roleId },
+            data: {
+                name: def.name,
+                description: def.description,
+                permissions: def.permissions,
+                dashboard: def.dashboard,
+                appliedDefaults: def.permissions,
+                pendingDefaults: [],
+                customizedAt: null,
+            },
+        });
+        return { ok: true };
+    }
+
+    /** Resolve the "new permissions available" note: add them to the role, or dismiss. */
+    async resolvePending(workspaceId: string, roleId: string, action: "add" | "dismiss") {
+        const role = await this.prisma.role.findFirst({ where: { id: roleId, workspaceId } });
+        if (!role) throw new NotFoundException("Role not found.");
+        const pending = ((role.pendingDefaults as string[] | null) ?? []).filter((k) => KNOWN_PERMISSIONS.has(k));
+        const data: { pendingDefaults: string[]; permissions?: string[] } = { pendingDefaults: [] };
+        if (action === "add") data.permissions = [...new Set([...(role.permissions as string[]), ...pending])];
+        await this.prisma.role.update({ where: { id: roleId }, data });
         return { ok: true };
     }
 
