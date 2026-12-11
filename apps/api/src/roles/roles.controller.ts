@@ -43,6 +43,23 @@ export class RolesController {
         return updated;
     }
 
+    @Post(":id/reset")
+    @RequirePermissions(PERMISSIONS.ROLES_MANAGE)
+    async reset(@CurrentUser() user: AuthUser, @Param("id") id: string, @Req() req: Request) {
+        const res = await this.roles.reset(user.workspaceId, id);
+        this.audit.record({ workspaceId: user.workspaceId, userId: user.id, action: "role.reset", resource: "Role", resourceId: id, ip: req.ip });
+        return res;
+    }
+
+    @Post(":id/pending-defaults")
+    @RequirePermissions(PERMISSIONS.ROLES_MANAGE)
+    async pending(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: { action?: string }, @Req() req: Request) {
+        const action = body?.action === "add" ? "add" : "dismiss";
+        const res = await this.roles.resolvePending(user.workspaceId, id, action);
+        this.audit.record({ workspaceId: user.workspaceId, userId: user.id, action: "role.update", resource: "Role", resourceId: id, metadata: { pendingDefaults: action }, ip: req.ip });
+        return res;
+    }
+
     @Delete(":id")
     @RequirePermissions(PERMISSIONS.ROLES_MANAGE)
     async remove(@CurrentUser() user: AuthUser, @Param("id") id: string, @Req() req: Request) {

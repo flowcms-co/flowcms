@@ -7,7 +7,7 @@ import { SYSTEM_ROLES, hashPassword } from "@flowcms/shared";
  * needs to log in and reach the /setup wizard:
  *
  *   - the default workspace (slug "default", left un-onboarded so /setup runs),
- *   - the 4 system roles,
+ *   - the 4 system roles (created if missing; existing roles are never overwritten),
  *   - the Super Admin user + membership (from SEED_ADMIN_EMAIL/PASSWORD).
  *
  * It performs NO deletes and NEVER overwrites existing rows (workspace name,
@@ -35,6 +35,79 @@ function envPreviewUrl(): string | undefined {
     return /\{(slug|id|type|locale)\}/.test(clean) ? clean : `${clean}/{slug}`;
 }
 
+const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
+const strArr = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+/** Keep system roles in step with the shipped defaults WITHOUT overwriting edits.
+ *  Runs for every workspace.
+ *   - Missing role: created from the defaults (appliedDefaults = defaults).
+ *   - First run on an existing role (appliedDefaults null): if name, description,
+ *     dashboard and permissions all equal the defaults it is untouched, otherwise
+ *     it is marked customized. Nothing else changes. Any doubt counts as edited.
+ *   - Later runs: keys new since appliedDefaults are added to an untouched role
+ *     (never removed) or held in pendingDefaults for an edited one.
+ *  Name, description and dashboard of an existing row are never written. */
+export async function syncSystemRoles(prisma: PrismaClient) {
+    const workspaces = await prisma.workspace.findMany({ select: { id: true } });
+    for (const ws of workspaces) {
+        try {
+            await syncWorkspaceRoles(prisma, ws.id);
+        } catch (e) {
+            // The workspace was deleted while we were running (P2003): nothing to sync.
+            if ((e as { code?: string })?.code === "P2003") continue;
+            throw e;
+        }
+    }
+}
+
+async function syncWorkspaceRoles(prisma: PrismaClient, workspaceId: string) {
+    const ws = { id: workspaceId };
+    {
+        for (const def of SYSTEM_ROLES) {
+            const where = { workspaceId_key: { workspaceId: ws.id, key: def.key } };
+            const row = await prisma.role.findUnique({ where });
+            if (!row) {
+                await prisma.role.create({
+                    data: { workspaceId: ws.id, key: def.key, name: def.name, description: def.description, permissions: def.permissions, dashboard: def.dashboard, isSystem: true, appliedDefaults: def.permissions },
+                });
+                continue;
+            }
+            const perms = strArr(row.permissions);
+            if (row.appliedDefaults === null || row.appliedDefaults === undefined) {
+                const untouched =
+                    row.customizedAt === null &&
+                    row.name === def.name &&
+                    (row.description ?? null) === def.description &&
+                    (row.dashboard ?? null) === def.dashboard &&
+                    sameSet(perms, def.permissions);
+                await prisma.role.update({
+                    where: { id: row.id },
+                    data: { appliedDefaults: def.permissions, isSystem: true, ...(untouched || row.customizedAt ? {} : { customizedAt: new Date() }) },
+                });
+                continue;
+            }
+            const offered = strArr(row.appliedDefaults);
+            const newKeys = def.permissions.filter((k) => !offered.includes(k));
+            if (newKeys.length === 0) continue;
+            if (row.customizedAt === null) {
+                await prisma.role.update({
+                    where: { id: row.id },
+                    data: { permissions: [...new Set([...perms, ...newKeys])], appliedDefaults: [...new Set([...offered, ...newKeys])] },
+                });
+            } else {
+                const pending = strArr(row.pendingDefaults);
+                await prisma.role.update({
+                    where: { id: row.id },
+                    data: {
+                        pendingDefaults: [...new Set([...pending, ...newKeys.filter((k) => !perms.includes(k))])],
+                        appliedDefaults: [...new Set([...offered, ...newKeys])],
+                    },
+                });
+            }
+        }
+    }
+}
+
 /** Run the idempotent bootstrap against a Prisma client. Exported so it can be
  *  invoked programmatically and integration-tested (run twice → no data loss). */
 export async function bootstrap(prisma: PrismaClient) {
@@ -54,15 +127,9 @@ export async function bootstrap(prisma: PrismaClient) {
         workspace.previewUrl = previewUrl;
     }
 
-    // System roles: keep their definitions in sync (permissions can change across
-    // releases) but never delete or rename custom roles.
-    for (const role of SYSTEM_ROLES) {
-        await prisma.role.upsert({
-            where: { workspaceId_key: { workspaceId: workspace.id, key: role.key } },
-            update: { name: role.name, description: role.description, permissions: role.permissions, dashboard: role.dashboard, isSystem: true },
-            create: { workspaceId: workspace.id, key: role.key, name: role.name, description: role.description, permissions: role.permissions, dashboard: role.dashboard, isSystem: true },
-        });
-    }
+    // System roles: create the missing ones only. An existing role is never
+    // overwritten, so edits made in the studio survive every redeploy.
+    await syncSystemRoles(prisma);
     const superAdminRole = await prisma.role.findFirst({
         where: { workspaceId: workspace.id, key: "super_admin" },
     });

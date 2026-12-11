@@ -181,6 +181,11 @@ model Role {
   lockSeoMeta    Boolean @default(false) // can't edit SEO/meta fields
   allowedTypeIds Json    @default("[]") // string[] of ContentType ids; empty = all types
   isSystem    Boolean  @default(false) // system roles can't be deleted
+  // Edits survive updates: set when anyone edits a system role. Null = untouched,
+  // so new default permissions flow in; set = bootstrap never changes this row.
+  customizedAt    DateTime?
+  appliedDefaults Json? // default permission keys already offered to this role
+  pendingDefaults Json     @default("[]") // new default keys held back for an edited role
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 

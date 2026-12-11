@@ -20,6 +20,8 @@ type RoleRow = {
     permissions: string[];
     dashboard: string | null;
     isSystem: boolean;
+    customized?: boolean;
+    pendingDefaults?: string[];
     memberCount: number;
     lockSeoMeta?: boolean;
     allowedTypeIds?: string[];
@@ -178,6 +180,27 @@ const Roles = () => {
         }
     };
 
+    const reset = async (r: RoleRow) => {
+        if (!(await confirm({ title: `Reset "${r.name}" to default?`, message: "Its name, description, dashboard and permissions go back to the built-in defaults.", confirmLabel: "Reset", tone: "danger" }))) return;
+        try {
+            await api(`/roles/${r.id}/reset`, { method: "POST" });
+            await load();
+        } catch (e) {
+            void notice({ title: "Could not reset this role", message: e instanceof ApiError ? e.message : "Please try again.", tone: "danger" });
+        }
+    };
+
+    const resolvePending = async (r: RoleRow, action: "add" | "dismiss") => {
+        try {
+            await api(`/roles/${r.id}/pending-defaults`, { method: "POST", body: JSON.stringify({ action }) });
+            await load();
+        } catch (e) {
+            void notice({ title: "Could not update this role", message: e instanceof ApiError ? e.message : "Please try again.", tone: "danger" });
+        }
+    };
+
+    const permLabelFor = (key: string) => catalog?.groups.flatMap((g) => g.items).find((i) => i.key === key)?.label ?? key;
+
     return (
         <div className="flex flex-col gap-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -260,6 +283,26 @@ const Roles = () => {
                                     </span>
                                 )}
                             </div>
+                            {canManage && r.isSystem && r.pendingDefaults && r.pendingDefaults.length > 0 && (
+                                <div className="rounded-xl bg-lavender-mist px-3 py-2 text-caption-2 text-grey dark:bg-dark-3">
+                                    New permissions available: {r.pendingDefaults.map(permLabelFor).join(", ")}
+                                    <div className="mt-2 flex gap-2">
+                                        <button type="button" className="font-semibold text-primary" onClick={() => resolvePending(r, "add")}>
+                                            Add
+                                        </button>
+                                        <button type="button" className="font-semibold text-grey" onClick={() => resolvePending(r, "dismiss")}>
+                                            Dismiss
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+                            {canManage && r.isSystem && r.customized && r.key !== "super_admin" && (
+                                <div>
+                                    <button type="button" className="text-caption-2 font-semibold text-primary" onClick={() => reset(r)}>
+                                        Reset to default
+                                    </button>
+                                </div>
+                            )}
                         </Card>
                     );
                 })}
