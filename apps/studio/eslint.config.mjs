@@ -1,6 +1,7 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
+import flowcms from "./eslint-rules/plugin.mjs";
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -16,6 +17,13 @@ const eslintConfig = defineConfig([
     // not app source: the TypeScript rules do not apply to them.
     "public/**",
   ]),
+  {
+    // Dates follow the workspace time zone (see eslint-rules/no-zoneless-date.mjs).
+    files: ["**/*.{ts,tsx}"],
+    ignores: ["**/*.test.tsx", "eslint-rules/**"],
+    plugins: { flowcms },
+    rules: { "flowcms/no-zoneless-date": "error" },
+  },
   {
     rules: {
       // eslint-plugin-react-hooks v7 promotes this to "error" in its recommended

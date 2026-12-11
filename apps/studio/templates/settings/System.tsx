@@ -8,6 +8,7 @@ import TimeZoneSelect from "@/components/ui/TimeZoneSelect";
 import WhiteLabelCard from "@/templates/settings/WhiteLabelCard";
 import ApprovalsCard from "@/templates/settings/ApprovalsCard";
 import { api, ApiError } from "@/lib/api";
+import { announceTimeZone } from "@/components/providers/TimeZoneProvider";
 import { clearWorkspaceCache, type Workspace } from "@/lib/useWorkspace";
 import { confirm } from "@/components/providers/ConfirmProvider";
 import { useUpgrade } from "@/components/providers/UpgradeProvider";
@@ -81,6 +82,7 @@ const System = () => {
         try {
             const saved = await api<Workspace>("/workspace", { method: "PATCH", body: JSON.stringify({ name: name.trim(), previewUrl: previewUrl.trim(), siteUrl: siteUrl.trim(), timezone, seoCrawlRps: Math.min(10, Math.max(0.1, Number(crawlRps) || 1)), seoCrawlMaxRps: Math.min(10, Math.max(0.1, Number(crawlMaxRps) || 10)), seoRecheckDays: Math.min(365, Math.max(1, Math.round(Number(recheckDays)) || 14)), authorMode, ...(prefix !== null ? { seoFetchPrefix: prefix.trim() } : {}) }) });
             clearWorkspaceCache();
+            announceTimeZone(saved.timezone ?? timezone);
             setTimezoneInvalid(null);
             setPrefixMasked(saved.seoFetchPrefixMasked ?? null);
             setPrefix(null);
