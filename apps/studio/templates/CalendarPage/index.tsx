@@ -13,6 +13,9 @@ import type { ContentType } from "@/mocks/content";
 import type { PillStatus } from "@/components/ui/StatusPill";
 import { fetchEntryPage } from "@/lib/entries";
 import { cn } from "@/lib/cn";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { zonedDayStart, zonedToUtc, zonedWall } from "@flowcms/shared/time";
+import { formatTime } from "@/lib/format";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -39,23 +42,22 @@ const mapStatus = (s: string): Exclude<PillStatus, "approved"> => {
 };
 const MONTH_LIMIT = 500; // the most items drawn for one month
 
-const fmtTime = (d: Date) => d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-
 /** An entry as a calendar event, placed on its scheduled (else published) date. */
-const toEv = (e: Entry): Ev | null => {
+const toEv = (e: Entry, tz: string): Ev | null => {
     const iso = e.scheduledAt ?? e.publishedAt;
     if (!iso) return null;
     const d = new Date(iso);
+    const w = zonedWall(d, tz);
     return {
         id: e.id,
         title: e.title,
         type: mapType(e.contentType?.name ?? ""),
-        day: d.getDate(),
-        time: fmtTime(d),
+        day: w.d,
+        time: formatTime(d, tz),
         status: mapStatus(e.status),
         author: { name: e.author?.name ?? "—", kind: e.author?.kind },
-        year: d.getFullYear(),
-        month: d.getMonth(),
+        year: w.y,
+        month: w.m - 1,
     } as Ev;
 };
 
@@ -66,11 +68,15 @@ const toEv = (e: Entry): Ev | null => {
  * rows. Animated, reduced-motion safe.
  */
 const CalendarPage = () => {
+    const tz = useTimeZone();
     const reduce = useReducedMotion();
     const [events, setEvents] = useState<Ev[]>([]);
     const [loaded, setLoaded] = useState(false);
     const now = useMemo(() => new Date(), []);
-    const [cursor, setCursor] = useState({ year: now.getFullYear(), month: now.getMonth() });
+    // Days, "today" and the months shown all follow the workspace time zone.
+    const today = zonedWall(now, tz);
+    const [picked, setPicked] = useState<{ year: number; month: number } | null>(null);
+    const cursor = useMemo(() => picked ?? { year: today.y, month: today.m - 1 }, [picked, today.y, today.m]);
     const [view, setView] = useState<"month" | "list">("month");
 
     const [monthTotal, setMonthTotal] = useState(0);
@@ -78,14 +84,14 @@ const CalendarPage = () => {
     // content the workspace holds.
     useEffect(() => {
         let off = false;
-        const from = new Date(cursor.year, cursor.month, 1);
-        const to = new Date(cursor.year, cursor.month + 1, 1);
+        const from = zonedToUtc({ y: cursor.year, m: cursor.month + 1, d: 1, h: 0, min: 0 }, tz);
+        const to = zonedToUtc({ y: cursor.year, m: cursor.month + 2, d: 1, h: 0, min: 0 }, tz);
         // ponytail: one request, the month's first 500 items by date. A month busier
         // than that says so below the grid; a per-day "show more" is the upgrade.
         fetchEntryPage<Entry>({ from: from.toISOString(), to: to.toISOString(), sort: "date", dir: "asc", pageSize: MONTH_LIMIT })
             .then((r) => {
                 if (off) return;
-                setEvents(r.items.map(toEv).filter((e): e is Ev => e !== null));
+                setEvents(r.items.map((e) => toEv(e, tz)).filter((e): e is Ev => e !== null));
                 setMonthTotal(r.total);
             })
             .catch(() => {})
@@ -93,19 +99,19 @@ const CalendarPage = () => {
         return () => {
             off = true;
         };
-    }, [cursor]);
+    }, [cursor, tz]);
 
     // Upcoming: the next scheduled posts across all months, soonest first.
     const [comingUp, setComingUp] = useState<Ev[]>([]);
     useEffect(() => {
-        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const today = zonedDayStart(now, tz);
         fetchEntryPage<Entry>({ status: "SCHEDULED", from: today.toISOString(), sort: "date", dir: "asc", pageSize: 8 })
-            .then((r) => setComingUp(r.items.map(toEv).filter((e): e is Ev => e !== null)))
+            .then((r) => setComingUp(r.items.map((e) => toEv(e, tz)).filter((e): e is Ev => e !== null)))
             .catch(() => {});
-    }, [now]);
+    }, [now, tz]);
 
-    const todayDay = now.getDate();
-    const todayInView = cursor.year === now.getFullYear() && cursor.month === now.getMonth();
+    const todayDay = today.d;
+    const todayInView = cursor.year === today.y && cursor.month === today.m - 1;
 
     const monthEvents = useMemo(() => events.filter((e) => e.year === cursor.year && e.month === cursor.month), [events, cursor]);
 
@@ -121,7 +127,8 @@ const CalendarPage = () => {
 
     const grid = useMemo(() => buildGrid(cursor.year, cursor.month), [cursor]);
     const go = (delta: number) =>
-        setCursor((c) => {
+        setPicked((p) => {
+            const c = p ?? cursor;
             const m = c.month + delta;
             if (m < 0) return { year: c.year - 1, month: 11 };
             if (m > 11) return { year: c.year + 1, month: 0 };
@@ -315,9 +322,9 @@ const UpcomingCard = ({ event }: { event: Ev }) => {
 
 /** Build a 6×7 grid (Mon-first) of day numbers, null for padding cells. */
 function buildGrid(year: number, month: number): (number | null)[] {
-    const first = new Date(year, month, 1);
-    const startPad = (first.getDay() + 6) % 7;
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    // Plain calendar arithmetic (UTC dates, no zone involved).
+    const startPad = (new Date(Date.UTC(year, month, 1)).getUTCDay() + 6) % 7;
+    const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
     const cells: (number | null)[] = [];
     for (let i = 0; i < startPad; i++) cells.push(null);
     for (let d = 1; d <= daysInMonth; d++) cells.push(d);
