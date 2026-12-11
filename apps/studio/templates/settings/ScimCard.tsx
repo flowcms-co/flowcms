@@ -6,6 +6,8 @@ import UpgradeLock from "@/components/ui/UpgradeLock";
 import { usePlan } from "@/components/providers/LicenseProvider";
 import { api, ApiError, API_ORIGIN } from "@/lib/api";
 import { confirm, notice } from "@/components/providers/ConfirmProvider";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { formatDateTimeYear, formatDateYear } from "@/lib/format";
 
 type ScimToken = { id: string; name: string; prefix: string; lastUsedAt: string | null; createdAt: string };
 type Minted = { token: string; id: string; name: string; prefix: string };
@@ -18,6 +20,7 @@ const SCIM_BASE = `${API_ORIGIN}/api/scim/v2`;
  * URL to register. Gated by <UpgradeLock>; the endpoints are gated too.
  */
 const ScimCard = () => {
+    const tz = useTimeZone();
     const { has } = usePlan();
     const licensed = has("scim");
     const [tokens, setTokens] = useState<ScimToken[] | null>(null);
@@ -133,7 +136,7 @@ const ScimCard = () => {
                                     <div className="min-w-0">
                                         <div className="truncate text-body-sm text-black dark:text-white">{t.name}</div>
                                         <div className="text-caption-2 text-grey">
-                                            <span className="font-mono">{t.prefix}…</span> · {t.lastUsedAt ? `last used ${new Date(t.lastUsedAt).toLocaleDateString()}` : "never used"}
+                                            <span className="font-mono">{t.prefix}…</span> · {t.lastUsedAt ? `last used ${formatDateYear(t.lastUsedAt, tz)}` : "never used"}
                                         </div>
                                     </div>
                                     <button type="button" onClick={() => revoke(t.id)} className="btn-danger h-8 shrink-0 px-3 text-caption-1">

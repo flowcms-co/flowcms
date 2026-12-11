@@ -18,6 +18,8 @@ import SimilarityBadge from "./SimilarityBadge";
 import { entryText } from "@/lib/entryText";
 import { useSuggestions } from "@/components/editor/LinkAssist";
 import { AgentMark } from "@/components/ui/Avatar";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { formatDateTimeYear, formatDateYear } from "@/lib/format";
 
 type PanelTab = "seo" | "ai" | "review" | "schema" | "versions" | "activity";
 type EntryData = Record<string, unknown>;
@@ -423,6 +425,7 @@ const AuthorField = ({ entryId }: { entryId: string }) => {
 };
 
 const ReviewTab = ({ entryId, status }: { entryId: string; status: string; onStatus?: (s: string) => void }) => {
+    const tz = useTimeZone();
     const [info, setInfo] = useState<ReviewsResp | null>(null);
 
     const load = useCallback(async () => {
@@ -475,7 +478,7 @@ const ReviewTab = ({ entryId, status }: { entryId: string; status: string; onSta
                                             {r.decision === "APPROVED" ? "Approved" : "Changes"}
                                         </span>
                                         <span className="truncate text-caption-2 text-black dark:text-white">{r.reviewer}</span>
-                                        <span className="ml-auto shrink-0 text-[0.6875rem] text-grey">{new Date(r.at).toLocaleDateString()}</span>
+                                        <span className="ml-auto shrink-0 text-[0.6875rem] text-grey">{formatDateYear(r.at, tz)}</span>
                                     </div>
                                     {r.note && <p className="text-caption-2 text-grey">{r.note}</p>}
                                 </li>
@@ -495,7 +498,7 @@ const ReviewTab = ({ entryId, status }: { entryId: string; status: string; onSta
                                 <div className="flex items-baseline gap-2">
                                     <span className="text-caption-2 font-semibold text-black dark:text-white">{actionLabel(h.action)}</span>
                                     {h.version != null && <span className="text-[0.6875rem] text-grey">v{h.version}</span>}
-                                    <span className="ml-auto shrink-0 text-[0.6875rem] text-grey" suppressHydrationWarning>{new Date(h.at).toLocaleString()}</span>
+                                    <span className="ml-auto shrink-0 text-[0.6875rem] text-grey" suppressHydrationWarning>{formatDateTimeYear(h.at, tz)}</span>
                                 </div>
                                 <span className="text-caption-2 text-grey">
                                     <AgentMark kind={h.actorKind} />

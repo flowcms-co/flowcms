@@ -10,6 +10,8 @@ import IpPolicyCard from "@/templates/settings/IpPolicyCard";
 import SsoCard from "@/templates/settings/SsoCard";
 import ScimCard from "@/templates/settings/ScimCard";
 import { AgentMark } from "@/components/ui/Avatar";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { formatDateTimeYear, formatDateYear } from "@/lib/format";
 
 const inputCls =
     "w-full h-11 px-4 rounded-lg border border-grey-light bg-white text-black placeholder:text-grey outline-none transition-colors focus:border-primary dark:border-dark-3 dark:bg-dark-2 dark:text-white";
@@ -204,6 +206,7 @@ const Security = () => {
 
 /** Workspace audit trail (admins only). */
 const AuditLog = () => {
+    const tz = useTimeZone();
     const [rows, setRows] = useState<AuditRow[] | null>(null);
     const [error, setError] = useState<string | null>(null);
 
@@ -261,7 +264,7 @@ const AuditLog = () => {
                                 </td>
                                 <td className="py-2.5 pr-4 text-grey"><AgentMark kind={r.actor?.kind} />{r.actor?.name || r.actor?.email || "System"}</td>
                                 <td className="py-2.5 pr-4 font-mono text-caption-1 text-grey">{r.ip ?? "—"}</td>
-                                <td className="py-2.5 text-grey">{new Date(r.createdAt).toLocaleString()}</td>
+                                <td className="py-2.5 text-grey">{formatDateTimeYear(r.createdAt, tz)}</td>
                             </tr>
                         ))}
                         {rows && rows.length === 0 && (

@@ -19,7 +19,8 @@ import { api, ApiError } from "@/lib/api";
 import { fetchEntryIds, fetchEntryPage, type EntryPageQuery } from "@/lib/entries";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { useJobs } from "@/components/providers/JobsProvider";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatTime } from "@/lib/format";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
 import CountUp from "@/components/motion/CountUp";
 import { useWorkspace, localeName } from "@/lib/useWorkspace";
 import { cn } from "@/lib/cn";
@@ -105,9 +106,6 @@ const statusFromParam = (s: string | null): Filters["status"] =>
     s && STATUS_PARAMS.includes(s) ? (s as Filters["status"]) : "all";
 
 const SORT_KEYS: SortKey[] = ["title", "seoScore", "updated", "views"];
-
-const formatTime = (iso: string): string =>
-    new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
 /* ─── inline icon strip (lucide-style stroke paths) ─────── */
 
@@ -661,6 +659,7 @@ const Row = ({
     onTranslate?: () => void;
 }) => {
     const editHref = `/content/editor?id=${row.id}`;
+    const tz = useTimeZone();
     return (
         <div
             className={cn(
@@ -708,8 +707,8 @@ const Row = ({
 
             {/* Updated */}
             <div className="hidden md:block" suppressHydrationWarning>
-                <span className="block text-body-sm text-black dark:text-white">{formatDate(row.updatedAt)}</span>
-                <span className="block text-caption-2 text-grey">{formatTime(row.updatedAt)}</span>
+                <span className="block text-body-sm text-black dark:text-white">{formatDate(row.updatedAt, tz)}</span>
+                <span className="block text-caption-2 text-grey">{formatTime(row.updatedAt, tz)}</span>
             </div>
 
             {/* Row actions */}

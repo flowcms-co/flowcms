@@ -7,6 +7,8 @@ import Card from "@/components/ui/Card";
 import Icon from "@/components/ui/Icon";
 import { api, ApiError, API_BASE } from "@/lib/api";
 import { usePlan } from "@/components/providers/LicenseProvider";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { formatDateYear } from "@/lib/format";
 
 /**
  * Self-serve subscription + payment management (Stripe). The studio talks to its own API,
@@ -36,7 +38,7 @@ const money = (v: number, cur: string) => {
         return `${cur.toUpperCase()} ${v}`;
     }
 };
-const date = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+const date = (ms: number | string, tz: string) => formatDateYear(ms, tz);
 
 const STATUS_STYLE: Record<string, string> = {
     active: "bg-success/12 text-success-ink",
@@ -93,6 +95,7 @@ function CardForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => vo
 }
 
 export default function BillingPortal() {
+    const tz = useTimeZone();
     const { info } = usePlan();
     const [summary, setSummary] = useState<Summary | null>(null);
     const [available, setAvailable] = useState<boolean | null>(null); // null = loading
@@ -175,7 +178,7 @@ export default function BillingPortal() {
                     <div className="text-caption-2 text-grey">Plan</div>
                     <div className="mt-1 font-poppins text-h5 font-bold capitalize text-black dark:text-white">{info.plan}</div>
                     {info.customer ? <div className="text-caption-1 text-grey">Licensed to {info.customer}</div> : null}
-                    {info.expiresAt ? <div className="text-caption-1 text-grey">Renews {new Date(info.expiresAt).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}</div> : null}
+                    {info.expiresAt ? <div className="text-caption-1 text-grey">Renews {date(info.expiresAt, tz)}</div> : null}
                 </div>
                 <div className="mt-4 flex items-start gap-2.5 rounded-2xl bg-lavender-mist p-4 dark:bg-white/[0.04]">
                     <Icon name="key" className="mt-0.5 h-4 w-4 shrink-0 fill-primary dark:fill-lilac" />
@@ -217,7 +220,7 @@ export default function BillingPortal() {
                 </div>
                 <div className="rounded-2xl border border-grey-light p-4 dark:border-grey-light/10">
                     <div className="text-caption-2 text-grey">{s.cancelAtPeriodEnd ? "Ends" : "Renews"}</div>
-                    <div className="mt-1 font-poppins text-h5 font-bold text-black dark:text-white">{s.currentPeriodEnd ? date(s.currentPeriodEnd) : "—"}</div>
+                    <div className="mt-1 font-poppins text-h5 font-bold text-black dark:text-white">{s.currentPeriodEnd ? date(s.currentPeriodEnd, tz) : "—"}</div>
                 </div>
                 <div className="rounded-2xl border border-grey-light p-4 dark:border-grey-light/10">
                     <div className="text-caption-2 text-grey">Payment method</div>
@@ -280,7 +283,7 @@ export default function BillingPortal() {
                         {s.invoices.map((inv, i) => (
                             <div key={inv.id} className={`flex items-center gap-3 px-4 py-3 ${i ? "border-t border-grey-light dark:border-grey-light/10" : ""}`}>
                                 <span className="text-caption-1 font-semibold text-black dark:text-white">{inv.number ?? inv.id.slice(0, 12)}</span>
-                                <span className="text-caption-2 text-grey">{date(inv.created)}</span>
+                                <span className="text-caption-2 text-grey">{date(inv.created, tz)}</span>
                                 <span className="ml-auto text-caption-1 font-semibold text-black dark:text-white">{money(inv.amount, inv.currency)}</span>
                                 <span className={`rounded px-2 py-0.5 text-caption-2 font-semibold capitalize ${inv.status === "paid" ? "bg-success/10 text-success-ink" : inv.status === "open" ? "bg-warning/10 text-warning-ink" : "bg-grey-light text-grey dark:bg-dark-3"}`}>{inv.status}</span>
                                 <a href={`${API_BASE}/billing/portal/invoice/${inv.id}`} target="_blank" rel="noopener noreferrer" className="text-caption-1 font-semibold text-primary dark:text-lilac">PDF</a>

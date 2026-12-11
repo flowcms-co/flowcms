@@ -17,6 +17,8 @@ import { api, ApiError, API_BASE } from "@/lib/api";
 import { ACTION_FILTERS, actionLabel, type ActivityRow } from "@/lib/activity";
 import { cn } from "@/lib/cn";
 import { AgentMark } from "@/components/ui/Avatar";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { formatDateTimeYear, formatDateYear } from "@/lib/format";
 
 const PAGE = 50;
 const FILTER_KEYS = ["user", "action", "type", "entry", "q", "from", "to"] as const;
@@ -37,6 +39,7 @@ const Activity = () => {
 };
 
 const ActivityLog = () => {
+    const tz = useTimeZone();
     const router = useRouter();
     const params = useSearchParams();
     const { has } = usePlan();
@@ -160,7 +163,7 @@ const ActivityLog = () => {
                             return (
                                 <Fragment key={r.id}>
                                     <tr onClick={() => setOpenId(open ? null : r.id)} className="cursor-pointer border-b border-grey-light/60 align-top hover:bg-lavender-mist/40 dark:border-grey-light/5 dark:hover:bg-dark-3/40">
-                                        <td className="whitespace-nowrap py-2.5 pr-4 text-grey" suppressHydrationWarning>{new Date(r.createdAt).toLocaleString()}</td>
+                                        <td className="whitespace-nowrap py-2.5 pr-4 text-grey" suppressHydrationWarning>{formatDateTimeYear(r.createdAt, tz)}</td>
                                         <td className="py-2.5 pr-4 text-black dark:text-white">
                                             <AgentMark kind={r.actor?.kind} />
                                             {r.actor?.name ?? "System"}
@@ -234,6 +237,7 @@ type DeletedItem = { id: string; kind: "entry" | "media"; itemId: string; title:
 
 /** Entries and files deleted in the last 30 days, with restore. */
 const DeletedItems = () => {
+    const tz = useTimeZone();
     const { can } = useAuth();
     const [items, setItems] = useState<DeletedItem[] | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
@@ -275,7 +279,7 @@ const DeletedItems = () => {
                             <div className="min-w-0 grow">
                                 <div className="truncate text-body-sm text-black dark:text-white">{d.title}</div>
                                 <div className="text-caption-2 text-grey" suppressHydrationWarning>
-                                    {d.kind === "entry" ? d.detail ?? "Entry" : "File"} · deleted by <AgentMark kind={d.deletedByKind} />{d.deletedBy ?? "unknown"} {new Date(d.deletedAt).toLocaleString()} · gone {new Date(d.purgeAt).toLocaleDateString()}
+                                    {d.kind === "entry" ? d.detail ?? "Entry" : "File"} · deleted by <AgentMark kind={d.deletedByKind} />{d.deletedBy ?? "unknown"} {formatDateTimeYear(d.deletedAt, tz)} · gone {formatDateYear(d.purgeAt, tz)}
                                 </div>
                             </div>
                             {allowed(d) ? (

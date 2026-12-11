@@ -8,6 +8,7 @@ import { api, ApiError } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { confirm, notice } from "@/components/providers/ConfirmProvider";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
 
 type KFile = {
     id: string;
@@ -67,6 +68,7 @@ const buildVoice = (use: string[], avoid: string[]) =>
     ].join("\n");
 
 const Knowledge = () => {
+    const tz = useTimeZone();
     const [files, setFiles] = useState<KFile[]>([]);
     const [types, setTypes] = useState<ContentType[]>([]);
     const [loading, setLoading] = useState(true);
@@ -310,7 +312,7 @@ const Knowledge = () => {
                                 <div className="text-caption-2 text-grey">{scopeLabel(f)}</div>
                             </div>
                             <div className="text-right text-caption-2 text-grey" suppressHydrationWarning>
-                                Updated {formatDate(f.updatedAt)}
+                                Updated {formatDate(f.updatedAt, tz)}
                             </div>
                             {f.kind === "seo_memory" && (
                                 <button type="button" onClick={refineMemory} disabled={refining} className="btn-secondary h-9 px-3 text-caption-1 disabled:opacity-60">

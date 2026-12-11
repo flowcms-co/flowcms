@@ -8,6 +8,8 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { usePlan } from "@/components/providers/LicenseProvider";
 import { PLAN_LABEL, PLAN_RANK, PLANS, type Plan } from "@/lib/plans";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { formatDateTimeYear, formatDateYear } from "@/lib/format";
 
 const ADMIN_URL = process.env.NEXT_PUBLIC_ADMIN_URL || "https://admin.flowcms.co";
 const SALES_EMAIL = "sales@flowcms.co";
@@ -65,6 +67,7 @@ function useLivePricing() {
  * pasting an offline key lives in License.
  */
 const Billing = () => {
+    const tz = useTimeZone();
     const { info, plan, refresh } = usePlan();
     const { can } = useAuth();
     const canManage = can("security.manage");
@@ -184,7 +187,7 @@ const Billing = () => {
                                   ? `Licensed to ${info.customer}`
                                   : "Licensed install"}
                             {info.expiresAt && !info.expired
-                                ? ` · renews ${new Date(info.expiresAt).toLocaleDateString()}`
+                                ? ` · renews ${formatDateYear(info.expiresAt, tz)}`
                                 : ""}
                         </p>
                     </div>

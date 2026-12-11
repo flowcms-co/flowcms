@@ -8,6 +8,8 @@ import { useAuth } from "@/components/providers/AuthProvider";
 import ChangeList from "@/components/activity/ChangeList";
 import { cn } from "@/lib/cn";
 import { AgentMark } from "@/components/ui/Avatar";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { formatDateTimeYear } from "@/lib/format";
 
 export type Version = {
     id: string;
@@ -37,6 +39,7 @@ const LabelBadge = ({ label }: { label: Version["label"] }) => (
  * an optional reason, draft or publish-now, and optionally only some fields.
  */
 const VersionHistory = ({ entryId, onRestored, variant = "panel" }: { entryId: string; onRestored: () => void; variant?: "panel" | "modal" }) => {
+    const tz = useTimeZone();
     const [versions, setVersions] = useState<Version[] | null>(null);
     const [open, setOpen] = useState<string | null>(null);
 
@@ -67,7 +70,7 @@ const VersionHistory = ({ entryId, onRestored, variant = "panel" }: { entryId: s
                             </div>
                             <div className="text-caption-2 text-grey" suppressHydrationWarning>
                                 <AgentMark kind={v.authorKind} />
-                                {v.author ?? "Unknown"} · {new Date(v.updatedAt ?? v.createdAt).toLocaleString()}
+                                {v.author ?? "Unknown"} · {formatDateTimeYear(v.updatedAt ?? v.createdAt, tz)}
                             </div>
                             {v.note && <div className="text-caption-2 italic text-grey">{v.note}</div>}
                         </button>
@@ -90,6 +93,7 @@ const VersionHistory = ({ entryId, onRestored, variant = "panel" }: { entryId: s
 };
 
 const VersionModal = ({ entryId, versionId, isCurrent, onClose, onRestored }: { entryId: string; versionId: string | null; isCurrent: boolean; onClose: () => void; onRestored: () => void }) => {
+    const tz = useTimeZone();
     const { can } = useAuth();
     const [detail, setDetail] = useState<VersionDetail | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -160,7 +164,7 @@ const VersionModal = ({ entryId, versionId, isCurrent, onClose, onRestored }: { 
                                                 </Dialog.Title>
                                                 <p className="mt-0.5 text-caption-2 text-grey" suppressHydrationWarning>
                                                     <AgentMark kind={detail.authorKind} />
-                                                    {detail.author ?? "Unknown"} · {new Date(detail.updatedAt ?? detail.createdAt).toLocaleString()}
+                                                    {detail.author ?? "Unknown"} · {formatDateTimeYear(detail.updatedAt ?? detail.createdAt, tz)}
                                                     {detail.note ? ` · ${detail.note}` : ""}
                                                 </p>
                                             </div>
