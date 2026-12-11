@@ -21,6 +21,9 @@ describe("job lanes", () => {
     it("content jobs use the fast lane, everything else the normal one", () => {
         expect(isFastJob("content.bulkDuplicate")).toBe(true);
         expect(isFastJob("content.bulkPublish")).toBe(true);
+        expect(isFastJob("content.fillAltFromAssets")).toBe(false); // whole-site sweep
+        expect(isFastJob("content.bulkTidy", 500)).toBe(false); // a big bulk is not quick
+        expect(isFastJob("content.bulkTidy", 5)).toBe(true);
         expect(isFastJob("seo.auditPages")).toBe(false);
         expect(isFastJob("assets.bulkProcess")).toBe(false);
     });

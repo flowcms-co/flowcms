@@ -79,6 +79,8 @@ async function syncWorkspaceRoles(prisma: PrismaClient, workspaceId: string) {
                     row.name === def.name &&
                     (row.description ?? null) === def.description &&
                     (row.dashboard ?? null) === def.dashboard &&
+                    row.lockSeoMeta === false &&
+                    strArr(row.allowedTypeIds).length === 0 &&
                     sameSet(perms, def.permissions);
                 await prisma.role.update({
                     where: { id: row.id },
@@ -90,10 +92,14 @@ async function syncWorkspaceRoles(prisma: PrismaClient, workspaceId: string) {
             const newKeys = def.permissions.filter((k) => !offered.includes(k));
             if (newKeys.length === 0) continue;
             if (row.customizedAt === null) {
-                await prisma.role.update({
-                    where: { id: row.id },
+                // Only while still untouched: an edit made during boot must not be lost.
+                const done = await prisma.role.updateMany({
+                    where: { id: row.id, customizedAt: null },
                     data: { permissions: [...new Set([...perms, ...newKeys])], appliedDefaults: [...new Set([...offered, ...newKeys])] },
                 });
+                if (done.count === 0) {
+                    await prisma.role.updateMany({ where: { id: row.id }, data: { appliedDefaults: [...new Set([...offered, ...newKeys])], pendingDefaults: [...new Set([...strArr(row.pendingDefaults), ...newKeys.filter((k) => !perms.includes(k))])] } });
+                }
             } else {
                 const pending = strArr(row.pendingDefaults);
                 await prisma.role.update({

@@ -124,5 +124,20 @@ describe.skipIf(!RUN)("bootstrap + isolation (integration)", () => {
             expect(ed.appliedDefaults).toEqual(def("editor").permissions);
             await prisma.role.update({ where: { id: ed.id }, data: { permissions: def("editor").permissions, customizedAt: null } });
         });
+
+        it("first boot: a role with a content-type limit or locked SEO is marked edited", async () => {
+            const { workspaceId } = await bootstrap(prisma);
+            const key = "editor";
+            await prisma.$executeRawUnsafe(`UPDATE "Role" SET "appliedDefaults" = NULL, "customizedAt" = NULL, "allowedTypeIds" = '["t1"]' WHERE "workspaceId" = $1 AND key = $2`, workspaceId, key);
+            await bootstrap(prisma);
+            const r = await get(workspaceId, key);
+            expect(r.customizedAt).not.toBeNull();
+            expect(r.allowedTypeIds).toEqual(["t1"]);
+            await prisma.role.update({ where: { id: r.id }, data: { allowedTypeIds: [], customizedAt: null } });
+            await prisma.$executeRawUnsafe(`UPDATE "Role" SET "appliedDefaults" = NULL, "lockSeoMeta" = true WHERE id = $1`, r.id);
+            await bootstrap(prisma);
+            expect((await get(workspaceId, key)).customizedAt).not.toBeNull();
+            await prisma.role.update({ where: { id: r.id }, data: { lockSeoMeta: false, customizedAt: null } });
+        });
     });
 });

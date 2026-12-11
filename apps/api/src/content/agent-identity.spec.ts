@@ -63,7 +63,7 @@ describe("agent identity in what the API returns", () => {
     it("CSV export: the new columns come last", async () => {
         const out: string[] = [];
         const res = { setHeader: () => undefined, write: (s: string) => out.push(s), end: () => undefined };
-        await new AuditExportController(auditService().audit).export({ workspaceId: "w" } as never, { max: "1" }, res as never);
+        await new AuditExportController(auditService().audit, { workspace: { findUnique: async () => ({ timezone: "UTC" }) } } as never).export({ workspaceId: "w" } as never, { max: "1" }, res as never);
         expect(out[0].trim().endsWith("metadata,actorKind,tokenId")).toBe(true);
         expect(out[1]).toContain(`,${SHOWN},Agent,`);
         expect(out[1].trim().endsWith(",agent,t1")).toBe(true);

@@ -179,11 +179,13 @@ export class RolesService {
     }
 
     /** Put a system role back to the shipped defaults (name, description, dashboard, permissions). */
-    async reset(workspaceId: string, roleId: string) {
+    async reset(workspaceId: string, roleId: string, actorRoleKey = "", actorPerms: string[] = []) {
         const role = await this.prisma.role.findFirst({ where: { id: roleId, workspaceId } });
         if (!role) throw new NotFoundException("Role not found.");
         const def = SYSTEM_ROLES.find((d) => d.key === role.key);
         if (!role.isSystem || !def) throw new BadRequestException("Only system roles can be reset to default.");
+        // Same rule as an edit: nobody hands out a permission they do not hold themselves.
+        checkPermissions(def.permissions, actorRoleKey, role.permissions as string[], actorPerms);
         await this.prisma.role.update({
             where: { id: roleId },
             data: {
@@ -200,12 +202,12 @@ export class RolesService {
     }
 
     /** Resolve the "new permissions available" note: add them to the role, or dismiss. */
-    async resolvePending(workspaceId: string, roleId: string, action: "add" | "dismiss") {
+    async resolvePending(workspaceId: string, roleId: string, action: "add" | "dismiss", actorRoleKey = "", actorPerms: string[] = []) {
         const role = await this.prisma.role.findFirst({ where: { id: roleId, workspaceId } });
         if (!role) throw new NotFoundException("Role not found.");
         const pending = ((role.pendingDefaults as string[] | null) ?? []).filter((k) => KNOWN_PERMISSIONS.has(k));
         const data: { pendingDefaults: string[]; permissions?: string[] } = { pendingDefaults: [] };
-        if (action === "add") data.permissions = [...new Set([...(role.permissions as string[]), ...pending])];
+        if (action === "add") data.permissions = checkPermissions([...(role.permissions as string[]), ...pending], actorRoleKey, role.permissions as string[], actorPerms);
         await this.prisma.role.update({ where: { id: roleId }, data });
         return { ok: true };
     }

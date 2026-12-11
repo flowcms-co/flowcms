@@ -34,8 +34,12 @@ const CONCURRENCY = 3;
 const FAST_CONCURRENCY = 3;
 /** Heavy background work: it waits behind everything else in its lane. */
 const LOW_PRIORITY_TYPES = new Set(["seo.auditPages", "seo.auditSweep", "seo.similarityScan", "assets.bulkProcess"]);
+/** Content jobs that sweep the whole site or run long: they stay in the normal lane. */
+const SLOW_CONTENT_TYPES = new Set(["content.fillAltFromAssets"]);
+/** A bulk bigger than this is no longer quick, so it stays out of the fast lane. */
+const FAST_MAX_ITEMS = 50;
 /** Quick content jobs (publish, duplicate, delete...) get their own lane so heavy jobs never block them. */
-export const isFastJob = (type: string) => type.startsWith("content.");
+export const isFastJob = (type: string, total = 0) => type.startsWith("content.") && !SLOW_CONTENT_TYPES.has(type) && total <= FAST_MAX_ITEMS;
 /** An active job row untouched this long is dead. */
 const STALE_JOB_MS = 3 * 3600 * 1000;
 /** A running job touches its row this often, so a long quiet stretch (a pause, a wait) is not mistaken for death. */
@@ -136,11 +140,11 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
         const job = await this.prisma.job.create({
             data: { workspaceId, userId, type, label, payload, total, status: "QUEUED" },
         });
-        const fast = isFastJob(type);
+        const fast = isFastJob(type, total);
         const lane = fast ? this.fastQueue : this.queue;
         if (lane) {
             // Low priority: BullMQ runs jobs without a priority first, so long background work waits its turn.
-            const low = opts.low || LOW_PRIORITY_TYPES.has(type);
+            const low = opts.low || LOW_PRIORITY_TYPES.has(type) || SLOW_CONTENT_TYPES.has(type);
             try {
                 await lane.add(type, { jobId: job.id }, { removeOnComplete: 500, removeOnFail: 500, attempts: 1, ...(low ? { priority: 10 } : {}) });
             } catch (e) {

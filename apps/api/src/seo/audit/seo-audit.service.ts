@@ -3,7 +3,6 @@ import { ConflictException, Injectable, Logger, NotFoundException } from "@nestj
 import { Prisma } from "@flowcms/db";
 import { decodeEntities } from "@flowcms/shared";
 import { PrismaService } from "../../prisma/prisma.service";
-import { workspaceDayKey } from "../../common/workspace-day";
 import { MODEL_REGISTRY, type ModelId } from "../../ai/model-tiers";
 import {
     auditPage,
@@ -184,9 +183,8 @@ export class SeoAuditService {
         return { finding: rendered, count: opts.count, pages: opts.pages };
     }
 
-    /** Today on the workspace's calendar (its time zone), the key of the free-quota ledger. */
-    private dayKey(workspaceId: string): Promise<string> {
-        return workspaceDayKey(this.prisma, workspaceId);
+    private utcDay(): string {
+        return new Date().toISOString().slice(0, 10);
     }
 
     /** Run L1 deterministic detectors on one page, upserting the ledger. The page's
@@ -1245,7 +1243,7 @@ export class SeoAuditService {
 
     /** Best-effort availability map for free-quota models today. */
     async quotaMap(workspaceId: string): Promise<Partial<Record<ModelId, boolean>>> {
-        const date = await this.dayKey(workspaceId);
+        const date = this.utcDay();
         const rows = await this.prisma.aiQuotaDaily.findMany({ where: { workspaceId, date } });
         const byModel = new Map(rows.map((r) => [r.model, r]));
         const out: Partial<Record<ModelId, boolean>> = {};
@@ -1259,7 +1257,7 @@ export class SeoAuditService {
 
     /** Increment today's free-quota counter for a model (after a free call). */
     async recordModelUse(workspaceId: string, model: string) {
-        const date = await this.dayKey(workspaceId);
+        const date = this.utcDay();
         await this.prisma.aiQuotaDaily.upsert({
             where: { workspaceId_model_date: { workspaceId, model, date } },
             create: { workspaceId, model, date, count: 1 },
@@ -1269,7 +1267,7 @@ export class SeoAuditService {
 
     /** Mark a model's free tier exhausted for today (on a real provider 429). */
     async markExhausted(workspaceId: string, model: string) {
-        const date = await this.dayKey(workspaceId);
+        const date = this.utcDay();
         await this.prisma.aiQuotaDaily.upsert({
             where: { workspaceId_model_date: { workspaceId, model, date } },
             create: { workspaceId, model, date, exhausted: true },

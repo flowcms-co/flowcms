@@ -95,7 +95,7 @@ describe("role edits are pinned", () => {
             },
         };
         const svc = new RolesService(prisma as never);
-        await svc.reset("w1", "r1");
+        await svc.reset("w1", "r1", "super_admin");
         const arg = (prisma.role.update.mock.calls[0] as unknown as [{ data: Record<string, unknown> }])[0];
         expect(arg.data.name).toBe("Editor");
         expect(arg.data.customizedAt).toBeNull();
@@ -105,6 +105,25 @@ describe("role edits are pinned", () => {
 
     it("reset() refuses a custom role", async () => {
         const prisma = { role: { findFirst: vi.fn(async () => ({ id: "r1", key: "custom_x", isSystem: false })), update: vi.fn() } };
-        await expect(new RolesService(prisma as never).reset("w1", "r1")).rejects.toThrow(/system roles/);
+        await expect(new RolesService(prisma as never).reset("w1", "r1", "super_admin")).rejects.toThrow(/system roles/);
+    });
+});
+
+describe("reset and add respect what the actor holds", () => {
+    const mk = (permissions: string[], pendingDefaults: string[] = []) => {
+        const prisma = { role: { findFirst: vi.fn(async () => ({ id: "r1", key: "editor", isSystem: true, permissions, pendingDefaults })), update: vi.fn(async () => ({})) } };
+        return { svc: new RolesService(prisma as never), prisma };
+    };
+    it("reset() cannot hand out permissions the actor lacks", async () => {
+        const { svc, prisma } = mk([PERMISSIONS.CONTENT_READ]);
+        await expect(svc.reset("w1", "r1", "admin", [PERMISSIONS.CONTENT_READ])).rejects.toThrow(/can't grant/);
+        expect(prisma.role.update).not.toHaveBeenCalled();
+    });
+    it("Add cannot hand out a pending permission the actor lacks", async () => {
+        const { svc, prisma } = mk([PERMISSIONS.CONTENT_READ], [PERMISSIONS.SEO_MANAGE]);
+        await expect(svc.resolvePending("w1", "r1", "add", "admin", [PERMISSIONS.CONTENT_READ])).rejects.toThrow(/can't grant/);
+        expect(prisma.role.update).not.toHaveBeenCalled();
+        await svc.resolvePending("w1", "r1", "add", "super_admin", ["*"]);
+        expect(prisma.role.update).toHaveBeenCalled();
     });
 });

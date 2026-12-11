@@ -3,6 +3,7 @@ import { ArrayUnique, IsArray, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsSt
 import { PERMISSIONS, isTimeZone, safeTimeZone } from "@flowcms/shared";
 import { CurrentUser, RequirePermissions } from "../auth/decorators";
 import type { AuthUser } from "../auth/types";
+import { forgetWorkspaceZone } from "../common/workspace-day";
 import { PrismaService } from "../prisma/prisma.service";
 import { toLowerId, normalizeFieldNames } from "../content/naming";
 import { pluralize } from "../content/pluralize";
@@ -143,6 +144,7 @@ export class WorkspaceController {
         if (dto.defaultWeeklyGoal !== undefined) data.defaultWeeklyGoal = dto.defaultWeeklyGoal;
         if (dto.authorMode !== undefined) data.authorMode = dto.authorMode;
         const w = await this.prisma.workspace.update({ where: { id: user.workspaceId }, data });
+        if (dto.timezone !== undefined) forgetWorkspaceZone(user.workspaceId);
         return shape(w);
     }
 

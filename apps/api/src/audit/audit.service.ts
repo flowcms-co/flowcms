@@ -1,10 +1,11 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import type { Prisma } from "@flowcms/db";
-import { escapeHtml } from "@flowcms/shared";
+import { escapeHtml, zonedToUtc } from "@flowcms/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
 import { WebhooksService } from "../webhooks/webhooks.service";
 import { MailService } from "../mail/mail.service";
+import { workspaceZone } from "../common/workspace-day";
 import { currentActor } from "../common/request-context";
 import { AGENT_NAME, agentName, apiActorAt, presentActor, type PresentedActor, type WriteToken } from "../common/actor";
 
@@ -148,7 +149,7 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
         }
     }
 
-    private where(workspaceId: string, f: ActivityFilter): Prisma.AuditLogWhereInput {
+    private async where(workspaceId: string, f: ActivityFilter): Promise<Prisma.AuditLogWhereInput> {
         const where: Prisma.AuditLogWhereInput = { workspaceId };
         const and: Prisma.AuditLogWhereInput[] = [];
         // A token's rows are the token's, even where its creator's id is stored too.
@@ -159,9 +160,17 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
         if (f.resources) where.resource = { in: f.resources };
         const q = f.q?.trim();
         if (q) and.push({ OR: [{ title: { contains: q, mode: "insensitive" } }, { slug: { contains: q, mode: "insensitive" } }] });
-        const from = f.from ? new Date(f.from) : null;
-        // A bare date as `to` means through the end of that day.
-        const to = f.to ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(f.to) ? `${f.to}T23:59:59.999Z` : f.to) : null;
+        // A bare date is a day on the workspace's calendar: `from` is its first moment,
+        // `to` its last. Full timestamps are taken as they are.
+        const bare = /^(\d{4})-(\d{2})-(\d{2})$/;
+        const tz = (f.from && bare.test(f.from)) || (f.to && bare.test(f.to)) ? await workspaceZone(this.prisma, workspaceId) : "UTC";
+        const dayStart = (v: string, plus = 0) => {
+            const m = bare.exec(v)!;
+            const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + plus));
+            return zonedToUtc({ y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), h: 0, min: 0 }, tz);
+        };
+        const from = f.from ? (bare.test(f.from) ? dayStart(f.from) : new Date(f.from)) : null;
+        const to = f.to ? (bare.test(f.to) ? new Date(+dayStart(f.to, 1) - 1) : new Date(f.to)) : null;
         const range: Prisma.DateTimeFilter = {};
         if (from && !isNaN(+from)) range.gte = from;
         if (to && !isNaN(+to)) range.lte = to;
@@ -209,7 +218,7 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
 
     /** One page of the log (newest first) and the total that matches. */
     async list(workspaceId: string, f: ActivityFilter = {}) {
-        const where = this.where(workspaceId, f);
+        const where = await this.where(workspaceId, f);
         const take = Math.min(Math.max(Math.floor(Number(f.limit) || 50), 1), 200);
         const skip = Math.max(Math.floor(Number(f.offset) || 0), 0);
         const [rows, total] = await Promise.all([
@@ -222,7 +231,7 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
 
     /** Every matching row for an export, a page at a time. */
     async *exportRows(workspaceId: string, f: ActivityFilter = {}, max = 100_000) {
-        const where = this.where(workspaceId, f);
+        const where = await this.where(workspaceId, f);
         let cursor: string | undefined;
         for (let sent = 0; sent < max; ) {
             const rows = await this.prisma.auditLog.findMany({
