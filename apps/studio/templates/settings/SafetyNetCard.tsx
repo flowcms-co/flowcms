@@ -6,6 +6,8 @@ import { confirm, notice } from "@/components/providers/ConfirmProvider";
 import { api, ApiError, API_BASE } from "@/lib/api";
 import { useWorkspace } from "@/lib/useWorkspace";
 import { AgentMark } from "@/components/ui/Avatar";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { formatDateTimeYear, formatDateYear } from "@/lib/format";
 
 type Snapshot = { id: string; kind: string; note: string | null; counts: { types: number; entries: number; media: number }; sizeBytes: number; createdBy: string | null; createdByKind?: string | null; createdAt: string };
 
@@ -17,6 +19,7 @@ const size = (b: number) => (b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 102
  * one-step master rollback to one (for a mass delete, accidental or not).
  */
 const SafetyNetCard = () => {
+    const tz = useTimeZone();
     const workspace = useWorkspace();
     const [list, setList] = useState<Snapshot[] | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
@@ -39,7 +42,7 @@ const SafetyNetCard = () => {
     };
 
     const rollback = async (s: Snapshot) => {
-        const when = new Date(s.createdAt).toLocaleString();
+        const when = formatDateTimeYear(s.createdAt, tz);
         const ok = await confirm({
             title: `Roll the whole workspace back to ${when}?`,
             message: `Every content type, entry (${s.counts.entries}) and media file (${s.counts.media}) goes back to how it was then. Anything created since is removed; files go to Deleted items. A snapshot of right now is taken first, so you can undo this. Users, roles and settings are not touched.`,
@@ -82,7 +85,7 @@ const SafetyNetCard = () => {
                         <li key={s.id} className="flex flex-wrap items-center gap-3 border-b border-grey-light/60 py-2.5 last:border-b-0 dark:border-grey-light/5">
                             <div className="min-w-0 grow">
                                 <div className="text-body-sm text-black dark:text-white" suppressHydrationWarning>
-                                    {new Date(s.createdAt).toLocaleString()} <span className="text-caption-2 text-grey">· {KIND_LABEL[s.kind] ?? s.kind}{i === 0 ? " · newest" : ""}</span>
+                                    {formatDateTimeYear(s.createdAt, tz)} <span className="text-caption-2 text-grey">· {KIND_LABEL[s.kind] ?? s.kind}{i === 0 ? " · newest" : ""}</span>
                                 </div>
                                 <div className="text-caption-2 text-grey">
                                     {s.counts.entries} entries · {s.counts.types} types · {s.counts.media} files · {size(s.sizeBytes)}

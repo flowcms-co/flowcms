@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import ScheduleModal from "./ScheduleModal";
+import { TimeZoneContext } from "@/components/providers/TimeZoneProvider";
+
+const NY = "America/New_York";
 
 // Only the clock is faked: the dialog's transitions need real timers.
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2026, 11, 8, 13, 30));
+    vi.setSystemTime(new Date(Date.UTC(2026, 11, 8, 18, 30))); // 1:30 PM in New York
 });
 afterEach(() => {
     cleanup();
@@ -14,7 +17,7 @@ afterEach(() => {
 
 const open = (value?: string, onClose = () => {}) => {
     const onSchedule = vi.fn();
-    render(<ScheduleModal open value={value} onClose={onClose} onSchedule={onSchedule} />);
+    render(<TimeZoneContext.Provider value={NY}><ScheduleModal open value={value} onClose={onClose} onSchedule={onSchedule} /></TimeZoneContext.Provider>);
     return onSchedule;
 };
 const button = (name: string) => screen.getByRole("button", { name });
@@ -38,16 +41,16 @@ describe("schedule publish dialog", () => {
         expect(field().value).toBe("2:00");
         expect(checked("AM or PM")).toEqual(["PM"]);
         expect(screen.queryByRole("button", { name: "9:00 AM" })).toBeNull();
-        expect(screen.getByText(/^Your time zone: /).textContent).toContain(Intl.DateTimeFormat().resolvedOptions().timeZone);
+        expect(screen.getByText(/^Workspace time: /).textContent).toBe("Workspace time: America/New_York (EST)");
         schedule();
-        expect(onSchedule).toHaveBeenCalledWith("Dec 8, 2:00 PM", new Date(2026, 11, 8, 14, 0).toISOString());
+        expect(onSchedule).toHaveBeenCalledWith("Dec 8, 2:00 PM", new Date(Date.UTC(2026, 11, 8, 19, 0)).toISOString());
     });
 
     it("takes any minute", () => {
         const onSchedule = open();
         type("14:37");
         schedule();
-        expect(onSchedule).toHaveBeenCalledWith("Dec 8, 2:37 PM", new Date(2026, 11, 8, 14, 37).toISOString());
+        expect(onSchedule).toHaveBeenCalledWith("Dec 8, 2:37 PM", new Date(Date.UTC(2026, 11, 8, 19, 37)).toISOString());
     });
 
     it("refuses a passed time today, and allows it on a later day", () => {
@@ -64,27 +67,27 @@ describe("schedule publish dialog", () => {
         fireEvent.click(button("9"));
         expect(screen.queryByRole("alert")).toBeNull();
         schedule();
-        expect(onSchedule).toHaveBeenCalledWith("Dec 9, 9:00 AM", new Date(2026, 11, 9, 9, 0).toISOString());
+        expect(onSchedule).toHaveBeenCalledWith("Dec 9, 9:00 AM", new Date(Date.UTC(2026, 11, 9, 14, 0)).toISOString());
     });
 
     it("checks again at the click, in case the time passed while the dialog was open", () => {
         const onSchedule = open();
-        vi.setSystemTime(new Date(2026, 11, 8, 14, 1));
+        vi.setSystemTime(new Date(Date.UTC(2026, 11, 8, 19, 1)));
         schedule();
         expect(onSchedule).not.toHaveBeenCalled();
         expect(screen.getByRole("alert").textContent).toContain("already passed");
     });
 
     it("moves to tomorrow when the next full hour is past midnight", () => {
-        vi.setSystemTime(new Date(2026, 11, 31, 23, 20));
+        vi.setSystemTime(new Date(Date.UTC(2027, 0, 1, 4, 20))); // 11:20 PM on Dec 31 in New York
         const onSchedule = open();
         expect(screen.getByText("January 2027")).toBeTruthy();
         schedule();
-        expect(onSchedule).toHaveBeenCalledWith("Jan 1, 12:00 AM", new Date(2027, 0, 1, 0, 0).toISOString());
+        expect(onSchedule).toHaveBeenCalledWith("Jan 1, 12:00 AM", new Date(Date.UTC(2027, 0, 1, 5, 0)).toISOString());
     });
 
     it("shows an already scheduled entry's real date and time", () => {
-        const at = new Date(2027, 0, 12, 14, 37).toISOString();
+        const at = new Date(Date.UTC(2027, 0, 12, 19, 37)).toISOString();
         const onSchedule = open(at);
         expect(screen.getByText("January 2027")).toBeTruthy();
         expect(field().value).toBe("2:37");
@@ -128,7 +131,7 @@ describe("schedule publish dialog", () => {
         expect(screen.getByRole("alert").textContent).toContain("already passed");
         fireEvent.click(radio("AM or PM", "PM"));
         schedule();
-        expect(onSchedule).toHaveBeenCalledWith("Dec 8, 2:00 PM", new Date(2026, 11, 8, 14, 0).toISOString());
+        expect(onSchedule).toHaveBeenCalledWith("Dec 8, 2:00 PM", new Date(Date.UTC(2026, 11, 8, 19, 0)).toISOString());
     });
 
     it("picks an hour and a minute from the grid", () => {
@@ -138,7 +141,7 @@ describe("schedule publish dialog", () => {
         fireEvent.click(radio("Minute", "45"));
         expect(field().value).toBe("5:45");
         schedule();
-        expect(onSchedule).toHaveBeenCalledWith("Dec 8, 5:45 PM", new Date(2026, 11, 8, 17, 45).toISOString());
+        expect(onSchedule).toHaveBeenCalledWith("Dec 8, 5:45 PM", new Date(Date.UTC(2026, 11, 8, 22, 45)).toISOString());
     });
 
     it("swaps the calendar for the grid on a narrow screen, and back", () => {
@@ -200,12 +203,76 @@ describe("schedule publish dialog", () => {
     });
 
     it("starts fresh each time it is opened", async () => {
-        const view = (isOpen: boolean, value?: string) => <ScheduleModal open={isOpen} value={value} onClose={() => {}} onSchedule={() => {}} />;
-        const { rerender } = render(view(true, new Date(2027, 0, 12, 14, 37).toISOString()));
+        const view = (isOpen: boolean, value?: string) => <TimeZoneContext.Provider value={NY}><ScheduleModal open={isOpen} value={value} onClose={() => {}} onSchedule={() => {}} /></TimeZoneContext.Provider>;
+        const { rerender } = render(view(true, new Date(Date.UTC(2027, 0, 12, 19, 37)).toISOString()));
         rerender(view(false));
         await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
         rerender(view(true));
         expect(screen.getByText("December 2026")).toBeTruthy();
         expect(field().value).toBe("2:00");
+    });
+
+    describe("workspace time zone, not the browser's", () => {
+        const browserTz = process.env.TZ;
+        beforeEach(() => {
+            process.env.TZ = "Asia/Kolkata";
+        });
+        afterEach(() => {
+            if (browserTz === undefined) delete process.env.TZ;
+            else process.env.TZ = browserTz;
+        });
+
+        it("9:00 AM Eastern in winter is 14:00Z even with the browser in India", () => {
+            const onSchedule = open();
+            fireEvent.click(button("9"));
+            type("9:00 am");
+            schedule();
+            expect(onSchedule).toHaveBeenCalledWith("Dec 9, 9:00 AM", "2026-12-09T14:00:00.000Z");
+        });
+
+        it("opens an already scheduled time as the Eastern clock reads, not India's", () => {
+            const onSchedule = open("2027-01-12T19:37:00.000Z"); // 2:37 PM Eastern, 1:07 AM next day in India
+            expect(screen.getByText("January 2027")).toBeTruthy();
+            expect(field().value).toBe("2:37");
+            schedule();
+            expect(onSchedule).toHaveBeenCalledWith("Jan 12, 2:37 PM", "2027-01-12T19:37:00.000Z");
+        });
+
+        it("keeps Eastern today and the past-day lock when India is already on the next day", () => {
+            vi.setSystemTime(new Date("2026-12-08T23:30:00Z")); // 6:30 PM Dec 8 Eastern, 5:00 AM Dec 9 India
+            open();
+            expect(button("8").hasAttribute("disabled")).toBe(false);
+            expect(button("7").hasAttribute("disabled")).toBe(true);
+        });
+
+        it("summer time: 9:00 AM Eastern is 13:00Z", () => {
+            vi.setSystemTime(new Date("2026-07-01T12:00:00Z"));
+            const onSchedule = open();
+            fireEvent.click(button("2"));
+            type("9:00 am");
+            schedule();
+            expect(onSchedule).toHaveBeenCalledWith("Jul 2, 9:00 AM", "2026-07-02T13:00:00.000Z");
+        });
+
+        it("spring forward: 2:30 AM on 2026-03-08 does not exist, so it runs at 3:30 AM EDT and says so", () => {
+            vi.setSystemTime(new Date("2026-03-01T12:00:00Z"));
+            const onSchedule = open();
+            fireEvent.click(button("8"));
+            type("2:30 am");
+            expect(screen.getByText(/Clocks skip that time/).textContent).toContain("3:30 AM");
+            schedule();
+            expect(onSchedule).toHaveBeenCalledWith("Mar 8, 3:30 AM", "2026-03-08T07:30:00.000Z");
+        });
+
+        it("fall back: the repeated 1:30 AM on 2026-11-01 is the first one (EDT)", () => {
+            vi.setSystemTime(new Date("2026-10-25T12:00:00Z"));
+            const onSchedule = open();
+            fireEvent.click(button("Next month"));
+            fireEvent.click(button("1"));
+            type("1:30 am");
+            expect(screen.getByText(/happens twice/)).toBeTruthy();
+            schedule();
+            expect(onSchedule).toHaveBeenCalledWith("Nov 1, 1:30 AM", "2026-11-01T05:30:00.000Z");
+        });
     });
 });

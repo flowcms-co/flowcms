@@ -8,12 +8,15 @@ import { useAuth } from "@/components/providers/AuthProvider";
 import { confirm, notice } from "@/components/providers/ConfirmProvider";
 import { api, ApiError } from "@/lib/api";
 import { changeMessage, pagesWord, reloadSavedTemplates, useSavedTemplates, type SavedTemplate, type UsedOn } from "@/lib/elementTemplates";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { formatDateYear } from "@/lib/format";
 
 const fail = (title: string, e: unknown) => notice({ title, message: e instanceof ApiError ? e.message : "Try again." });
 const btn = "inline-flex h-8 items-center rounded-lg px-2.5 text-caption-2 font-semibold text-primary transition-colors hover:bg-lavender-mist disabled:opacity-50 dark:text-lilac dark:hover:bg-dark-3";
 
 /** Assets > Element templates: the workspace's saved templates that pages link to. */
 const SavedTemplates = () => {
+    const tz = useTimeZone();
     const { can } = useAuth();
     const canEdit = can("content.update");
     const canDelete = can("content.delete");
@@ -128,7 +131,7 @@ const SavedTemplates = () => {
                                 <td className="px-4 py-2 font-semibold text-black dark:text-white">{t.name}</td>
                                 <td className="px-4 py-2 text-grey">{elementTemplate(t.element)?.name ?? t.element}</td>
                                 <td className="px-4 py-2 text-black dark:text-white">{t.pages}</td>
-                                <td className="px-4 py-2 text-grey">{new Date(t.updatedAt).toLocaleDateString()}</td>
+                                <td className="px-4 py-2 text-grey">{formatDateYear(t.updatedAt, tz)}</td>
                                 <td className="whitespace-nowrap px-4 py-2 text-right">
                                     {canEdit && elementTemplate(t.element) && <button type="button" className={btn} onClick={() => setEditing(t)}>Edit</button>}
                                     {canEdit && <button type="button" className={btn} onClick={() => setDialog({ kind: "rename", t })}>Rename</button>}

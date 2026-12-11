@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import Card from "@/components/ui/Card";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { api } from "@/lib/api";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { formatDateTimeYear, formatDateYear } from "@/lib/format";
 
 type LicenseInfo = {
     valid: boolean;
@@ -51,6 +53,7 @@ const Plan = ({ info }: { info: LicenseInfo }) => {
 };
 
 const License = () => {
+    const tz = useTimeZone();
     const { can } = useAuth();
     const manage = can("security.manage");
     const [info, setInfo] = useState<LicenseInfo | null>(null);
@@ -119,7 +122,7 @@ const License = () => {
                         <Field label="Plan" value={PLAN_LABEL[info.plan] ?? info.plan} />
                         <Field label="Licensed to" value={info.customer ?? "—"} />
                         <Field label="Seats" value={info.seats ? String(info.seats) : "Unlimited"} />
-                        <Field label="Expires" value={info.expiresAt ? new Date(info.expiresAt).toLocaleDateString() : info.plan === "community" ? "—" : "Never"} />
+                        <Field label="Expires" value={info.expiresAt ? formatDateYear(info.expiresAt, tz) : info.plan === "community" ? "—" : "Never"} />
                     </dl>
                 )}
 

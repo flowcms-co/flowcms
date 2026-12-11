@@ -13,6 +13,9 @@ import { api } from "@/lib/api";
 import { fetchAllEntries } from "@/lib/entries";
 import { cn } from "@/lib/cn";
 import { ACCENT_CHIP_TEXT, accentChipStyle } from "@/lib/accentChip";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { zonedDayKey } from "@flowcms/shared/time";
+import { formatDate, formatTime } from "@/lib/format";
 
 /* ---------------- types + data mapping ---------------- */
 
@@ -40,6 +43,8 @@ type Row = {
     date?: string;
     group: GroupKey;
 };
+/** A queue row before its zone-dependent labels (time, date, group) are worked out. */
+type RawRow = Omit<Row, "time" | "date" | "group">;
 
 const STATUS_MAP: Record<string, StatusKey> = { DRAFT: "draft", SCHEDULED: "scheduled", APPROVED: "approved", IN_REVIEW: "review" };
 const STATUS_INDEX: Record<StatusKey, number> = { draft: 0, review: 1, approved: 2, scheduled: 3 };
@@ -82,26 +87,28 @@ const typeColor = (name: string): string => {
 const STATUS_COLOR: Record<StatusKey, string> = { draft: "#94A3B8", review: "#6C5CE7", approved: "#00B894", scheduled: "#3B82F6" };
 const STATUS_LABEL: Record<StatusKey, string> = { draft: "Draft", review: "In review", approved: "Approved", scheduled: "Scheduled" };
 
-const startOfDay = (d: Date) => {
-    const x = new Date(d);
-    x.setHours(0, 0, 0, 0);
-    return x;
+/** Whole days from today to the day of `d`, counted on the calendar of the workspace zone. */
+const daysFromToday = (d: Date, tz: string) => {
+    const wall = (at: Date) => {
+        const [y, m, day] = zonedDayKey(at, tz).split("-").map(Number);
+        return Date.UTC(y, m - 1, day);
+    };
+    return Math.round((wall(d) - wall(new Date())) / 86_400_000);
 };
-const daysFromToday = (d: Date) => Math.round((+startOfDay(d) - +startOfDay(new Date())) / 86_400_000);
-const fmtTime = (d: Date | null) => (d ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : undefined);
-const fmtDate = (d: Date | null) => (d ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "");
-const fmtWhen = (d: Date) => {
-    const diff = daysFromToday(d);
-    const t = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+const fmtTime = (d: Date | null, tz: string) => (d ? formatTime(d, tz) : undefined);
+const fmtDate = (d: Date | null, tz: string) => (d ? formatDate(d, tz) : "");
+const fmtWhen = (d: Date, tz: string) => {
+    const diff = daysFromToday(d, tz);
+    const t = formatTime(d, tz);
     if (diff === 0) return `Today at ${t}`;
     if (diff === 1) return `Tomorrow at ${t}`;
-    return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} at ${t}`;
+    return `${formatDate(d, tz)} at ${t}`;
 };
 
-const groupOf = (status: StatusKey, d: Date | null): GroupKey => {
+const groupOf = (status: StatusKey, d: Date | null, tz: string): GroupKey => {
     if (status === "review" || status === "approved") return "attention";
     if (status === "draft") return "attention";
-    return d && daysFromToday(d) <= 0 ? "ready" : "scheduled"; // scheduled & due → ready
+    return d && daysFromToday(d, tz) <= 0 ? "ready" : "scheduled"; // scheduled & due → ready
 };
 const GROUPS: { key: GroupKey; label: string }[] = [
     { key: "attention", label: "Needs attention" },
@@ -112,8 +119,9 @@ const GROUPS: { key: GroupKey; label: string }[] = [
 /* ---------------- page ---------------- */
 
 const QueuePage = () => {
+    const tz = useTimeZone();
     const reduce = useReducedMotion();
-    const [rows, setRows] = useState<Row[] | null>(null);
+    const [rows, setRows] = useState<RawRow[] | null>(null);
     const [busyId, setBusyId] = useState<string | null>(null);
     const [scheduleFor, setScheduleFor] = useState<string | null>(null);
 
@@ -126,7 +134,7 @@ const QueuePage = () => {
     const load = useCallback(async () => {
         try {
             const entries = await fetchAllEntries<ApiEntry>({ status: "DRAFT,IN_REVIEW,APPROVED,SCHEDULED" });
-            const mapped: Row[] = entries
+            const mapped: RawRow[] = entries
                 .filter((e) => STATUS_MAP[e.status])
                 .map((e) => {
                     const st = STATUS_MAP[e.status];
@@ -138,9 +146,6 @@ const QueuePage = () => {
                         type: e.contentType?.name ?? "Content",
                         author: e.author ?? { name: "Unassigned" },
                         dateObj,
-                        time: fmtTime(dateObj),
-                        date: fmtDate(dateObj),
-                        group: groupOf(st, dateObj),
                     };
                 });
             setRows(mapped);
@@ -180,7 +185,7 @@ const QueuePage = () => {
         }
     };
 
-    const all = useMemo(() => rows ?? [], [rows]);
+    const all = useMemo<Row[]>(() => (rows ?? []).map((r) => ({ ...r, time: fmtTime(r.dateObj, tz), date: fmtDate(r.dateObj, tz), group: groupOf(r.status, r.dateObj, tz) })), [rows, tz]);
     const types = useMemo(() => [...new Set(all.map((r) => r.type))].sort(), [all]);
     const authors = useMemo(() => [...new Set(all.map((r) => r.author.name))].sort(), [all]);
 
@@ -195,7 +200,7 @@ const QueuePage = () => {
 
     // Glance stats (over the unfiltered queue).
     const inDraft = all.filter((r) => r.status === "draft").length;
-    const thisWeek = all.filter((r) => r.status === "scheduled" && r.dateObj && daysFromToday(r.dateObj) >= 0 && daysFromToday(r.dateObj) < 7).length;
+    const thisWeek = all.filter((r) => r.status === "scheduled" && r.dateObj && daysFromToday(r.dateObj, tz) >= 0 && daysFromToday(r.dateObj, tz) < 7).length;
     const approvedReady = all.filter((r) => r.status === "approved").length;
     const inReview = all.filter((r) => r.status === "review").length;
     const next = all
@@ -234,7 +239,7 @@ const QueuePage = () => {
                         <div className="relative min-w-0 grow">
                             <div className="text-caption-2 font-medium text-white/80">Next publish</div>
                             <div className="truncate text-caption-1 font-semibold text-white">{next.title}</div>
-                            <div className="truncate text-caption-2 text-white/80">{fmtWhen(next.dateObj!)} · {next.author.name}</div>
+                            <div className="truncate text-caption-2 text-white/80">{fmtWhen(next.dateObj!, tz)} · {next.author.name}</div>
                         </div>
                         <Stroke d={PATHS.arrowRight} className="relative h-5 w-5 shrink-0 text-white transition-transform group-hover:translate-x-0.5" />
                     </Link>

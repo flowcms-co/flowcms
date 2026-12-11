@@ -7,6 +7,8 @@ import { actionLabel, type ActivityRow } from "@/lib/activity";
 import { useAuth } from "@/components/providers/AuthProvider";
 import ChangeList from "@/components/activity/ChangeList";
 import { AgentMark } from "@/components/ui/Avatar";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { formatDateTimeYear } from "@/lib/format";
 
 const PAGE = 30;
 
@@ -25,6 +27,7 @@ export const rowDetail = (r: ActivityRow): string | null => {
 
 /** One entry's activity, newest first: who did what, when, and the field diff. */
 const ActivityFeed = ({ entryId }: { entryId: string }) => {
+    const tz = useTimeZone();
     const { can } = useAuth();
     const [rows, setRows] = useState<ActivityRow[] | null>(null);
     const [total, setTotal] = useState(0);
@@ -59,7 +62,7 @@ const ActivityFeed = ({ entryId }: { entryId: string }) => {
                                     <AgentMark kind={r.actor?.kind} />
                                     <b className="font-semibold">{r.actor?.name ?? "System"}</b> {actionLabel(r.action).toLowerCase()}
                                 </span>
-                                <span className="shrink-0 text-[0.6875rem] text-grey" suppressHydrationWarning>{new Date(r.createdAt).toLocaleString()}</span>
+                                <span className="shrink-0 text-[0.6875rem] text-grey" suppressHydrationWarning>{formatDateTimeYear(r.createdAt, tz)}</span>
                             </div>
                             {(detail || r.ip) && (
                                 <div className="text-caption-2 text-grey">

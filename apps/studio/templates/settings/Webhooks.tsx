@@ -8,6 +8,7 @@ import Switch from "@/components/ui/Switch";
 import { api, ApiError } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { confirm, notice } from "@/components/providers/ConfirmProvider";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
 
 type Hook = { id: string; name: string; url: string; events: string[]; enabled: boolean; hasSecret: boolean; createdAt: string; deliveries: number };
 type Delivery = { id: string; event: string; statusCode: number | null; success: boolean; responseBody: string | null; attempt: number; createdAt: string };
@@ -66,6 +67,7 @@ const PreviewSecretCard = () => {
 };
 
 const Webhooks = () => {
+    const tz = useTimeZone();
     const [hooks, setHooks] = useState<Hook[]>([]);
     const [events, setEvents] = useState<string[]>(FALLBACK_EVENTS);
     const [loading, setLoading] = useState(true);
@@ -229,7 +231,7 @@ const Webhooks = () => {
                                                         {d.success ? "OK" : "FAIL"} {d.statusCode ?? "—"}
                                                     </span>
                                                     <span className="font-mono text-caption-2 text-black dark:text-white">{d.event}</span>
-                                                    <span className="text-caption-2 text-grey" suppressHydrationWarning>{formatDateTime(d.createdAt)}{d.attempt > 1 ? ` · retry #${d.attempt}` : ""}</span>
+                                                    <span className="text-caption-2 text-grey" suppressHydrationWarning>{formatDateTime(d.createdAt, tz)}{d.attempt > 1 ? ` · retry #${d.attempt}` : ""}</span>
                                                     {d.responseBody && <span className="min-w-0 grow truncate text-caption-2 text-grey">{d.responseBody}</span>}
                                                     <button type="button" onClick={() => resend(h.id, d.id)} className="btn-secondary h-8 px-3 text-caption-2 ml-auto">Resend</button>
                                                 </div>

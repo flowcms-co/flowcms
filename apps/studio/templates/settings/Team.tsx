@@ -13,6 +13,8 @@ import { useAuth } from "@/components/providers/AuthProvider";
 import { usePlan } from "@/components/providers/LicenseProvider";
 import { confirm, notice } from "@/components/providers/ConfirmProvider";
 import { ACCENT_CHIP_TEXT, accentChipStyle } from "@/lib/accentChip";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { formatDateTimeYear, formatDateYear } from "@/lib/format";
 
 // Community has no seat cap; once a team grows past this many members we show a
 // dismissible, non-blocking suggestion to consider Pro (for governance, not seats).
@@ -67,6 +69,7 @@ const emptyForm = (roleKey: string): FormState => ({
 
 /** Team / Users — list members, invite people, edit roles/titles, deactivate. */
 const Team = () => {
+    const tz = useTimeZone();
     const { user, can } = useAuth();
     const { plan } = usePlan();
     const canManage = can("users.manage");
@@ -338,7 +341,7 @@ const Team = () => {
                         </span>
                     </span>
                     <span className="hidden md:block text-caption-2 text-grey">
-                        {new Date(m.createdAt).toLocaleDateString()}
+                        {formatDateYear(m.createdAt, tz)}
                     </span>
                     <div className="flex items-center gap-1 justify-self-end">
                         {canManage && (

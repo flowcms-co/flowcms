@@ -1,5 +1,7 @@
 import { Injectable } from "@nestjs/common";
+import { zonedDayKey } from "@flowcms/shared";
 import { PrismaService } from "../prisma/prisma.service";
+import { workspaceZone } from "../common/workspace-day";
 
 type Bucket = { key: string; label: string; calls: number; tokens: number; costUsd: number };
 
@@ -24,6 +26,7 @@ export class UsageService {
             take: 20_000,
         });
 
+        const tz = await workspaceZone(this.prisma, workspaceId);
         const byProvider = new Map<string, Bucket>();
         const byFeature = new Map<string, Bucket>();
         const byUser = new Map<string, Bucket>();
@@ -48,7 +51,7 @@ export class UsageService {
             bump(byProvider, r.provider, r.provider, r.totalTokens, cost);
             bump(byFeature, r.feature, r.feature, r.totalTokens, cost);
             bump(byUser, r.userId ?? "system", r.userId ?? "system", r.totalTokens, cost);
-            const day = r.createdAt.toISOString().slice(0, 10);
+            const day = zonedDayKey(r.createdAt, tz); // the workspace's calendar day
             const d = byDay.get(day) ?? { calls: 0, tokens: 0 };
             d.calls += 1;
             d.tokens += r.totalTokens;

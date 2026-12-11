@@ -15,6 +15,7 @@ import {
 import { zonedClock, zonedDayStart, zonedWeekday } from "@flowcms/shared/time";
 import { useDashboard } from "@/lib/useDashboard";
 import { cn } from "@/lib/cn";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
 
 const dotColor: Record<string, string> = { done: "bg-success", active: "bg-primary", muted: "bg-grey-light" };
 const COLS = 7; // Mon–Sun
@@ -35,6 +36,7 @@ type CalEvent = TimelineEvent & { id?: string };
  * built from the content types present.
  */
 const ContentCalendarCard = () => {
+    const tz = useTimeZone();
     const [category, setCategory] = useState("all");
     const reduce = useReducedMotion();
     const { data: summary, loading, error } = useDashboard();
@@ -56,7 +58,7 @@ const ContentCalendarCard = () => {
 
     // Layout scaffolding (day-letter header, "All content" filter, month label)
     // is built from real data once loaded, or a neutral empty week while loading.
-    const monthLabel = built?.monthLabel ?? MONTHS[new Date().getMonth()];
+    const monthLabel = built?.monthLabel ?? MONTHS[zonedClock(new Date(), summary?.timezone ?? tz).month - 1];
     const weekHeader: WeekDay[] = built?.week ?? Array.from({ length: 7 }, (_, i) => ({ key: `d${i}`, label: DAY_LETTERS[i], dot: undefined, today: false }));
     const categories: CalendarCategory[] = built?.categories ?? [{ id: "all", label: "All content", icon: "grid", iconBg: "#EDE9FB", iconColor: "#6C5CE7" }];
     const hours: string[] = built?.hours ?? [];

@@ -11,6 +11,7 @@ import { formatDate } from "@/lib/format";
 import { confirm, notice } from "@/components/providers/ConfirmProvider";
 import { PERMISSIONS } from "@flowcms/shared/permissions";
 import { AgentMark } from "@/components/ui/Avatar";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
 
 type Token = {
     id: string;
@@ -114,6 +115,7 @@ const ScopePicker = ({ type, scopes, onChange }: { type: Token["type"]; scopes: 
 };
 
 const ApiKeys = () => {
+    const tz = useTimeZone();
     const displayBase = useDisplayBase();
     const [tokens, setTokens] = useState<Token[]>([]);
     const [loading, setLoading] = useState(true);
@@ -279,9 +281,9 @@ const ApiKeys = () => {
                                 )}
                             </div>
                             <div className="text-caption-2 text-grey text-right">
-                                <div suppressHydrationWarning>Created {formatDate(t.createdAt)}</div>
-                                <div>Last used {t.lastUsedAt ? formatDate(t.lastUsedAt) : "never"}</div>
-                                {t.expiresAt && <div suppressHydrationWarning>{new Date(t.expiresAt) < new Date() ? "Expired" : "Expires"} {formatDate(t.expiresAt)}</div>}
+                                <div suppressHydrationWarning>Created {formatDate(t.createdAt, tz)}</div>
+                                <div>Last used {t.lastUsedAt ? formatDate(t.lastUsedAt, tz) : "never"}</div>
+                                {t.expiresAt && <div suppressHydrationWarning>{new Date(t.expiresAt) < new Date() ? "Expired" : "Expires"} {formatDate(t.expiresAt, tz)}</div>}
                             </div>
                             {(t.type === "AGENT" || t.type === "ADMIN") && (
                                 <button type="button" onClick={() => editAccess(t)} className="btn-secondary h-9 px-3 text-caption-1">

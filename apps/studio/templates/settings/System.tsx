@@ -8,11 +8,14 @@ import TimeZoneSelect from "@/components/ui/TimeZoneSelect";
 import WhiteLabelCard from "@/templates/settings/WhiteLabelCard";
 import ApprovalsCard from "@/templates/settings/ApprovalsCard";
 import { api, ApiError } from "@/lib/api";
+import { announceTimeZone } from "@/components/providers/TimeZoneProvider";
 import { clearWorkspaceCache, type Workspace } from "@/lib/useWorkspace";
 import { confirm } from "@/components/providers/ConfirmProvider";
 import { useUpgrade } from "@/components/providers/UpgradeProvider";
 import { helpUrl, GUIDES } from "@/lib/help";
 import SafetyNetCard from "@/templates/settings/SafetyNetCard";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { formatDateTimeYear, formatTime } from "@/lib/format";
 
 /**
  * System — workspace identity, the frontend preview URL, data export, and the
@@ -81,6 +84,7 @@ const System = () => {
         try {
             const saved = await api<Workspace>("/workspace", { method: "PATCH", body: JSON.stringify({ name: name.trim(), previewUrl: previewUrl.trim(), siteUrl: siteUrl.trim(), timezone, seoCrawlRps: Math.min(10, Math.max(0.1, Number(crawlRps) || 1)), seoCrawlMaxRps: Math.min(10, Math.max(0.1, Number(crawlMaxRps) || 10)), seoRecheckDays: Math.min(365, Math.max(1, Math.round(Number(recheckDays)) || 14)), authorMode, ...(prefix !== null ? { seoFetchPrefix: prefix.trim() } : {}) }) });
             clearWorkspaceCache();
+            announceTimeZone(saved.timezone ?? timezone);
             setTimezoneInvalid(null);
             setPrefixMasked(saved.seoFetchPrefixMasked ?? null);
             setPrefix(null);
@@ -274,6 +278,7 @@ type PlatformUpdater = { platform: "railway" | "render" | null; configured: bool
 /** Self-host version, update availability, and the one-click upgrade (Super-Admin,
  *  compose self-host). The upgrade flow + its app-wide lock live in UpgradeProvider. */
 const UpdatesCard = () => {
+    const tz = useTimeZone();
     const [info, setInfo] = useState<(UpdatesInfo & { updaterAvailable?: boolean; platformUpdater?: PlatformUpdater | null }) | null>(null);
     const [checking, setChecking] = useState(false);
     const [secret, setSecret] = useState("");
@@ -457,7 +462,7 @@ const UpdatesCard = () => {
                         <Icon className={`h-4 w-4 fill-current ${checking ? "animate-spin" : ""}`} name="refresh" />
                         {checking ? "Checking…" : "Check for updates"}
                     </button>
-                    {info && <span className="text-caption-2 text-grey">Checked {new Date(info.checkedAt).toLocaleTimeString()}</span>}
+                    {info && <span className="text-caption-2 text-grey">Checked {formatTime(info.checkedAt, tz)}</span>}
                 </div>
             )}
         </Card>
@@ -471,6 +476,7 @@ const fmtBytes = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 102
 /** Full backups (database + media + secrets) via the updater sidecar. Hidden on
  *  deployments without the updater (managed PaaS / dev). */
 const BackupsCard = () => {
+    const tz = useTimeZone();
     const [available, setAvailable] = useState<boolean | null>(null);
     const [list, setList] = useState<BackupItem[]>([]);
     const [busy, setBusy] = useState(false);
@@ -508,7 +514,7 @@ const BackupsCard = () => {
         void refresh();
     };
     const restore = async (b: BackupItem) => {
-        const when = new Date(b.createdAt).toLocaleString();
+        const when = formatDateTimeYear(b.createdAt, tz);
         if (
             !(await confirm({
                 title: `Restore the backup from ${when}?`,
@@ -560,7 +566,7 @@ const BackupsCard = () => {
                     {list.map((b) => (
                         <li key={b.id} className="flex flex-wrap items-center gap-3 py-2.5">
                             <div className="min-w-0 grow">
-                                <div className="text-body-sm text-black dark:text-white">{new Date(b.createdAt).toLocaleString()}</div>
+                                <div className="text-body-sm text-black dark:text-white">{formatDateTimeYear(b.createdAt, tz)}</div>
                                 <div className="text-caption-2 text-grey">
                                     {fmtBytes(b.totalBytes)}
                                     {b.version ? ` · v${b.version}` : ""}

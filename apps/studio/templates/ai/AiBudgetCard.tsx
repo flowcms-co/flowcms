@@ -8,6 +8,8 @@ import { usePlan } from "@/components/providers/LicenseProvider";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { useTimeZone } from "@/components/providers/TimeZoneProvider";
+import { formatDate } from "@/lib/format";
 
 type BudgetStatus = {
     budgetUsd: number | null;
@@ -43,6 +45,7 @@ const AiBudgetCard = () => {
 };
 
 const BudgetMeter = () => {
+    const tz = useTimeZone();
     const { can } = useAuth();
     const editable = can("billing.manage");
     const [s, setS] = useState<BudgetStatus | null>(null);
@@ -80,7 +83,7 @@ const BudgetMeter = () => {
         }
     };
 
-    const resetLabel = s ? new Date(s.resetsAt).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
+    const resetLabel = s ? formatDate(s.resetsAt, tz) : "";
     const barColor = !s?.budgetUsd ? "#6a6a85" : s.overBudget ? "#e24b4a" : s.warn ? "#f5a623" : "#00b894";
     const pct = s ? Math.min(100, s.percent) : 0;
 
