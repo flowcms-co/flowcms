@@ -14,7 +14,7 @@ import { usePlan } from "@/components/providers/LicenseProvider";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { notice } from "@/components/providers/ConfirmProvider";
 import { api, ApiError, API_BASE } from "@/lib/api";
-import { ACTION_FILTERS, actionLabel, type ActivityRow } from "@/lib/activity";
+import { ACTION_FILTERS, actionText, type ActivityRow } from "@/lib/activity";
 import { cn } from "@/lib/cn";
 import { AgentMark } from "@/components/ui/Avatar";
 import { useTimeZone } from "@/components/providers/TimeZoneProvider";
@@ -170,7 +170,7 @@ const ActivityLog = () => {
                                             {r.actor?.role && <span className="block text-caption-2 text-grey">{r.actor.role}</span>}
                                         </td>
                                         <td className="py-2.5 pr-4 text-black dark:text-white">
-                                            {actionLabel(r.action)}
+                                            {actionText(r)}
                                             {changes.length > 0 && <span className="ml-1.5 text-caption-2 text-grey">({changes.length} field{changes.length === 1 ? "" : "s"})</span>}
                                             {detail && <span className="block text-caption-2 text-grey">{detail}</span>}
                                         </td>

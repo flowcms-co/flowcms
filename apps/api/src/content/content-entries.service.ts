@@ -51,7 +51,7 @@ const PUBLISH_STATES = new Set<string>(["APPROVED", "SCHEDULED", "PUBLISHED"]);
 const pathKeysTop = (path: string) => path.split(/[.[]/)[0];
 
 /** The events the Review tab's sign-off log shows. */
-const SIGNOFF_ACTIONS = ["content.submit", "content.approve", "content.request_changes", "content.schedule", "content.publish", "content.unpublish", "content.restore"] as const;
+const SIGNOFF_ACTIONS = ["content.submit", "content.approve", "content.request_changes", "content.schedule", "content.reschedule", "content.unschedule", "content.publish", "content.unpublish", "content.restore"] as const;
 
 /** Does this actor's permission/scope set grant publish? `undefined` = trusted
  *  internal caller (scheduler, review flow) → allowed. */
@@ -1254,6 +1254,8 @@ export class ContentEntriesService {
         if (dto.slug !== undefined) data.slug = dto.slug;
         if (dto.status !== undefined) data.status = dto.status;
         if (dto.scheduledAt !== undefined) data.scheduledAt = dto.scheduledAt ? scheduledAt! : null;
+        // Taken off its schedule (and not going live): the old time must not linger.
+        else if (existing.status === "SCHEDULED" && dto.status !== undefined && dto.status !== "SCHEDULED") data.scheduledAt = null;
 
         // Merged view of the data after this update (for validation).
         let merged = { ...((existing.data ?? {}) as Record<string, unknown>), ...incoming };
@@ -1317,8 +1319,13 @@ export class ContentEntriesService {
         }
         const versions = await this.snapshot(e.id, merged, targetStatus, actorId);
         const changes = dataChanged ? draftDiff(existing.data, merged) : [];
+        const rescheduled = targetStatus === "SCHEDULED" && existing.status === "SCHEDULED" && dto.scheduledAt !== undefined && e.scheduledAt?.getTime() !== existing.scheduledAt?.getTime();
         if (targetStatus !== existing.status) {
-            await this.logEvent(workspaceId, actorId, eventForStatusChange(existing.status, targetStatus), id, { changes, versions, metadata: { from: existing.status, to: targetStatus } });
+            // Who scheduled it and for when is the point of a schedule row; the person comes from the request.
+            const sched = targetStatus === "SCHEDULED" ? { scheduledAt: e.scheduledAt } : existing.status === "SCHEDULED" ? { wasScheduledAt: existing.scheduledAt } : {};
+            await this.logEvent(workspaceId, actorId, eventForStatusChange(existing.status, targetStatus), id, { changes, versions, metadata: { from: existing.status, to: targetStatus, ...sched } });
+        } else if (rescheduled) {
+            await this.logEvent(workspaceId, actorId, "content.reschedule", id, { changes, versions, metadata: { from: "SCHEDULED", to: "SCHEDULED", scheduledAt: e.scheduledAt, wasScheduledAt: existing.scheduledAt } });
         } else if (changes.length) await this.logEvent(workspaceId, actorId, "content.edit", id, { changes, versions });
         if (e.slug !== existing.slug) await this.logEvent(workspaceId, actorId, "content.slug_change", id, { changes: [{ path: "slug", before: existing.slug, after: e.slug, formattingOnly: false }], versions });
         const shaped = this.shape(e);

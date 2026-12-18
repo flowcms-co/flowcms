@@ -54,6 +54,8 @@ export const ACTION_LABEL: Record<string, string> = {
     "content.approve": "Approved",
     "content.request_changes": "Requested changes",
     "content.schedule": "Scheduled",
+    "content.reschedule": "Rescheduled",
+    "content.unschedule": "Unscheduled",
     "content.publish": "Published",
     "content.unpublish": "Unpublished",
     "content.archive": "Archived",
@@ -77,6 +79,22 @@ export const ACTION_LABEL: Record<string, string> = {
 
 export const actionLabel = (a: string) => ACTION_LABEL[a] ?? a;
 
+const when = (v: unknown) => {
+    const d = typeof v === "string" || typeof v === "number" ? new Date(v) : null;
+    return d && !Number.isNaN(d.getTime()) ? d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : null;
+};
+
+/** Readable one-line text for an activity row's action, with schedule details:
+ *  "Scheduled for Dec 20, 2026, 9:00 AM", "Published on schedule (scheduled by Alice)". */
+export function actionText(r: Pick<ActivityRow, "action" | "metadata">): string {
+    const m = (r.metadata ?? {}) as { scheduledAt?: unknown; onSchedule?: boolean; scheduledBy?: string | null };
+    const at = when(m.scheduledAt);
+    if (r.action === "content.schedule") return at ? `Scheduled for ${at}` : "Scheduled";
+    if (r.action === "content.reschedule") return at ? `Rescheduled for ${at}` : "Rescheduled";
+    if (r.action === "content.publish" && m.onSchedule) return m.scheduledBy ? `Published on schedule (scheduled by ${m.scheduledBy})` : "Published on schedule";
+    return actionLabel(r.action);
+}
+
 /** Action filter choices for the Activity page (prefixes end in "."). */
 export const ACTION_FILTERS: { value: string; label: string }[] = [
     { value: "", label: "All actions" },
@@ -84,6 +102,7 @@ export const ACTION_FILTERS: { value: string; label: string }[] = [
     { value: "content.edit", label: "Edits" },
     { value: "content.publish", label: "Publishes" },
     { value: "content.unpublish", label: "Unpublishes" },
+    { value: "content.schedule", label: "Schedules" },
     { value: "content.approve", label: "Approvals" },
     { value: "content.restore", label: "Restores" },
     { value: "content.slug_change", label: "Slug changes" },

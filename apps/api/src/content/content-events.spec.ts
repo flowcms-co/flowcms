@@ -14,4 +14,10 @@ describe("eventForStatusChange", () => {
         expect(eventForStatusChange("PUBLISHED", "DRAFT")).toBe("content.unpublish");
         expect(eventForStatusChange("IN_REVIEW", "DRAFT")).toBe("content.edit");
     });
+
+    it("a scheduled entry taken off its schedule is an unschedule", () => {
+        expect(eventForStatusChange("SCHEDULED", "DRAFT")).toBe("content.unschedule");
+        expect(eventForStatusChange("SCHEDULED", "APPROVED")).toBe("content.unschedule");
+        expect(eventForStatusChange("SCHEDULED", "PUBLISHED")).toBe("content.publish");
+    });
 });

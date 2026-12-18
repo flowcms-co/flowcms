@@ -1,3 +1,4 @@
+import { Prisma } from "@flowcms/db";
 import { Inject, Injectable, Logger, Optional, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
@@ -7,7 +8,7 @@ import { CONTENT_RULES_PORT, activeRules, type ContentRulesPort } from "./conten
 import { fieldsOf, validateEntryData, type ComponentMap } from "./entry-validation";
 
 const TICK_MS = 60_000; // check every minute
-const LOCK_MS = TICK_MS - 5_000; // lease shorter than the tick so the next tick can re-claim
+const LOCK_MS = TICK_MS / 2; // well under a tick, so the boot pass can never make the first interval tick skip
 
 /**
  * Auto-publish scheduler. Every minute (and once on boot) it flips any entry that
@@ -73,6 +74,82 @@ export class ContentSchedulerService implements OnModuleInit, OnModuleDestroy {
         }
     }
 
+    /** Publish one due entry. A live entry that was scheduled with pending edits goes live WITH
+     *  those edits (the draft is promoted), the same as Publish does. Returns false when the
+     *  rules sent it back to draft. */
+    private async publishOne(
+        e: {
+            id: string; slug: string | null; title: string | null; data: unknown; draftData: unknown; workspaceId: string;
+            scheduledAt: Date | null; publishedAt: Date | null; firstPublishedAt: Date | null; contentType: { apiId: string; schema: unknown };
+        },
+        now: Date,
+    ): Promise<boolean> {
+        const hasDraft = e.draftData != null;
+        const live = (hasDraft ? e.draftData : e.data) ?? {};
+        // The formatting rules are checked again at the moment of going live: a rule
+        // switched to "block", or an edit, since it was scheduled must not slip through.
+        if ((await activeRules(this.contentRules, e.contentType.schema)) && !(await this.passesRules({ ...e, data: live }))) return false;
+        const at = e.scheduledAt ?? now;
+        // The schedule has happened: clear it, so the entry stops reading as
+        // "scheduled" forever. The first publish date is kept across re-publishes.
+        await this.prisma.contentEntry.update({
+            where: { id: e.id },
+            data: {
+                status: "PUBLISHED",
+                publishedAt: at,
+                firstPublishedAt: e.firstPublishedAt ?? e.publishedAt ?? at,
+                scheduledAt: null,
+                ...(hasDraft ? { data: e.draftData as object, draftData: Prisma.DbNull, draftApproved: false } : {}),
+            },
+        });
+        // Who set the schedule: the latest schedule row for this entry in the activity log.
+        const scheduler = await Promise.resolve()
+            .then(() =>
+                this.prisma.auditLog.findFirst({
+                    where: { workspaceId: e.workspaceId, resourceId: e.id, action: { in: ["content.schedule", "content.reschedule"] } },
+                    orderBy: { createdAt: "desc" },
+                    select: { actorName: true, userId: true },
+                }),
+            )
+            .catch(() => null);
+        // A version for what went live, and the activity row: published by the
+        // scheduler, not by a person.
+        const last = await this.prisma.contentVersion.findFirst({ where: { entryId: e.id }, orderBy: { versionNumber: "desc" }, select: { versionNumber: true } });
+        const versionAfter = (last?.versionNumber ?? 0) + 1;
+        await this.prisma.contentVersion
+            .create({ data: { entryId: e.id, data: live as object, status: "PUBLISHED", versionNumber: versionAfter, actorName: "Scheduled publish", label: "published", note: "scheduled publish" } })
+            .catch(() => undefined);
+        await this.prisma.auditLog
+            .create({
+                data: {
+                    workspaceId: e.workspaceId,
+                    userId: null,
+                    actorName: "Scheduled publish",
+                    action: "content.publish",
+                    resource: "ContentEntry",
+                    resourceId: e.id,
+                    entryType: e.contentType.apiId,
+                    title: e.title,
+                    slug: e.slug,
+                    versionBefore: last?.versionNumber ?? null,
+                    versionAfter,
+                    metadata: {
+                        from: "SCHEDULED",
+                        to: "PUBLISHED",
+                        scheduledAt: e.scheduledAt,
+                        onSchedule: true,
+                        scheduledBy: scheduler?.actorName ?? null,
+                        scheduledById: scheduler?.userId ?? null,
+                        ...(hasDraft ? { draftPublished: true } : {}),
+                    },
+                },
+            })
+            .catch(() => undefined);
+        void this.cache.delByPrefix(`dash:${e.workspaceId}:`);
+        void this.webhooks.dispatch(e.workspaceId, "content.published", { id: e.id, slug: e.slug, type: e.contentType.apiId, status: "PUBLISHED", publishedAt: at });
+        return true;
+    }
+
     /** Publish all entries whose scheduled time has arrived. Returns the count. */
     async publishDue(): Promise<number> {
         if (this.running) return 0;
@@ -84,56 +161,18 @@ export class ContentSchedulerService implements OnModuleInit, OnModuleDestroy {
             const now = new Date();
             const due = await this.prisma.contentEntry.findMany({
                 where: { status: "SCHEDULED", scheduledAt: { not: null, lte: now } },
-                select: { id: true, slug: true, title: true, data: true, workspaceId: true, scheduledAt: true, publishedAt: true, firstPublishedAt: true, contentType: { select: { apiId: true, schema: true } } },
+                select: { id: true, slug: true, title: true, data: true, draftData: true, workspaceId: true, scheduledAt: true, publishedAt: true, firstPublishedAt: true, contentType: { select: { apiId: true, schema: true } } },
             });
             if (due.length === 0) return 0;
             let published = 0;
             await Promise.all(
                 due.map(async (e) => {
-                    // The formatting rules are checked again at the moment of going live: a rule
-                    // switched to "block", or an edit, since it was scheduled must not slip through.
-                    if ((await activeRules(this.contentRules, e.contentType.schema)) && !(await this.passesRules(e))) return;
-                    published++;
-                    const at = e.scheduledAt ?? now;
-                    // The schedule has happened: clear it, so the entry stops reading as
-                    // "scheduled" forever. The first publish date is kept across re-publishes.
-                    await this.prisma.contentEntry.update({
-                        where: { id: e.id },
-                        data: { status: "PUBLISHED", publishedAt: at, firstPublishedAt: e.firstPublishedAt ?? e.publishedAt ?? at, scheduledAt: null },
-                    });
-                    // A version for what went live, and the activity row: published by the
-                    // scheduler, not by a person.
-                    const last = await this.prisma.contentVersion.findFirst({ where: { entryId: e.id }, orderBy: { versionNumber: "desc" }, select: { versionNumber: true } });
-                    const versionAfter = (last?.versionNumber ?? 0) + 1;
-                    await this.prisma.contentVersion
-                        .create({ data: { entryId: e.id, data: (e.data ?? {}) as object, status: "PUBLISHED", versionNumber: versionAfter, actorName: "Scheduled publish", label: "published", note: "scheduled publish" } })
-                        .catch(() => undefined);
-                    await this.prisma.auditLog
-                        .create({
-                            data: {
-                                workspaceId: e.workspaceId,
-                                userId: null,
-                                actorName: "Scheduled publish",
-                                action: "content.publish",
-                                resource: "ContentEntry",
-                                resourceId: e.id,
-                                entryType: e.contentType.apiId,
-                                title: e.title,
-                                slug: e.slug,
-                                versionBefore: last?.versionNumber ?? null,
-                                versionAfter,
-                                metadata: { from: "SCHEDULED", to: "PUBLISHED", scheduledAt: e.scheduledAt },
-                            },
-                        })
-                        .catch(() => undefined);
-                    void this.cache.delByPrefix(`dash:${e.workspaceId}:`);
-                    void this.webhooks.dispatch(e.workspaceId, "content.published", {
-                        id: e.id,
-                        slug: e.slug,
-                        type: e.contentType.apiId,
-                        status: "PUBLISHED",
-                        publishedAt: e.scheduledAt ?? now,
-                    });
+                    try {
+                        if (await this.publishOne(e, now)) published++;
+                    } catch (err) {
+                        // One bad entry must not stop the rest; it is retried on the next tick.
+                        this.logger.error(`Scheduled entry ${e.id} could not be published`, err as Error);
+                    }
                 }),
             );
             if (published) this.logger.log(`Auto-published ${published} scheduled ${published === 1 ? "entry" : "entries"}.`);
