@@ -24,14 +24,16 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("sched", () => {
     });
     afterAll(async () => { await prisma.workspace.delete({ where: { id: ws } }).catch(() => {}); await prisma.user.deleteMany({ where: { id: A.id } }).catch(() => {}); await prisma.$disconnect(); });
     const log = (id: string) => prisma.auditLog.findMany({ where: { workspaceId: ws, resourceId: id }, orderBy: { createdAt: "asc" } });
-    const past = () => new Date(Date.now() - 60_000).toISOString();
 
     it("a scheduled entry goes live on time and the activity names who scheduled it", async () => {
         const c = await as(() => entries.create(ws, A.id, { contentTypeId: typeId, title: "T1", slug: "t1", data: {} } as never));
         const when = new Date(Date.now() + 3_600_000).toISOString();
         await as(() => entries.update(ws, c.id, { status: "SCHEDULED", scheduledAt: when } as never, A.id, undefined, ALL));
-        const later = new Date(Date.now() - 60_000).toISOString();
+        const later = new Date(Date.now() + 7_200_000).toISOString();
         await as(() => entries.update(ws, c.id, { status: "SCHEDULED", scheduledAt: later } as never, A.id, undefined, ALL));
+        // The time arrives: the API refuses past times, so move the stored time into the past.
+        const due = new Date(Date.now() - 60_000);
+        await prisma.contentEntry.update({ where: { id: c.id }, data: { scheduledAt: due } });
         expect(await sched.publishDue()).toBeGreaterThanOrEqual(1);
         const e = await prisma.contentEntry.findUniqueOrThrow({ where: { id: c.id } });
         expect(e).toMatchObject({ status: "PUBLISHED", scheduledAt: null });
@@ -45,7 +47,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("sched", () => {
         expect(re.metadata).toMatchObject({ scheduledAt: later, wasScheduledAt: when });
         const pub = rows.find((r) => r.action === "content.publish")!;
         expect(pub).toMatchObject({ actorName: "Scheduled publish", userId: null });
-        expect(pub.metadata).toMatchObject({ onSchedule: true, scheduledBy: "Alice Editor", scheduledById: A.id, scheduledAt: later });
+        expect(pub.metadata).toMatchObject({ onSchedule: true, scheduledBy: "Alice Editor", scheduledById: A.id, scheduledAt: due.toISOString() });
     });
 
     it("unscheduling is logged with the person and clears the time", async () => {
@@ -61,7 +63,8 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("sched", () => {
         const c = await as(() => entries.create(ws, A.id, { contentTypeId: typeId, title: "T2", slug: "t2", data: { a: 1 } } as never));
         await as(() => entries.publish(ws, c.id, A.id, ALL));
         await as(() => entries.update(ws, c.id, { data: { a: 2 } } as never, A.id, undefined, ALL));
-        await as(() => entries.update(ws, c.id, { status: "SCHEDULED", scheduledAt: past() } as never, A.id, undefined, ALL));
+        await as(() => entries.update(ws, c.id, { status: "SCHEDULED", scheduledAt: new Date(Date.now() + 3_600_000).toISOString() } as never, A.id, undefined, ALL));
+        await prisma.contentEntry.update({ where: { id: c.id }, data: { scheduledAt: new Date(Date.now() - 60_000) } });
         await sched.publishDue();
         const e = await prisma.contentEntry.findUniqueOrThrow({ where: { id: c.id } });
         expect(e.status).toBe("PUBLISHED");
