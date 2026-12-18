@@ -40,6 +40,7 @@ const SORTS: Record<string, Prisma.Sql> = {
     seoScore: num("seoScore"),
     views: num("views"),
     updated: Prisma.sql`e."updatedAt"`,
+    published: Prisma.sql`e."publishedAt"`,
     date: WHEN,
 };
 

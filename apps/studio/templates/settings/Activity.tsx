@@ -170,7 +170,7 @@ const ActivityLog = () => {
                                             {r.actor?.role && <span className="block text-caption-2 text-grey">{r.actor.role}</span>}
                                         </td>
                                         <td className="py-2.5 pr-4 text-black dark:text-white">
-                                            {actionText(r)}
+                                            {actionText(r, tz)}
                                             {changes.length > 0 && <span className="ml-1.5 text-caption-2 text-grey">({changes.length} field{changes.length === 1 ? "" : "s"})</span>}
                                             {detail && <span className="block text-caption-2 text-grey">{detail}</span>}
                                         </td>

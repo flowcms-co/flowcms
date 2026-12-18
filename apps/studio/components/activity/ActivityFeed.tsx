@@ -60,7 +60,7 @@ const ActivityFeed = ({ entryId }: { entryId: string }) => {
                             <div className="flex items-baseline justify-between gap-2">
                                 <span className="text-body-sm text-black dark:text-white">
                                     <AgentMark kind={r.actor?.kind} />
-                                    {(r.metadata as { onSchedule?: boolean } | null)?.onSchedule ? <b className="font-semibold">{actionText(r)}</b> : <><b className="font-semibold">{r.actor?.name ?? "System"}</b> {actionText(r).replace(/^./, (c) => c.toLowerCase())}</>}
+                                    {(r.metadata as { onSchedule?: boolean } | null)?.onSchedule ? <b className="font-semibold">{actionText(r, tz)}</b> : <><b className="font-semibold">{r.actor?.name ?? "System"}</b> {actionText(r, tz).replace(/^./, (c) => c.toLowerCase())}</>}
                                 </span>
                                 <span className="shrink-0 text-[0.6875rem] text-grey" suppressHydrationWarning>{formatDateTimeYear(r.createdAt, tz)}</span>
                             </div>

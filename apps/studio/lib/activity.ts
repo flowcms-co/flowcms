@@ -1,4 +1,5 @@
 /** Shared vocabulary for the activity log, version history and diffs. */
+import { formatDateTimeYear } from "@/lib/format";
 
 export type FieldChange = { path: string; before: unknown; after: unknown; formattingOnly?: boolean };
 
@@ -79,16 +80,16 @@ export const ACTION_LABEL: Record<string, string> = {
 
 export const actionLabel = (a: string) => ACTION_LABEL[a] ?? a;
 
-const when = (v: unknown) => {
+const when = (v: unknown, tz: string) => {
     const d = typeof v === "string" || typeof v === "number" ? new Date(v) : null;
-    return d && !Number.isNaN(d.getTime()) ? d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : null;
+    return d && !Number.isNaN(d.getTime()) ? formatDateTimeYear(d, tz) : null;
 };
 
 /** Readable one-line text for an activity row's action, with schedule details:
  *  "Scheduled for Dec 20, 2026, 9:00 AM", "Published on schedule (scheduled by Alice)". */
-export function actionText(r: Pick<ActivityRow, "action" | "metadata">): string {
+export function actionText(r: Pick<ActivityRow, "action" | "metadata">, tz: string): string {
     const m = (r.metadata ?? {}) as { scheduledAt?: unknown; onSchedule?: boolean; scheduledBy?: string | null };
-    const at = when(m.scheduledAt);
+    const at = when(m.scheduledAt, tz);
     if (r.action === "content.schedule") return at ? `Scheduled for ${at}` : "Scheduled";
     if (r.action === "content.reschedule") return at ? `Rescheduled for ${at}` : "Rescheduled";
     if (r.action === "content.publish" && m.onSchedule) return m.scheduledBy ? `Published on schedule (scheduled by ${m.scheduledBy})` : "Published on schedule";

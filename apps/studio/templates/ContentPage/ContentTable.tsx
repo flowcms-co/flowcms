@@ -52,6 +52,7 @@ type EntryRow = {
     locale: string;
     seoScore: number | null;
     updatedAt: string;
+    publishedAt: string | null;
     scheduledAt?: string | null;
     views: number;
 };
@@ -71,6 +72,7 @@ type ApiEntry = {
         kind?: string;
     } | null;
     updatedAt: string;
+    publishedAt?: string | null;
     scheduledAt?: string | null;
     data: Record<string, unknown> | null;
 };
@@ -95,6 +97,7 @@ const mapEntry = (e: ApiEntry): EntryRow => ({
     locale: e.locale ?? "en",
     seoScore: typeof e.data?.seoScore === "number" ? (e.data.seoScore as number) : null,
     updatedAt: e.updatedAt,
+    publishedAt: e.publishedAt ?? null,
     scheduledAt: e.scheduledAt,
     views: typeof e.data?.views === "number" ? (e.data.views as number) : 0,
 });
@@ -106,7 +109,7 @@ const STATUS_PARAMS: readonly string[] = ["live", "scheduled", "review", "draft"
 const statusFromParam = (s: string | null): Filters["status"] =>
     s && STATUS_PARAMS.includes(s) ? (s as Filters["status"]) : "all";
 
-const SORT_KEYS: SortKey[] = ["title", "seoScore", "updated", "views"];
+const SORT_KEYS: SortKey[] = ["title", "seoScore", "updated", "published", "views"];
 
 /* ─── inline icon strip (lucide-style stroke paths) ─────── */
 
@@ -510,13 +513,14 @@ const ContentTable = ({ lockedTypeId }: { lockedTypeId?: string } = {}) => {
             {/* Table */}
             <Card className="!p-0 overflow-hidden">
                 {/* Header */}
-                <div className="hidden md:grid grid-cols-[auto_2.2fr_1fr_1.1fr_0.7fr_1fr_2rem] items-center gap-4 px-5 py-3 border-b border-grey-light text-caption-2 text-grey dark:border-grey-light/10">
+                <div className="hidden md:grid grid-cols-[auto_2.2fr_1fr_1.1fr_0.7fr_1fr_1fr_2rem] items-center gap-4 px-5 py-3 border-b border-grey-light text-caption-2 text-grey dark:border-grey-light/10">
                     <Checkbox checked={allSelected} indeterminate={!allSelected && someSelected} onChange={toggleAll} aria-label={`Select all ${total.toLocaleString()}`} />
                     <SortHeader label="Title" active={sort.key === "title"} dir={sort.dir} onClick={() => setSortKey("title")} />
                     <span>Status</span>
                     <span>Author</span>
                     <SortHeader label="SEO" active={sort.key === "seoScore"} dir={sort.dir} onClick={() => setSortKey("seoScore")} />
                     <SortHeader label="Updated" active={sort.key === "updated"} dir={sort.dir} onClick={() => setSortKey("updated")} />
+                    <SortHeader label="Published" active={sort.key === "published"} dir={sort.dir} onClick={() => setSortKey("published")} />
                     <span className="sr-only">Actions</span>
                 </div>
 
@@ -624,7 +628,7 @@ const SortHeader = ({ label, active, dir, onClick }: { label: string; active: bo
 /* ─── skeleton row ───────────────────────────────────────── */
 
 const SkeletonRow = () => (
-    <div className="grid grid-cols-[auto_1fr_2rem] md:grid-cols-[auto_2.2fr_1fr_1.1fr_0.7fr_1fr_2rem] items-center gap-4 px-5 py-5 border-b border-grey-light last:border-b-0 dark:border-grey-light/10">
+    <div className="grid grid-cols-[auto_1fr_2rem] md:grid-cols-[auto_2.2fr_1fr_1.1fr_0.7fr_1fr_1fr_2rem] items-center gap-4 px-5 py-5 border-b border-grey-light last:border-b-0 dark:border-grey-light/10">
         <div className="h-4 w-4 rounded bg-grey-light dark:bg-dark-3" />
         <div className="min-w-0">
             <div className="h-4 w-2/3 rounded bg-grey-light dark:bg-dark-3" />
@@ -639,6 +643,10 @@ const SkeletonRow = () => (
             <div className="h-2.5 w-16 rounded bg-grey-light/70 dark:bg-dark-3/70" />
         </div>
         <div className="hidden md:block"><div className="h-6 w-9 rounded-md bg-grey-light dark:bg-dark-3" /></div>
+        <div className="hidden md:block">
+            <div className="h-3 w-20 rounded bg-grey-light dark:bg-dark-3" />
+            <div className="mt-1.5 h-2.5 w-12 rounded bg-grey-light/70 dark:bg-dark-3/70" />
+        </div>
         <div className="hidden md:block">
             <div className="h-3 w-20 rounded bg-grey-light dark:bg-dark-3" />
             <div className="mt-1.5 h-2.5 w-12 rounded bg-grey-light/70 dark:bg-dark-3/70" />
@@ -675,7 +683,7 @@ const Row = ({
     return (
         <div
             className={cn(
-                "grid grid-cols-[auto_1fr_2rem] md:grid-cols-[auto_2.2fr_1fr_1.1fr_0.7fr_1fr_2rem] items-center gap-4 px-5 py-5 border-b border-grey-light transition-colors last:border-b-0 dark:border-grey-light/10",
+                "grid grid-cols-[auto_1fr_2rem] md:grid-cols-[auto_2.2fr_1fr_1.1fr_0.7fr_1fr_1fr_2rem] items-center gap-4 px-5 py-5 border-b border-grey-light transition-colors last:border-b-0 dark:border-grey-light/10",
                 selected ? "bg-lavender-mist/70 dark:bg-dark-3/60" : "hover:bg-lavender-mist/40 dark:hover:bg-dark-3/40",
             )}
         >
@@ -721,6 +729,24 @@ const Row = ({
             <div className="hidden md:block" suppressHydrationWarning>
                 <span className="block text-body-sm text-black dark:text-white">{formatDate(row.updatedAt, tz)}</span>
                 <span className="block text-caption-2 text-grey">{formatTime(row.updatedAt, tz)}</span>
+            </div>
+
+            {/* Published (or scheduled) */}
+            <div className="hidden md:block" suppressHydrationWarning>
+                {row.publishedAt ? (
+                    <>
+                        <span className="block text-body-sm text-black dark:text-white">{formatDate(row.publishedAt, tz)}</span>
+                        <span className="block text-caption-2 text-grey">{formatTime(row.publishedAt, tz)}</span>
+                    </>
+                ) : row.status === "scheduled" && row.scheduledAt ? (
+                    <>
+                        <span className="block text-caption-2 font-semibold uppercase text-grey">Scheduled</span>
+                        <span className="block text-body-sm text-grey">{formatDate(row.scheduledAt, tz)}</span>
+                        <span className="block text-caption-2 text-grey">{formatTime(row.scheduledAt, tz)}</span>
+                    </>
+                ) : (
+                    <span className="block text-body-sm text-grey">Not published</span>
+                )}
             </div>
 
             {/* Row actions */}

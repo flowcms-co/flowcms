@@ -8,7 +8,7 @@ import { cn } from "@/lib/cn";
 
 type ContentItemStatus = Exclude<PillStatus, "approved">;
 
-export type SortKey = "title" | "seoScore" | "updated" | "views";
+export type SortKey = "title" | "seoScore" | "updated" | "published" | "views";
 export type SortDir = "asc" | "desc";
 
 export type Filters = {
@@ -29,6 +29,7 @@ const STATUS_META: Record<ContentItemStatus, { label: string; color: string }> =
 
 const SORT_OPTIONS: SelectOption[] = [
     { value: "updated", label: "Updated" },
+    { value: "published", label: "Published" },
     { value: "title", label: "Title" },
     { value: "seoScore", label: "SEO score" },
     { value: "views", label: "Views" },
