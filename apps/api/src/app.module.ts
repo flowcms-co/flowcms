@@ -92,6 +92,7 @@ try {
         AiModule,
         UsageModule,
         AnalyticsModule,
+        // Keep before ContentModule: its /agent/seo routes must be matched before /agent/:type/:id.
         SeoModule,
         SeoAuditModule,
         KnowledgeModule,

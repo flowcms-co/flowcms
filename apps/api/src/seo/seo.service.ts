@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, Logger } from "@nestjs/common";
 import { IntegrationType } from "@flowcms/db";
 import { decryptSecret, encryptSecret } from "@flowcms/shared";
 import { PrismaService } from "../prisma/prisma.service";
@@ -6,7 +6,7 @@ import { AiService } from "../ai/ai.service";
 import { KnowledgeService, SEO_LEARN_START, SEO_LEARN_END } from "../knowledge/knowledge.service";
 import { FetchSession, safeFetch } from "../common/ssrf";
 import { CacheService } from "../cache/cache.service";
-import { ContentEntriesService } from "../content/content-entries.service";
+import { ContentEntriesService, NOT_PUBLISHED_MESSAGE } from "../content/content-entries.service";
 import { buildOverview, inWindow, lastDay, type Snap } from "../analytics/analytics-math";
 import { SitePagesService, absoluteUrl } from "./site-pages.service";
 import { sitemapLastmods, crawlSeeds, mapLimit, parsePsi, pctChange, psiReason, psiUrl, singleFlight, sitemapLocs, speedScore, type PsiResult } from "./seo-math";
@@ -208,20 +208,25 @@ export class SeoService {
      * so a page gets one draft version, not one per link. Only the changed top-level fields are written, and a
      * published page's live `data` is never touched (the update lands in `draftData`).
      * A link whose phrase is gone is reported in `failed` and the rest still apply; none found is an error.
+     * A save made to the page between this read and the write answers 409. `publishedOnly` (API tokens)
+     * also answers 409 for any other status, since update() would edit such a page in place.
      */
     async applyInternalLinks(
         workspaceId: string,
-        userId: string,
+        userId: string | undefined,
         dto: { sourceId: string; links: { targetId: string; anchor: string }[] },
         actor?: { role?: RoleRules; permissions?: string[] },
+        opts?: { publishedOnly?: boolean },
     ) {
         const ids = [...new Set(dto.links.map((l) => l.targetId))];
         const [src, targets, siteUrl] = await Promise.all([
-            this.prisma.contentEntry.findFirst({ where: { id: dto.sourceId, workspaceId }, select: { data: true, draftData: true } }),
+            this.prisma.contentEntry.findFirst({ where: { id: dto.sourceId, workspaceId }, select: { data: true, draftData: true, status: true, updatedAt: true } }),
             this.sitePages.pages(workspaceId, ids),
             this.sitePages.siteUrl(workspaceId),
         ]);
         if (!src) throw new BadRequestException("Source page not found.");
+        // Here too: with every link already in place nothing is saved, so update() would not get to check.
+        if (opts?.publishedOnly && src.status !== "PUBLISHED") throw new ConflictException(NOT_PUBLISHED_MESSAGE);
         const working = ((src.draftData ?? src.data) ?? {}) as Record<string, unknown>;
         let host: string | null = null;
         try { host = siteUrl ? new URL(siteUrl).host : null; } catch { /* no site URL */ }
@@ -244,7 +249,7 @@ export class SeoService {
         if (!r.applied.length && !alreadyLinked.length) throw new BadRequestException("Couldn't find that phrase to link (the content may have changed).");
         if (r.applied.length) {
             // update() shallow-merges top-level keys, so each whole changed field goes in, in one save.
-            await this.entries.update(workspaceId, dto.sourceId, { data: r.changes }, userId, actor?.role, actor?.permissions);
+            await this.entries.update(workspaceId, dto.sourceId, { data: r.changes }, userId, actor?.role, actor?.permissions, { updatedAt: src.updatedAt, publishedOnly: opts?.publishedOnly });
             await this.invalidateLinks(workspaceId);
         }
         return {
@@ -256,8 +261,8 @@ export class SeoService {
         };
     }
 
-    async applyInternalLink(workspaceId: string, userId: string, dto: { sourceId: string; targetId: string; anchor: string }, actor?: { role?: RoleRules; permissions?: string[] }) {
-        const r = await this.applyInternalLinks(workspaceId, userId, { sourceId: dto.sourceId, links: [dto] }, actor);
+    async applyInternalLink(workspaceId: string, userId: string | undefined, dto: { sourceId: string; targetId: string; anchor: string }, actor?: { role?: RoleRules; permissions?: string[] }, opts?: { publishedOnly?: boolean }) {
+        const r = await this.applyInternalLinks(workspaceId, userId, { sourceId: dto.sourceId, links: [dto] }, actor, opts);
         return { ok: true, url: r.urls[0], alreadyLinked: r.alreadyLinked.length > 0 };
     }
 

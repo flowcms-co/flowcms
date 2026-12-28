@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import { ContentEntry, ContentStatus, Prisma, ReviewDecision } from "@flowcms/db";
 import { PERMISSIONS, sameContent, slugify } from "@flowcms/shared";
 import { PrismaService } from "../prisma/prisma.service";
@@ -57,6 +57,9 @@ const SIGNOFF_ACTIONS = ["content.submit", "content.approve", "content.request_c
  *  internal caller (scheduler, review flow) → allowed. */
 const grantsPublish = (perms?: string[]): boolean =>
     !perms || perms.includes("*") || perms.includes(PERMISSIONS.CONTENT_PUBLISH);
+
+export type EntryGuard = { updatedAt?: Date; publishedOnly?: boolean };
+export const NOT_PUBLISHED_MESSAGE = "Only a published page can be changed this way.";
 
 @Injectable()
 export class ContentEntriesService {
@@ -1124,8 +1127,10 @@ export class ContentEntriesService {
 
     /** Read-merge-write of one entry runs under a per-entry advisory lock, so two
      *  parallel PATCHes of different keys both survive.
-     *  ponytail: a lock holder uses two pool connections, so lockedWrites caps holders at about half the pool. */
-    async update(workspaceId: string, id: string, dto: UpdateEntryDto, actorId?: string, role?: RoleRules, actorPermissions?: string[]) {
+     *  ponytail: a lock holder uses two pool connections, so lockedWrites caps holders at about half the pool.
+     *  `guard` is for a caller that read the entry first and writes whole fields back: checked under the lock,
+     *  so a save made in between is not overwritten. */
+    async update(workspaceId: string, id: string, dto: UpdateEntryDto, actorId?: string, role?: RoleRules, actorPermissions?: string[], guard?: EntryGuard) {
         // Work that may update other entries (reverse relations) runs after the lock is released,
         // so it can never wait on a second entry's lock while holding this one.
         const after: (() => Promise<void>)[] = [];
@@ -1133,7 +1138,7 @@ export class ContentEntriesService {
             this.prisma.$transaction(
                 async (tx) => {
                     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"entry:" + id}))`;
-                    return this.updateLocked(tx, after, workspaceId, id, dto, actorId, role, actorPermissions);
+                    return this.updateLocked(tx, after, workspaceId, id, dto, actorId, role, actorPermissions, guard);
                 },
                 { timeout: 60_000, maxWait: 10_000 },
             ),
@@ -1142,12 +1147,14 @@ export class ContentEntriesService {
         return out;
     }
 
-    private async updateLocked(tx: Prisma.TransactionClient, after: (() => Promise<void>)[], workspaceId: string, id: string, dto: UpdateEntryDto, actorId?: string, role?: RoleRules, actorPermissions?: string[]) {
+    private async updateLocked(tx: Prisma.TransactionClient, after: (() => Promise<void>)[], workspaceId: string, id: string, dto: UpdateEntryDto, actorId?: string, role?: RoleRules, actorPermissions?: string[], guard?: EntryGuard) {
         const existing = await this.prisma.contentEntry.findFirst({
             where: { id, workspaceId },
             include: { contentType: { select: { schema: true } } },
         });
         if (!existing) throw new NotFoundException("Entry not found.");
+        if (guard?.publishedOnly && existing.status !== "PUBLISHED") throw new ConflictException(NOT_PUBLISHED_MESSAGE);
+        if (guard?.updatedAt && existing.updatedAt.getTime() !== guard.updatedAt.getTime()) throw new ConflictException("This page changed while it was being saved. Try again.");
 
         // One slug per page: a changed slug must be free within this type + locale.
         // A patterned type ignores a typed slug: its slug is derived from the content.

@@ -48,7 +48,7 @@ describe("applied links come off the list (finding 1)", () => {
     it("passes the caller's role and permissions to the entry update (finding 11)", async () => {
         const { seo, entries } = site();
         await seo.applyInternalLinks("w", "u", { sourceId: "a", links: [{ targetId: "b", anchor: "gutter cleaning services" }] }, { role: { lockSeoMeta: true }, permissions: ["content.update"] });
-        expect(entries.update.mock.calls[0].slice(4)).toEqual([{ lockSeoMeta: true }, ["content.update"]]);
+        expect(entries.update.mock.calls[0].slice(4, 6)).toEqual([{ lockSeoMeta: true }, ["content.update"]]);
     });
 
     it("the finder result is cached and a dismiss drops the cache (finding 3)", async () => {
