@@ -43,6 +43,7 @@ A token with no scope list, or with `*`, has both scopes. Limits are counted per
 
 - Only a **published** page can be changed. Any other status answers 409 and nothing is written.
 - If the page is saved by someone else while a link is being added, the answer is 409. Send the same request again.
+- On a type with a slug pattern, an apply is saved like any other edit: if the stored slug no longer matches the pattern, the slug is updated at once, not as a draft.
 - A draft change clears an approval given to that page's pending edits, so they need approval again.
 - Without `link_assist`, `apply-many` answers 403. Apply one link at a time with `apply`.
 
