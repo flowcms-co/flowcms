@@ -70,6 +70,19 @@ export type ModelGroup = "types" | "components";
 /** `dryRun` returns the result without saving; `confirm` is required for changes that drop stored data. */
 export type ModelWriteOptions = { dryRun?: boolean; confirm?: boolean };
 
+export type LinkSuggestion = {
+    sourceId: string;
+    sourceTitle: string;
+    sourcePath: string;
+    targetId: string;
+    targetTitle: string;
+    targetUrl: string;
+    /** The text to link; empty when the page has no phrase for this target. */
+    anchor: string;
+    snippet: string;
+};
+export type LinkSuggestions = { opportunities: LinkSuggestion[]; orphans: { id: string; path: string; title: string }[]; siteUrl: string | null; scannedAt: string };
+
 export class FlowError extends Error {
     constructor(
         message: string,
@@ -199,6 +212,25 @@ export function createClient(options: ClientOptions) {
         /** Delete an entry into "Deleted items" (restorable for 30 days). */
         remove(type: string, id: string): Promise<{ ok: boolean }> {
             return request(`/agent/${type}/${id}`, { method: "DELETE" });
+        },
+
+        // ── Internal link suggestions ──
+        links: {
+            /** Places where one page names another without linking. Needs content.read. */
+            list(): Promise<LinkSuggestions> {
+                return request(`/agent/seo/internal-links`);
+            },
+            count(): Promise<{ opportunities: number; withPhrase: number; orphans: number }> {
+                return request(`/agent/seo/internal-links/count`);
+            },
+            /** Add one link to a published page as a draft; nothing goes live. Needs content.update. */
+            apply(body: { sourceId: string; targetId: string; anchor: string }): Promise<{ ok: boolean; url?: string; alreadyLinked: boolean }> {
+                return request(`/agent/seo/internal-links/apply`, { method: "POST", body: JSON.stringify(body) });
+            },
+            /** Many links on one page in one draft save. Needs content.update and the link_assist licence. */
+            applyMany(body: { sourceId: string; links: { targetId: string; anchor: string }[] }): Promise<{ ok: boolean; applied: number; alreadyLinked: string[]; failed: { targetId: string; anchor: string }[]; urls: string[] }> {
+                return request(`/agent/seo/internal-links/apply-many`, { method: "POST", body: JSON.stringify(body) });
+            },
         },
 
         // ── History ──

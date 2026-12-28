@@ -26,6 +26,35 @@ Link Assist underlines a phrase in the editor when it matches another published 
 - Bulk apply: many links on one page in one draft save. Drafts only, never published.
 - Settings (Settings > Integrations > Analytics & Search > Link Assist): turn it on or off, the most links offered per page (default 5), and a never-link list of paths. A page on the never-link list is never suggested, in the editor or in the finder.
 
+## Link suggestions for agents
+
+An `AGENT` or `ADMIN` API token can read the Internal links suggestions and apply them. Applying only ever writes a draft; publishing is a separate step.
+
+All routes are under `/api/agent/seo` and take `Authorization: Bearer <token>`. The workspace is the token's own.
+
+| Route | Token scope | Licence | Limit per minute |
+|---|---|---|---|
+| `GET internal-links` | `content.read` | none | 30 |
+| `GET internal-links/count` | `content.read` | none | 30 |
+| `POST internal-links/apply` `{ sourceId, targetId, anchor }` | `content.update` | none | 120 |
+| `POST internal-links/apply-many` `{ sourceId, links: [{ targetId, anchor }] }` | `content.update` | `link_assist` | 120 |
+
+A token with no scope list, or with `*`, has both scopes. Limits are counted per IP address.
+
+- Only a **published** page can be changed. Any other status answers 409 and nothing is written.
+- If the page is saved by someone else while a link is being added, the answer is 409. Send the same request again.
+- A draft change clears an approval given to that page's pending edits, so they need approval again.
+- Without `link_assist`, `apply-many` answers 403. Apply one link at a time with `apply`.
+
+How to use it: list once, group the suggestions by `sourceId`, send one `apply-many` per page (or `apply` one after another), then review and publish. Do not list after every apply: each apply clears the cached list, so the next one scans the whole site again. The first scan can also crawl the live site.
+
+```js
+const { opportunities } = await flow.links.list();
+for (const [sourceId, found] of Map.groupBy(opportunities.filter((o) => o.anchor), (o) => o.sourceId)) {
+    await flow.links.applyMany({ sourceId, links: found.map(({ targetId, anchor }) => ({ targetId, anchor })) });
+}
+```
+
 ## Licence
 
 A licence carries these as the feature names `similarity_meter` and `link_assist` (or `*`). Without them the screens show an upgrade note and the endpoints answer 403.

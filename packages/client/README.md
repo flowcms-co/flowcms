@@ -52,6 +52,17 @@ Use `data-flowcms-field="<name>"` for any field (`title` maps to the entry title
 and add `data-flowcms-rich` to keep rich HTML. See the studio's **Connect your site**
 panel for a copy-paste snippet for your framework.
 
+### Internal link suggestions
+
+With an Agent or Admin token. Applying adds the link as a draft of a published page; publish it separately. A 409 means the page is not published, or was saved while the link was being added (send it again).
+
+```js
+const { opportunities } = await flow.links.list(); // content.read
+const o = opportunities.find((x) => x.anchor);
+if (o) await flow.links.apply({ sourceId: o.sourceId, targetId: o.targetId, anchor: o.anchor }); // content.update
+// flow.links.applyMany({ sourceId, links }) needs the link_assist licence
+```
+
 ### Read options
 `list` / `get` / `single` accept: `limit`, `offset`, `sort` (`"field:desc"`), `fields` (string[]), `locale`, and `filters` (`{ category: "news" }`).
 
