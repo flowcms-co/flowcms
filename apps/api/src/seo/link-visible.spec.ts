@@ -57,6 +57,30 @@ describe("links are only offered and added where they show", () => {
     });
 });
 
+describe("rules for particular items of a list", () => {
+    const listSchema = (index: unknown, rules: Record<string, unknown> = { noLinks: true }) => ({
+        fields: [{ name: "steps", type: "Component", repeatable: true, fields: [{ name: "copy", type: "Rich text" }] }],
+        contentRules: { fields: { steps: { itemRules: [{ index, rules: { copy: rules } }] } } },
+    });
+    const steps = [{ copy: P }, { copy: P }, { copy: P }];
+    const linkedItem = (schema: unknown, list: unknown = steps) => {
+        const r = linkMany({ steps: list }, [link], linkSpec(schema));
+        const out = r.changes.steps as { copy: string }[] | { copy: string } | undefined;
+        return out === undefined ? -1 : [out].flat().findIndex((x) => x.copy.includes("<a "));
+    };
+
+    it.each([["first", 1], [1, 1], ["last", 0], ["notLast", 2], [2, 0], ["all", -1]])("item %s refuses links, so item index %s gets it", (index, expected) => {
+        expect(linkedItem(listSchema(index))).toBe(expected);
+    });
+
+    it("covers a single block, the long rule form and list-only refusals", () => {
+        expect(linkedItem(listSchema("first"), { copy: P })).toBe(-1);
+        expect(linkedItem({ ...listSchema("all"), contentRules: { fields: { steps: { itemRules: { value: [{ index: "all", rules: { copy: { plainText: true } } }] } } } } })).toBe(-1);
+        expect(linkedItem(listSchema("all", { noLinks: "listItem" }), [{ copy: "<ul><li>gutter cleaning</li></ul>" }])).toBe(-1);
+        expect(linkedItem(listSchema("all", { noLinks: "listItem" }))).toBe(0);
+    });
+});
+
 describe("the same target sent twice", () => {
     const make = (body: string) => {
         const prisma = { contentEntry: { findFirst: async () => ({ data: { body }, draftData: null, status: "PUBLISHED" }) } };

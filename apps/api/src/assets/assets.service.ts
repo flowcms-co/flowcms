@@ -14,6 +14,7 @@ import { presentStored } from "../common/actor";
 import { safeFetch } from "../common/ssrf";
 import { STORAGE, type StorageDriver } from "./storage";
 import { contentMatchesDeclared } from "./magic";
+import { lockedWrites } from "../common/db-gate";
 
 /** Public URL prefix the local static handler serves files at (see main.ts).
  *  `Media.url` stores a driver-agnostic `/media/<key>` reference; the actual URL
@@ -532,7 +533,8 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
         const affected = await this.usageOf(workspaceId, existing);
         const holds = `%${oldKey}%`;
         // Keys are random UUIDs, so a text replace of the key touches nothing else.
-        const [, m] = await this.prisma.$transaction([
+        // Gated like a save: it holds a pool connection while it waits for those locks.
+        const [, m] = await lockedWrites.run(() => this.prisma.$transaction([
             // The same per-entry locks a save takes, so none writes the old file back from an earlier read.
             this.prisma.$executeRaw`
                 SELECT pg_advisory_xact_lock(hashtext('entry:' || s."id")) FROM (
@@ -559,7 +561,7 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
                     -- The page changed: a save that read it before this gets a 409.
                     "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
                 WHERE "workspaceId" = ${workspaceId} AND ("data"::text LIKE ${holds} OR COALESCE("draftData"::text, '') LIKE ${holds})`,
-        ]);
+        ]));
         const shaped = this.shape(m, (await this.duplicateIds(workspaceId)).has(m.id));
         await this.log(workspaceId, "media.replace", m, {
             changes: [{ path: "file", before: `${URL_PREFIX}/${oldKey}`, after: `${URL_PREFIX}/${stored}` }],

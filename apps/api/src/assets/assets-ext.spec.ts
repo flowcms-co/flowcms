@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { poolSize } from "../common/db-gate";
 import { AssetsService, mediaHeaders } from "./assets.service";
 
 // The stored key's extension decides how /media serves the file, so it must come
@@ -36,6 +37,23 @@ describe("stored media extension", () => {
         const { svc, keys } = setup();
         await svc.replace("w1", "m1", txt("evil.html")).catch(() => {});
         expect(keys[0]).toMatch(/\.txt$/);
+    });
+});
+
+describe("replacing many images at once", () => {
+    it("takes no more of the connection pool than saves do", async () => {
+        const { svc } = setup();
+        let active = 0;
+        let peak = 0;
+        (svc as unknown as { prisma: { $transaction: unknown } }).prisma.$transaction = async () => {
+            peak = Math.max(peak, ++active);
+            await new Promise((r) => setTimeout(r, 5));
+            active--;
+            return [0, { id: "m1", filename: "old.txt", url: "/media/new.txt", mimeType: "text/plain" }, 0];
+        };
+        const cap = Math.max(1, Math.floor((poolSize() - 1) / 2));
+        await Promise.allSettled(Array.from({ length: cap * 3 }, () => svc.replace("w1", "m1", txt("a.txt"))));
+        expect(peak).toBe(cap);
     });
 });
 

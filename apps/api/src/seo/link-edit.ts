@@ -1,4 +1,4 @@
-import { escapeHtml, storedKey } from "@flowcms/shared";
+import { escapeHtml, storedKey, type FieldRules, type ItemRuleSpec } from "@flowcms/shared";
 import { isHtml, META_KEYS } from "../content/canonical-content";
 import { fieldsOf, rulesOf, type ComponentMap, type SchemaField } from "../content/entry-validation";
 
@@ -62,40 +62,60 @@ export function insertLink(html: string, anchor: string, url: string, noLists = 
  * `links`: "yes" a rich text box, "outside-lists" one whose rules refuse links in list items,
  * "no" any other declared field. Absent on a component or zone, whose own fields decide.
  */
-export type LinkSpec = { name: string; links?: "yes" | "outside-lists" | "no"; fields?: LinkSpec[]; zone?: Record<string, LinkSpec[]> };
+export type LinkSpec = { name: string; links?: "yes" | "outside-lists" | "no"; fields?: LinkSpec[]; zone?: Record<string, LinkSpec[]>; itemRules?: ItemLinks[] };
+/** A component's rules for particular items: what each named sub-field then refuses. */
+type ItemLinks = { index: ItemRuleSpec["index"]; links: Record<string, "outside-lists" | "no"> };
 
 /** Whether a stored content rule is switched on (bare value or long form). */
 const ruleValue = (def: unknown): unknown => (def && typeof def === "object" && !Array.isArray(def) ? ((def as { value?: unknown }).value ?? true) : def);
+const on = (v: unknown) => v !== undefined && v !== null && v !== false;
+
+/** What one field's rules say about links; undefined when they allow them. */
+function refuses(r: FieldRules): "outside-lists" | "no" | undefined {
+    if (on(ruleValue(r.plainText)) || on(ruleValue(r.mustBeEmpty))) return "no";
+    // An allow list names the only formatting the box takes.
+    const allow = ruleValue(r.allow);
+    if (Array.isArray(allow) && !allow.includes("link")) return "no";
+    const no = ruleValue(r.noLinks);
+    if (no === "listItem" || (Array.isArray(no) && no.includes("listItem"))) return "outside-lists";
+    return on(no) ? "no" : undefined;
+}
+
+const stricter = (a: LinkSpec["links"], b: LinkSpec["links"]): LinkSpec["links"] => (a === "no" || b === "no" ? "no" : a === "outside-lists" || b === "outside-lists" ? "outside-lists" : a);
+
+/** The component's spec as it applies to item `i` of `n`, with any rules for that item. */
+function forItem(s: LinkSpec | undefined, i: number, n: number): LinkSpec | undefined {
+    if (!s?.itemRules) return s;
+    const hits = s.itemRules.filter(({ index }) => (index === "all" ? true : index === "first" ? i === 0 : index === "last" ? i === n - 1 : index === "notLast" ? i < n - 1 : i === Number(index) - 1));
+    const fields = s.fields?.map((f) => (f.links ? { ...f, links: hits.reduce<LinkSpec["links"]>((links, h) => stricter(links, h.links[f.name]), f.links) } : f));
+    return { ...s, fields, itemRules: undefined };
+}
 
 /** The type's link spec, from its field types and content rules. Undefined for a type with no fields. */
 export function linkSpec(schema: unknown, components: ComponentMap = {}): LinkSpec[] | undefined {
     const top = fieldsOf(schema);
     if (!top.length) return undefined;
     const rules = rulesOf(schema)?.fields ?? {};
-    const on = (v: unknown) => v !== undefined && v !== null && v !== false;
     const leaf = (f: SchemaField, paths: string[]): LinkSpec["links"] => {
         if (f.type !== "Rich text") return "no";
-        let links: LinkSpec["links"] = "yes";
-        for (const p of paths) {
-            const r = rules[p];
-            if (!r) continue;
-            const no = ruleValue(r.noLinks);
-            if (on(ruleValue(r.plainText)) || on(ruleValue(r.mustBeEmpty))) return "no";
-            // An allow list names the only formatting the box takes.
-            const allow = ruleValue(r.allow);
-            if (Array.isArray(allow) && !allow.includes("link")) return "no";
-            if (no === "listItem" || (Array.isArray(no) && no.includes("listItem"))) links = "outside-lists";
-            else if (on(no)) return "no";
-        }
-        return links;
+        return paths.reduce<LinkSpec["links"]>((links, p) => (rules[p] ? stricter(links, refuses(rules[p])) : links), "yes");
     };
+    const itemLinks = (paths: string[]): ItemLinks[] =>
+        paths.flatMap((p) => {
+            const specs = ruleValue(rules[p]?.itemRules);
+            return Array.isArray(specs)
+                ? (specs as ItemRuleSpec[]).map((s) => ({ index: s.index, links: Object.fromEntries(Object.entries(s.rules ?? {}).flatMap(([name, r]) => { const no = refuses(r); return no ? [[name, no]] : []; })) }))
+                : [];
+        }).filter((s) => Object.keys(s.links).length);
     const build = (fields: SchemaField[], prefixes: string[], depth: number): LinkSpec[] =>
         fields.filter((f) => f?.name && f.type).map((f) => {
             const paths = prefixes.length ? prefixes.map((p) => `${p}.${f.name}`) : [f.name];
             if (f.type === "Component") {
                 const sub = (f.componentApiId && components[f.componentApiId]) || f.fields;
                 // Rule paths carry `[]` under a repeatable component.
-                return sub?.length && depth < 6 ? { name: f.name, fields: build(sub, paths.flatMap((p) => [p, `${p}[]`]), depth + 1) } : { name: f.name };
+                if (!sub?.length || depth >= 6) return { name: f.name };
+                const items = itemLinks(paths);
+                return { name: f.name, fields: build(sub, paths.flatMap((p) => [p, `${p}[]`]), depth + 1), ...(items.length ? { itemRules: items } : {}) };
             }
             if (f.type === "DynamicZone") {
                 const allowed = f.allowedComponents?.length ? f.allowedComponents : Object.keys(components);
@@ -131,13 +151,15 @@ export function editFirstHtml(d: Record<string, unknown>, edit: (html: string, n
         if (depth > 6 || !v || typeof v !== "object") return undefined;
         if (Array.isArray(v)) {
             for (let i = 0; i < v.length; i++) {
-                const r = walk(v[i], depth + 1, s);
+                const r = walk(v[i], depth + 1, forItem(s, i, v.length));
                 if (r !== undefined) return v.map((x, j) => (j === i ? r : x));
             }
             return undefined;
         }
         const o = v as Record<string, unknown>;
-        const specs = specByKey(o, s?.zone ? s.zone[String(o.__component)] : s?.fields);
+        // A component holding one block is item 1 of 1.
+        const node = forItem(s, 0, 1);
+        const specs = specByKey(o, node?.zone ? node.zone[String(o.__component)] : node?.fields);
         for (const [k, x] of Object.entries(o)) {
             if (k.startsWith("__")) continue;
             const field = specs.get(k);
