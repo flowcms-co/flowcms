@@ -133,6 +133,8 @@ const InternalLinks = () => {
         setError("");
         const bySource = new Map<string, Opp[]>();
         for (const o of list) bySource.set(o.sourceId, [...(bySource.get(o.sourceId) ?? []), o]);
+        // Every page that failed stays named: one later error must not hide an earlier "page changed".
+        const failures: string[] = [];
         for (const group of bySource.values()) {
             try {
                 const r = await api<{ failed: { targetId: string; anchor: string }[] }>("/seo/internal-links/apply-many", {
@@ -142,7 +144,8 @@ const InternalLinks = () => {
                 const bad = new Set(r.failed.map((f) => `${f.targetId}|${f.anchor}`));
                 markApplied(group.filter((o) => !bad.has(`${target(o).targetId}|${o.anchor}`)));
             } catch (e) {
-                setError(e instanceof Error ? e.message : "Couldn't add those links.");
+                failures.push(`${group[0].sourceTitle}: ${e instanceof Error ? e.message : "Couldn't add those links."}`);
+                setError(failures.join(" "));
             }
         }
         setBulkBusy(false);

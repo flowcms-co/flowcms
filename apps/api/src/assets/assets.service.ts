@@ -530,8 +530,15 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
         }
         const oldKey = this.keyOf(existing);
         const affected = await this.usageOf(workspaceId, existing);
+        const holds = `%${oldKey}%`;
         // Keys are random UUIDs, so a text replace of the key touches nothing else.
-        const [m] = await this.prisma.$transaction([
+        const [, m] = await this.prisma.$transaction([
+            // The same per-entry locks a save takes, so none writes the old file back from an earlier read.
+            this.prisma.$executeRaw`
+                SELECT pg_advisory_xact_lock(hashtext('entry:' || s."id")) FROM (
+                    SELECT "id" FROM "ContentEntry"
+                    WHERE "workspaceId" = ${workspaceId} AND ("data"::text LIKE ${holds} OR COALESCE("draftData"::text, '') LIKE ${holds})
+                    ORDER BY "id") AS s`,
             this.prisma.media.update({
                 where: { id },
                 data: {
@@ -548,8 +555,10 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
             this.prisma.$executeRaw`
                 UPDATE "ContentEntry" SET
                     "data" = replace("data"::text, ${oldKey}, ${stored})::jsonb,
-                    "draftData" = CASE WHEN "draftData" IS NULL THEN NULL ELSE replace("draftData"::text, ${oldKey}, ${stored})::jsonb END
-                WHERE "workspaceId" = ${workspaceId} AND ("data"::text LIKE ${`%${oldKey}%`} OR COALESCE("draftData"::text, '') LIKE ${`%${oldKey}%`})`,
+                    "draftData" = CASE WHEN "draftData" IS NULL THEN NULL ELSE replace("draftData"::text, ${oldKey}, ${stored})::jsonb END,
+                    -- The page changed: a save that read it before this gets a 409.
+                    "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
+                WHERE "workspaceId" = ${workspaceId} AND ("data"::text LIKE ${holds} OR COALESCE("draftData"::text, '') LIKE ${holds})`,
         ]);
         const shaped = this.shape(m, (await this.duplicateIds(workspaceId)).has(m.id));
         await this.log(workspaceId, "media.replace", m, {

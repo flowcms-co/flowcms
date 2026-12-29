@@ -34,24 +34,35 @@ const InternalLinksModal = ({ open, onClose, onApplied }: { open: boolean; onClo
 
     const key = (o: Opportunity) => `${o.sourceId}:${o.targetId}:${o.anchor}`;
 
-    const apply = async (o: Opportunity) => {
+    /** Adds one link; returns why it could not. */
+    const apply = async (o: Opportunity): Promise<string | null> => {
         setBusy(key(o));
-        setError(null);
         try {
             await api("/seo/internal-links/apply", { method: "POST", body: JSON.stringify({ sourceId: o.sourceId, targetId: o.targetId, anchor: o.anchor }) });
             setDone((s) => new Set(s).add(key(o)));
             onApplied?.();
+            return null;
         } catch (e) {
-            setError(e instanceof ApiError ? e.message : "Couldn't add the link.");
+            return e instanceof ApiError ? e.message : "Couldn't add the link.";
         } finally {
             setBusy(null);
         }
     };
 
+    const applyOne = async (o: Opportunity) => {
+        setError(null);
+        setError(await apply(o));
+    };
+
+    /** Every failure stays on screen, by page: a later success must not hide a "page changed" answer. */
     const applyAll = async () => {
+        setError(null);
+        const failures = new Set<string>();
         for (const o of opps) {
             if (done.has(key(o))) continue;
-            await apply(o);
+            const why = await apply(o);
+            if (why) failures.add(`${o.sourceTitle}: ${why}`);
+            if (failures.size) setError([...failures].join(" "));
         }
     };
 
@@ -109,7 +120,7 @@ const InternalLinksModal = ({ open, onClose, onApplied }: { open: boolean; onClo
                                                                 <Icon className="h-4 w-4 fill-success" name="check" /> Added
                                                             </span>
                                                         ) : (
-                                                            <button type="button" onClick={() => apply(o)} disabled={busy === k} className="btn-secondary btn-sm shrink-0 disabled:opacity-60">
+                                                            <button type="button" onClick={() => applyOne(o)} disabled={busy === k} className="btn-secondary btn-sm shrink-0 disabled:opacity-60">
                                                                 {busy === k ? "Adding…" : "Add link"}
                                                             </button>
                                                         )}

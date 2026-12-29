@@ -140,4 +140,16 @@ describe("Internal links review page", () => {
         expect(await screen.findByText(/Refined with AI/)).toBeTruthy();
         expect(screen.getByText(/Add by hand/)).toBeTruthy();
     });
+
+    it("Apply all names every page that failed, so a later error does not hide a page-changed one", async () => {
+        let n = 0;
+        api.mockImplementation(async (p: string) => {
+            if (p === "/seo/internal-links") return structuredClone(SCAN);
+            throw new Error(++n === 1 ? "This page changed while it was being saved." : "Target page not found.");
+        });
+        render(<InternalLinks />);
+        await screen.findByText("Page s1");
+        fireEvent.click(screen.getByText("Apply all"));
+        expect(await screen.findByText(/Page s1: This page changed.*Page s2: Target page not found/)).toBeTruthy();
+    });
 });

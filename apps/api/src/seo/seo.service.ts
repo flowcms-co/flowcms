@@ -14,7 +14,8 @@ import type { LiveFacts } from "./audit/audit-engine";
 import { linkedPaths, norm } from "./link-opportunities";
 import { findLinksInWorker, openHeavy } from "./audit/audit-heavy";
 import { entitySignals, isListingPath, ldNodes, readiness, spreadByType, type LdNode } from "./readiness";
-import { linkMany, linkableHtml, type LinkRequest } from "./link-edit";
+import { linkMany, linkSpec, linkableHtml, type LinkRequest } from "./link-edit";
+import { fieldsOf } from "../content/entry-validation";
 import type { RoleRules } from "../content/rbac.port";
 import { buildLinkTargets, type Indexing, type LinkTarget } from "./link-targets";
 import { dismissKey, neverOf, parseLinkSettings, withDismissed, type LinkSettings } from "./link-settings";
@@ -220,7 +221,7 @@ export class SeoService {
     ) {
         const ids = [...new Set(dto.links.map((l) => l.targetId))];
         const [src, targets, siteUrl] = await Promise.all([
-            this.prisma.contentEntry.findFirst({ where: { id: dto.sourceId, workspaceId }, select: { data: true, draftData: true, status: true, updatedAt: true } }),
+            this.prisma.contentEntry.findFirst({ where: { id: dto.sourceId, workspaceId }, select: { data: true, draftData: true, status: true, updatedAt: true, contentType: { select: { schema: true } } } }),
             this.sitePages.pages(workspaceId, ids),
             this.sitePages.siteUrl(workspaceId),
         ]);
@@ -235,17 +236,21 @@ export class SeoService {
         const pathOf = new Map(targets.map((t) => [t.id, t.path]));
         const reqs: (LinkRequest & { targetId: string })[] = [];
         const failed: { targetId: string; anchor: string }[] = [];
-        const alreadyLinked: string[] = [];
-        const seen = new Set<string>();
+        const already = new Set<string>();
         for (const l of dto.links) {
             const url = pathOf.get(l.targetId);
             // Only published targets at their routed path; an unknown target is never linked.
             if (!url || l.targetId === dto.sourceId) failed.push(l);
-            else if (linked.has(norm(url)) || seen.has(l.targetId)) alreadyLinked.push(l.targetId);
-            else { seen.add(l.targetId); reqs.push({ ...l, url }); }
+            else if (linked.has(norm(url))) already.add(l.targetId);
+            else reqs.push({ ...l, url });
         }
+        const alreadyLinked = [...already];
         if (!reqs.length && !alreadyLinked.length && dto.links.length === 1) throw new BadRequestException("Target page not found.");
-        const r = linkMany(working, reqs);
+        const schema = src.contentType?.schema;
+        const spec = fieldsOf(schema).length ? linkSpec(schema, await this.entries.componentMap(workspaceId)) : undefined;
+        const r = linkMany(working, reqs, spec);
+        // A target one phrase linked is done, whatever its other phrases did.
+        const done = new Set(r.applied.map((a) => a.url));
         if (!r.applied.length && !alreadyLinked.length) throw new BadRequestException("Couldn't find that phrase to link (the content may have changed).");
         if (r.applied.length) {
             // update() shallow-merges top-level keys, so each whole changed field goes in, in one save.
@@ -256,7 +261,7 @@ export class SeoService {
             ok: true,
             applied: r.applied.length,
             alreadyLinked,
-            failed: [...failed, ...r.failed.map((f) => ({ targetId: (f as LinkRequest & { targetId: string }).targetId, anchor: f.anchor }))],
+            failed: [...failed, ...r.failed.filter((f) => !done.has(f.url)).map((f) => ({ targetId: (f as LinkRequest & { targetId: string }).targetId, anchor: f.anchor }))],
             urls: r.applied.map((a) => a.url),
         };
     }

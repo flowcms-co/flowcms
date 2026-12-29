@@ -1,5 +1,5 @@
 import { stripTags } from "@flowcms/shared";
-import { linkableHtml, maskProtected } from "./link-edit";
+import { linkableHtml, maskProtected, type LinkSpec } from "./link-edit";
 import { buildLinkTargets, isLinkable, MAX_PHRASE_WORDS, type Indexing, type LinkTarget, type NeverLink, type PhraseKind } from "./link-targets";
 
 /**
@@ -24,7 +24,7 @@ export type LinkOpportunity = Candidate & {
     candidates: Candidate[];
 };
 export type Orphan = { id: string; path: string; title: string };
-export type LinkPage = { id: string; path: string; title: string; data: Record<string, unknown> } & Indexing;
+export type LinkPage = { id: string; path: string; title: string; data: Record<string, unknown>; linkSpec?: LinkSpec[] } & Indexing;
 export type LinkScanOptions = {
     impressions?: Map<string, number>;
     never?: NeverLink;
@@ -94,7 +94,8 @@ export async function findLinkOpportunities(pages: LinkPage[], opts: LinkScanOpt
     for (const p of pages) {
         await slice();
         const h = linkableHtml(p.data);
-        htmlOf.set(p.id, h);
+        // Phrases are only offered where a link would show.
+        htmlOf.set(p.id, p.linkSpec ? linkableHtml(p.data, p.linkSpec) : h);
         linksOf.set(p.id, new Set([...linkedPaths(h, opts.siteHost), ...(rendered.get(norm(p.path)) ?? [])]));
     }
     const crawled = (id: string) => !!byPath(id) && rendered.has(norm(byPath(id)));

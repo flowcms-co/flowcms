@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { entryPath, isPageType } from "../content/route-path";
 import { fieldsOf } from "../content/entry-validation";
+import { linkSpec, type LinkSpec } from "./link-edit";
 import { placeholdersIn, resolvePlaceholders } from "../content/slug-pattern";
 import { createHash } from "node:crypto";
 import { decryptSecret } from "@flowcms/shared";
@@ -26,6 +27,8 @@ export type SitePage = {
      *  references, its content type (schema, URL pattern), or a component it uses. */
     changedAt: Date;
     data: Record<string, unknown>;
+    /** Where the type lets a link show; only set on a `working` read (the link finder's). */
+    linkSpec?: LinkSpec[];
 };
 
 const ID = /^c[a-z0-9]{20,}$/;
@@ -215,8 +218,10 @@ export class SitePagesService {
             refs.push(...(await this.prisma.contentEntry.findMany({ where: { workspaceId, id: { in: refList.slice(i, i + 5000) } }, select: { id: true, slug: true, title: true, updatedAt: true } })));
         }
         const refById = new Map(refs.map((r) => [r.id, { slug: r.slug, title: r.title ?? "Untitled", updatedAt: r.updatedAt }]));
-        const components = await this.prisma.contentType.findMany({ where: { workspaceId, kind: "COMPONENT" }, select: { apiId: true, updatedAt: true } });
+        const components = await this.prisma.contentType.findMany({ where: { workspaceId, kind: "COMPONENT" }, select: { apiId: true, updatedAt: true, ...(working ? { schema: true } : {}) } });
         const componentAt = new Map(components.map((c) => [c.apiId, c.updatedAt]));
+        const fieldMap = Object.fromEntries(components.map((c) => [c.apiId, fieldsOf((c as { schema?: unknown }).schema)]));
+        const specByType = new Map(working ? types.map((t) => [t.id, linkSpec(t.schema, fieldMap)] as const) : []);
 
         const out: SitePage[] = [];
         for (const e of entries) {
@@ -248,6 +253,7 @@ export class SitePagesService {
                     ),
                 ),
                 data: shown,
+                ...(specByType.get(t.id) ? { linkSpec: specByType.get(t.id) } : {}),
             });
         }
         return out;

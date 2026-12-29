@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PrismaClient } from "@flowcms/db";
+import { AssetsService } from "../assets/assets.service";
 import { AuditService } from "../audit/audit.service";
 import { requestContext } from "../common/request-context";
 import { ContentEntriesService } from "../content/content-entries.service";
@@ -184,5 +185,44 @@ describe.skipIf(!RUN)("link suggestions applied by a token (integration)", () =>
         const after = await row(source.id);
         expect(after.data).toEqual(before.data);
         expect(after.draftData).toBeNull();
+    });
+
+    it("answers 409 when the page's image is replaced between its read and its write, and keeps the new file", async () => {
+        const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+        const storage = { put: noop, publicUrl: (k: string) => `/media/${k}`, delete: noop };
+        const assets = new AssetsService(prisma as never, {} as never, storage as never);
+        const oldKey = `${uniq()}.png`;
+        const media = await prisma.media.create({ data: { workspaceId, filename: "photo.png", url: `/media/${oldKey}`, mimeType: "image/png", size: 1 } });
+        const source = await page("Pictured", { data: { title: "Pictured", body: `${BODY}<p><img src="/media/${oldKey}"></p>` } });
+        const target = await page("Gutter cleaning");
+        const swap = () => assets.replace(workspaceId, media.id, { originalname: "new.png", mimetype: "image/png", size: PNG.length, buffer: PNG });
+        await expect(gated(1, swap, () => apply(source.id, target.id, "gutter cleaning"))).rejects.toMatchObject({ status: 409 });
+        const after = await row(source.id);
+        expect(JSON.stringify(after.data)).not.toContain(oldKey);
+        expect(after.draftData).toBeNull();
+        expect(Math.abs(after.updatedAt.getTime() - Date.now())).toBeLessThan(60_000);
+    });
+
+    it("the scan and apply leave alone a banner that shows no links and a plain text field", async () => {
+        const type = await prisma.contentType.create({
+            data: {
+                workspaceId, name: "Banner", apiId: `banner${uniq()}`, pluralApiId: `banners${uniq()}`, kind: "COLLECTION",
+                schema: {
+                    routePattern: "/banner/{slug}",
+                    fields: [{ name: "top", type: "Component", fields: [{ name: "line", type: "Rich text" }] }, { name: "note", type: "Text" }, { name: "body", type: "Rich text" }],
+                    contentRules: { fields: { "top.line": { noLinks: true } } },
+                },
+            },
+        });
+        const HTML = "<p>Ask about roof flashing repair.</p>";
+        const hidden = await page("Banner only", { data: { title: "Banner only", top: { line: HTML }, note: HTML } }, workspaceId, type.id);
+        const shown = await page("Body too", { data: { title: "Body too", top: { line: HTML }, body: HTML } }, workspaceId, type.id);
+        const target = await page("Roof flashing repair", { data: { title: "Roof flashing repair" } });
+        const list = await seo.internalLinks(workspaceId);
+        const offered = list.opportunities.filter((o) => o.targetId === target.id && o.anchor).map((o) => o.sourceId);
+        expect(offered).toEqual([shown.id]);
+        const before = await row(hidden.id);
+        await expect(apply(hidden.id, target.id, "roof flashing repair")).rejects.toMatchObject({ status: 400 });
+        expect(await row(hidden.id)).toEqual(before);
     });
 });

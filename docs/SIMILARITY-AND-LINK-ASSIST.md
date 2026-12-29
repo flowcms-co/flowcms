@@ -52,7 +52,11 @@ How to use it: list once, group the suggestions by `sourceId`, send one `apply-m
 ```js
 const { opportunities } = await flow.links.list();
 for (const [sourceId, found] of Map.groupBy(opportunities.filter((o) => o.anchor), (o) => o.sourceId)) {
-    await flow.links.applyMany({ sourceId, links: found.map(({ targetId, anchor }) => ({ targetId, anchor })) });
+    try {
+        await flow.links.applyMany({ sourceId, links: found.map(({ targetId, anchor }) => ({ targetId, anchor })) });
+    } catch (e) {
+        console.warn(`${sourceId}: ${e.message}`); // for example 409: the page changed, run it again
+    }
 }
 ```
 
