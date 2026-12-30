@@ -22,6 +22,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
         const res = ctx.getResponse<Response>();
         const req = ctx.getRequest<Request>();
 
+        // A response already under way (a streamed download) can't become an
+        // error reply; writing one would throw and take the process down.
+        if (res.headersSent) {
+            this.logger.error(`${req.method} ${req.originalUrl} failed after the response started`, (exception as Error)?.stack);
+            res.destroy();
+            return;
+        }
+
         if (exception instanceof HttpException) {
             const status = exception.getStatus();
             const body = exception.getResponse();

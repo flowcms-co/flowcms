@@ -4,6 +4,7 @@ import { JobsService, type JobRow, type JobHelpers } from "../jobs/jobs.service"
 import { ContentEntriesService } from "./content-entries.service";
 import { BackupsService, BULK_DELETE_SNAPSHOT_AT } from "../backups/backups.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { assertWritable } from "../prisma/rollback-guard";
 import { altBackfillPatch } from "./alt-backfill";
 import { fieldsOf } from "./entry-validation";
 
@@ -45,7 +46,13 @@ export class ContentJobHandlers implements OnModuleInit {
         this.jobs.register("content.bulkDelete", async (j, h) => {
             // A big delete takes a workspace snapshot first (master rollback point).
             const ids = (j.payload as { ids?: string[] })?.ids ?? [];
-            if (ids.length >= BULK_DELETE_SNAPSHOT_AT) await this.backups.create(j.workspaceId, "pre-bulk-delete", `before deleting ${ids.length} entries`).catch(() => undefined);
+            // Not queued behind a rollback to delete from what it puts back.
+            assertWritable();
+            if (ids.length >= BULK_DELETE_SNAPSHOT_AT) {
+                await this.backups.create(j.workspaceId, "pre-bulk-delete", `before deleting ${ids.length} entries`).catch(() => {
+                    throw new Error("The safety backup failed, so nothing was deleted.");
+                });
+            }
             return this.run(j, h, (ws, id, uid) => this.entries.remove(ws, id, uid), "Deleted");
         });
         this.jobs.register("content.fillAltFromAssets", (j, h) => this.fillAltFromAssets(j, h));

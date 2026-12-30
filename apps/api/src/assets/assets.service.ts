@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional, PayloadTooLargeException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional, PayloadTooLargeException, InternalServerErrorException } from "@nestjs/common";
 import { extname, basename } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import sharp from "sharp";
@@ -9,6 +9,7 @@ import { AuditService } from "../audit/audit.service";
 import { WebhooksService } from "../webhooks/webhooks.service";
 import { RedisService } from "../redis/redis.service";
 import { BackupsService, BULK_DELETE_SNAPSHOT_AT } from "../backups/backups.service";
+import { assertWritable, rollbackRunning } from "../prisma/rollback-guard";
 import { currentActor } from "../common/request-context";
 import { presentStored } from "../common/actor";
 import { safeFetch } from "../common/ssrf";
@@ -370,6 +371,8 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
      * it and flags the duplicate, leaving the choice to the person.
      */
     async upload(workspaceId: string, userId: string | null, file: UploadedFile, folder?: string, opts: { alt?: string; caption?: string; tags?: string[]; dedupe?: boolean } = {}) {
+        // Before any file is stored or a safety copy queued.
+        assertWritable();
         await this.assertAcceptable(workspaceId, file);
 
         // Hash the original bytes (before WebP re-encoding) so re-uploading the same
@@ -514,6 +517,7 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
      * render. Fires media.replaced with the entries affected.
      */
     async replace(workspaceId: string, id: string, file: UploadedFile) {
+        assertWritable();
         const existing = await this.prisma.media.findFirst({ where: { id, workspaceId } });
         if (!existing) throw new NotFoundException("Asset not found.");
         await this.assertAcceptable(workspaceId, file);
@@ -646,6 +650,7 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
 
     /** Purge bin items past their 30 days: rows go, and an asset's files with them. */
     async purgeDeleted(): Promise<number> {
+        if (rollbackRunning()) return 0;
         try {
             if (this.redis && !(await this.redis.tryAcquire("sched:trash-purge", 3_600_000))) return 0;
             const due = await this.prisma.deletedItem.findMany({ where: { purgeAt: { lte: new Date() } }, take: 500 });
@@ -816,9 +821,14 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
     /** Delete many assets at once (multi-select) into the bin. The studio has already
      *  shown which are in use and asked. Ids outside the workspace are ignored. */
     async removeMany(workspaceId: string, ids: string[]) {
+        assertWritable();
         const rows = await this.prisma.media.findMany({ where: { workspaceId, id: { in: ids.slice(0, 500) } } });
         // A big delete takes a workspace snapshot first (master rollback point).
-        if (rows.length >= BULK_DELETE_SNAPSHOT_AT) await this.backups?.create(workspaceId, "pre-bulk-delete", `before deleting ${rows.length} files`).catch(() => undefined);
+        if (rows.length >= BULK_DELETE_SNAPSHOT_AT) {
+            await this.backups?.create(workspaceId, "pre-bulk-delete", `before deleting ${rows.length} files`).catch(() => {
+                throw new InternalServerErrorException("The safety backup failed, so nothing was deleted.");
+            });
+        }
         for (const m of rows) await this.trash(workspaceId, m, await this.usageOf(workspaceId, m));
         return { ok: true, deleted: rows.length };
     }

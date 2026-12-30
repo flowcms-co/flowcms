@@ -1,5 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomBytes } from "node:crypto";
+import type { AddressInfo } from "node:net";
+import express from "express";
+import { brotliCompressSync, brotliDecompressSync } from "node:zlib";
 import { PrismaClient } from "@flowcms/db";
+import { HealthController } from "../health/health.controller";
+import { guardWrites, rollbackRunning } from "../prisma/rollback-guard";
+import { BackupsController } from "./backups.controller";
 import { BackupsService } from "./backups.service";
 
 /**
@@ -74,4 +82,289 @@ describe.skipIf(!RUN)("workspace backups and master rollback (integration)", () 
         await backups.create(workspaceId, "manual");
         expect(await prisma.workspaceBackup.count({ where: { workspaceId } })).toBe(1);
     });
+
+    const entryState = () => prisma.contentEntry.findMany({ where: { workspaceId }, orderBy: { id: "asc" } });
+    const aType = () => prisma.contentType.findFirstOrThrow({ where: { workspaceId } });
+    const add = async (slug: string) => prisma.contentEntry.create({ data: { workspaceId, contentTypeId: (await aType()).id, slug, data: { title: slug } } });
+    const file = async (b: { data: AsyncIterable<Buffer> }) => {
+        const parts: Buffer[] = [];
+        for await (const p of b.data) parts.push(p);
+        return Buffer.concat(parts);
+    };
+    /** A backup stored the way releases before 2.4.11 did: whole, in the row. */
+    const stored = async (data: Buffer, counts: object, fileHash?: string) =>
+        (await prisma.workspaceBackup.create({ data: { workspaceId, kind: "manual", counts, sizeBytes: data.length, data: new Uint8Array(data), fileHash } })).id;
+    const oldSnapshot = async () => ({
+        format: 1,
+        takenAt: new Date().toISOString(),
+        types: await prisma.contentType.findMany({ where: { workspaceId } }),
+        entries: await prisma.contentEntry.findMany({ where: { workspaceId }, omit: { title: true } }),
+        reviews: [],
+        relations: [],
+        selectorMaps: [],
+        media: await prisma.media.findMany({ where: { workspaceId } }),
+        folders: await prisma.mediaFolder.findMany({ where: { workspaceId } }),
+    });
+    const countsOf = (s: { types: unknown[]; entries: unknown[]; media: unknown[] }) => ({ types: s.types.length, entries: s.entries.length, media: s.media.length });
+    const pack = (v: unknown) => brotliCompressSync(Buffer.from(JSON.stringify(v)));
+
+    it("restores a snapshot made before 2.4.11 (one line of JSON, kept in the row)", async () => {
+        const type = await aType();
+        await prisma.contentEntry.create({ data: { workspaceId, contentTypeId: type.id, slug: "old-one", data: { title: 'Old "quoted" \\', body: "line\nbreak [ { } ]" }, draftData: { title: "Draft" } } });
+        const before = await entryState();
+        const old = await oldSnapshot();
+        const id = await stored(pack(old), countsOf(old));
+        await prisma.contentEntry.deleteMany({ where: { workspaceId, slug: "old-one" } });
+        await backups.rollback(workspaceId, id, name);
+        expect(await entryState()).toEqual(before);
+        const back = await file(await backups.download(workspaceId, id));
+        expect(JSON.parse(brotliDecompressSync(back).toString("utf8")).format).toBe(1);
+    });
+
+    it("refuses a damaged snapshot before changing anything", async () => {
+        const good = await backups.create(workspaceId, "manual");
+        const text = brotliDecompressSync(await file(await backups.download(workspaceId, good.id)));
+        const old = await oldSnapshot();
+        const counts = countsOf(old);
+        const { relations: _gone, ...noRelations } = old;
+        void _gone;
+        const before = await entryState();
+        const bad = [
+            await stored(brotliCompressSync(text.subarray(0, Math.floor(text.length / 2))), counts),
+            await stored(pack({ format: 1 }), counts),
+            await stored(pack({ ...old, entries: old.entries.slice(1) }), counts),
+            await stored(pack(noRelations), counts),
+            await stored(pack(old), counts, "not-the-hash-of-these-bytes"),
+        ];
+        const count = (await backups.list(workspaceId)).length;
+        for (const id of bad) await expect(backups.rollback(workspaceId, id, name)).rejects.toThrow(/can't be read/);
+        await expect(backups.rollback(workspaceId, await stored(pack({ format: 2 }), counts), name)).rejects.toThrow(/newer version/);
+        expect(await entryState()).toEqual(before);
+        expect((await backups.list(workspaceId)).length).toBe(count + 1); // no safety copy was needed
+
+        // One changed byte in a stored piece is caught by the file's hash.
+        const piece = await prisma.workspaceBackupPiece.findUniqueOrThrow({ where: { backupId_seq: { backupId: good.id, seq: 0 } } });
+        piece.data[piece.data.length >> 1] ^= 1;
+        await prisma.workspaceBackupPiece.update({ where: { backupId_seq: { backupId: good.id, seq: 0 } }, data: { data: piece.data } });
+        await expect(backups.rollback(workspaceId, good.id, name)).rejects.toThrow(/can't be read/);
+    });
+
+    it("keeps version history, and can restore a snapshot older than 2 days", async () => {
+        const snap = await backups.create(workspaceId, "manual");
+        await prisma.workspaceBackup.update({ where: { id: snap.id }, data: { createdAt: new Date(Date.now() - 3 * 86_400_000) } });
+        const entry = await prisma.contentEntry.findFirstOrThrow({ where: { workspaceId, slug: "old-one" } });
+        await prisma.contentVersion.create({ data: { entryId: entry.id, data: {}, status: "DRAFT", versionNumber: 1 } });
+        await prisma.contentEntry.update({ where: { id: entry.id }, data: { slug: "renamed" } });
+        await backups.rollback(workspaceId, snap.id, name);
+        expect((await prisma.contentEntry.findUniqueOrThrow({ where: { id: entry.id } })).slug).toBe("old-one");
+        expect(await prisma.contentVersion.count({ where: { entryId: entry.id } })).toBe(1);
+    });
+
+    it("takes every table from the same moment", async () => {
+        const type = await aType();
+        let wrote = false;
+        const during = prisma.$extends({
+            query: {
+                contentType: {
+                    async findMany({ args, query }) {
+                        const rows = await query(args);
+                        if (!wrote) await prisma.contentEntry.create({ data: { workspaceId, contentTypeId: type.id, slug: "mid-backup", data: {} } });
+                        wrote = true;
+                        return rows;
+                    },
+                },
+            },
+        });
+        const total = await prisma.contentEntry.count({ where: { workspaceId } });
+        const b = await new BackupsService(during as never).create(workspaceId, "manual");
+        expect((b.counts as { entries: number }).entries).toBe(total);
+        expect(await prisma.contentEntry.count({ where: { workspaceId } })).toBe(total + 1);
+    });
+
+    /** A client like the app's, running `meanwhile` once inside a rollback, after its safety copy has read the entries. */
+    const app = (meanwhile: () => Promise<void>) => {
+        const url = process.env.DATABASE_URL!;
+        const pooled = `${url}${url.includes("?") ? "&" : "?"}connection_limit=5&pool_timeout=3`;
+        const client = guardWrites(new PrismaClient({ datasourceUrl: pooled }));
+        let ran = false;
+        const during = client.$extends({
+            query: {
+                contentEntry: {
+                    async findMany({ args, query }) {
+                        const rows = await query(args);
+                        if (!ran && rollbackRunning()) {
+                            ran = true;
+                            await meanwhile();
+                        }
+                        return rows;
+                    },
+                },
+            },
+        });
+        return { client, service: new BackupsService(during as never) };
+    };
+    /** Run outside the rollback's own context, as another request would. */
+    const request = AsyncLocalStorage.snapshot();
+
+    it("refuses saves at once during a rollback, while reads and health stay up", async () => {
+        const snap = await backups.create(workspaceId, "manual");
+        const type = await aType();
+        const entry = await add("to-edit");
+        const results: string[] = [];
+        let healthy: unknown;
+        let read = 0;
+        let waited = 0;
+        const { client, service } = app(() =>
+            request(async () => {
+                const started = Date.now();
+                const data = { workspaceId, contentTypeId: type.id, slug: "typed-meanwhile", data: {} };
+                const saves = [
+                    ...Array.from({ length: 8 }, () => () => client.contentEntry.create({ data })),
+                    () => client.contentEntry.update({ where: { id: entry.id }, data: { slug: "changed" } }),
+                    () => client.$transaction(async (tx) => tx.contentEntry.create({ data })),
+                    () => client.$transaction([client.$executeRaw`SELECT pg_advisory_xact_lock(1)`, client.contentEntry.create({ data })]),
+                    () => client.media.create({ data: { workspaceId, filename: "a.png", mimeType: "image/png", size: 1, url: "/media/a.png" } }),
+                    () => client.contentVersion.create({ data: { entryId: entry.id, data: {}, status: "DRAFT", versionNumber: 9 } }),
+                ];
+                await Promise.all(saves.map((save) => save().then(() => results.push("saved"), (e: Error) => results.push(e.message))));
+                healthy = await new HealthController(client as never).check({ status: () => undefined } as never);
+                read = (await Promise.all(Array.from({ length: 10 }, () => client.contentEntry.count({ where: { workspaceId } })))).length;
+                waited = Date.now() - started;
+            }),
+        );
+        await service.rollback(workspaceId, snap.id, name);
+        expect(results).toHaveLength(13);
+        expect(new Set(results)).toEqual(new Set(["A rollback is running, try again shortly."]));
+        expect(healthy).toMatchObject({ status: "ok" });
+        expect(read).toBe(10);
+        expect(waited).toBeLessThan(2000);
+        // The flag is down again.
+        await client.contentEntry.create({ data: { workspaceId, contentTypeId: type.id, slug: "after", data: {} } });
+        await client.$disconnect();
+    }, 30_000);
+
+    it("makes a save from a second copy of the app wait, and keeps it", async () => {
+        const snap = await backups.create(workspaceId, "manual");
+        const type = await aType();
+        const other = new PrismaClient(); // a second copy: it has no refusal
+        let write: Promise<unknown> | undefined;
+        let landed = false;
+        let landedEarly = true;
+        const { client, service } = app(async () => {
+            write = other.contentEntry.create({ data: { workspaceId, contentTypeId: type.id, slug: "other-copy", data: {} } }).then(() => void (landed = true));
+            await new Promise((r) => setTimeout(r, 300));
+            landedEarly = landed;
+        });
+        await service.rollback(workspaceId, snap.id, name);
+        await write;
+        expect(landedEarly).toBe(false);
+        expect(await prisma.contentEntry.count({ where: { workspaceId, slug: "other-copy" } })).toBe(1);
+        await other.$disconnect();
+        await client.$disconnect();
+    }, 30_000);
+
+    it("tries once more after a deadlock, and lifts the refusal when a rollback fails", async () => {
+        const snap = await backups.create(workspaceId, "manual");
+        let failures = 1;
+        let message = "deadlock detected";
+        const failing = guardWrites(new PrismaClient()).$extends({
+            query: {
+                async $executeRawUnsafe({ args, query }) {
+                    if (String(args[0]).startsWith("LOCK TABLE") && failures-- > 0) throw new Error(message);
+                    return query(args);
+                },
+            },
+        });
+        const service = new BackupsService(failing as never);
+        await service.rollback(workspaceId, snap.id, name);
+        expect(failures).toBeLessThan(0); // locked twice
+        failures = 2;
+        await expect(service.rollback(workspaceId, snap.id, name)).rejects.toThrow(/deadlock/);
+        failures = 1;
+        message = "disk full";
+        await expect(service.rollback(workspaceId, snap.id, name)).rejects.toThrow(/disk full/);
+        expect(rollbackRunning()).toBe(false);
+        await failing.$disconnect();
+    }, 30_000);
+
+    it("leaves out a review whose reviewer is gone, and handles swapped API ids", async () => {
+        const reviewer = await prisma.user.create({ data: { email: `${uniq()}@example.com` } });
+        const entry = await add("reviewed");
+        await prisma.contentReview.create({ data: { entryId: entry.id, reviewerId: reviewer.id, decision: "APPROVED" } });
+        const second = await prisma.contentType.create({ data: { workspaceId, name: "Post", apiId: "post", pluralApiId: "posts", kind: "COLLECTION", schema: { fields: [] } } });
+        const first = await prisma.contentType.findFirstOrThrow({ where: { workspaceId, apiId: "service" } });
+        const snap = await backups.create(workspaceId, "manual");
+        await prisma.user.delete({ where: { id: reviewer.id } });
+        await prisma.contentType.update({ where: { id: first.id }, data: { apiId: "tmp" } });
+        await prisma.contentType.update({ where: { id: second.id }, data: { apiId: "service" } });
+        await prisma.contentType.update({ where: { id: first.id }, data: { apiId: "post" } });
+        await backups.rollback(workspaceId, snap.id, name);
+        expect((await prisma.contentType.findUniqueOrThrow({ where: { id: first.id } })).apiId).toBe("service");
+        expect((await prisma.contentType.findUniqueOrThrow({ where: { id: second.id } })).apiId).toBe("post");
+        expect(await prisma.contentReview.count({ where: { entryId: entry.id } })).toBe(0);
+        await prisma.contentType.delete({ where: { id: second.id } });
+    });
+
+    it("stores a big file in pieces, and downloads that are cut short don't crash", async () => {
+        const type = await aType();
+        await prisma.contentEntry.createMany({ data: Array.from({ length: 40 }, (_, i) => ({ workspaceId, contentTypeId: type.id, slug: `big-${i}`, data: { body: randomBytes(300_000).toString("base64") } })) });
+        const before = await entryState();
+        const b = await backups.create(workspaceId, "manual");
+        expect(await prisma.workspaceBackupPiece.count({ where: { backupId: b.id } })).toBeGreaterThan(3);
+        const data = await file(await backups.download(workspaceId, b.id));
+        expect(data.length).toBe(b.sizeBytes);
+        expect(JSON.parse(brotliDecompressSync(data).toString("utf8")).entries).toHaveLength(before.length);
+        await prisma.contentEntry.deleteMany({ where: { workspaceId, slug: { startsWith: "big-" } } });
+        await backups.rollback(workspaceId, b.id, name);
+        expect(await entryState()).toEqual(before);
+
+        // Over HTTP: the browser gives up, then the backup is deleted part way through.
+        const controller = new BackupsController(backups);
+        const app = express();
+        let finished = 0;
+        app.get("/d", (_req, res) => void controller.download({ workspaceId, role: { key: "super_admin" } } as never, b.id, res).then(() => finished++));
+        const server = app.listen(0);
+        const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/d`;
+        const stop = new AbortController();
+        const first = await fetch(url, { signal: stop.signal });
+        await first.body!.getReader().read();
+        stop.abort();
+        await expect.poll(() => finished).toBe(1);
+
+        const second = await fetch(url);
+        const reader = second.body!.getReader();
+        await reader.read();
+        await prisma.workspaceBackup.delete({ where: { id: b.id } });
+        await expect(
+            (async () => {
+                let got = 0;
+                for (let r = await reader.read(); !r.done; r = await reader.read()) got += r.value.length;
+                if (got < b.sizeBytes - (2 << 20)) throw new Error("cut off");
+            })(),
+        ).rejects.toThrow();
+        await expect.poll(() => finished).toBe(2);
+        server.close();
+    }, 60_000);
+
+    it("drops an unchanged daily snapshot without leaving pieces behind", async () => {
+        const b = await backups.create(workspaceId, "manual");
+        const pieces = () => prisma.workspaceBackupPiece.count({ where: { backup: { workspaceId } } });
+        const n = await pieces();
+        expect((await backups.create(workspaceId, "daily")).id).toBe(b.id);
+        expect(await pieces()).toBe(n);
+    });
+
+    it("rolls back more rows than one statement can name (32,767)", async () => {
+        const type = await aType();
+        const make = (prefix: string, n: number) => prisma.contentEntry.createMany({ data: Array.from({ length: n }, (_, i) => ({ workspaceId, contentTypeId: type.id, slug: `${prefix}-${i}`, data: { title: `${prefix} ${i}` } })) });
+        await prisma.contentEntry.deleteMany({ where: { workspaceId } });
+        await make("city", 34_000);
+        const b = await backups.create(workspaceId, "manual");
+        await make("junk", 600);
+        await prisma.$executeRaw`DELETE FROM "ContentEntry" WHERE "workspaceId" = ${workspaceId} AND "slug" LIKE 'city-1%'`;
+        const res = await backups.rollback(workspaceId, b.id, name);
+        expect(res.counts.entries).toBe(34_000);
+        expect(await prisma.contentEntry.count({ where: { workspaceId, slug: { startsWith: "city-" } } })).toBe(34_000);
+        expect(await prisma.contentEntry.count({ where: { workspaceId } })).toBe(34_000);
+    }, 120_000);
 });

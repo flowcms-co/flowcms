@@ -444,6 +444,8 @@ model EntryRelation {
   @@unique([fromId, fromField, toId])
   @@index([workspaceId, toId, fromTypeId, fromField])
   @@index([workspaceId, fromId, fromField])
+  // Deleting an entry cascades to the links pointing at it.
+  @@index([toId])
 }
 
 model ContentVersion {
@@ -921,13 +923,25 @@ model WorkspaceBackup {
   note        String?
   counts      Json // { types, entries, media, ... }
   sizeBytes   Int
-  data        Bytes // Brotli-compressed JSON
+  data        Bytes // Brotli-compressed JSON; empty when the file is in `pieces`
+  pieces      WorkspaceBackupPiece[]
   hash        String? // sha256 of the content, to skip a daily snapshot when nothing changed
+  fileHash    String? // sha256 of the stored file, checked before a rollback
   createdById String?
   createdBy   String?
   createdAt   DateTime  @default(now())
 
   @@index([workspaceId, createdAt])
+}
+
+/// A backup's file, in order, so it is written and read a little at a time.
+model WorkspaceBackupPiece {
+  backupId String
+  backup   WorkspaceBackup @relation(fields: [backupId], references: [id], onDelete: Cascade)
+  seq      Int
+  data     Bytes
+
+  @@id([backupId, seq])
 }
 
 /// A saved element (calculator, cost, steps, table) that pages link to by id
