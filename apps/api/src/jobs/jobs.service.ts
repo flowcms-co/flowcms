@@ -275,7 +275,8 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
                   : failList
                     ? `${job.failed} failed:${failList}`
                     : (extra.error ?? "The task failed."),
-        }).catch(() => undefined);
+            // A failure is emailed even with "Done" emails switched off.
+        }, { alwaysEmail: !ok }).catch(() => undefined);
     }
 
     private emit(workspaceId: string, userId: string, event: string, payload: unknown) {

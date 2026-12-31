@@ -45,12 +45,12 @@ const Profile = () => {
     }, [loadPrefs]);
 
     const togglePref = async (id: string, on: boolean) => {
-        const next = prefs.map((p) => (p.id === id ? { ...p, on } : p));
-        setPrefs(next);
+        setPrefs((prev) => prev.map((p) => (p.id === id ? { ...p, on } : p)));
         try {
             await api("/auth/notifications", {
                 method: "PATCH",
-                body: JSON.stringify({ prefs: Object.fromEntries(next.map((p) => [p.id, p.on])) }),
+                // Only the switch that changed, so nothing else is overwritten.
+                body: JSON.stringify({ prefs: { [id]: on } }),
             });
         } catch {
             setPrefs((prev) => prev.map((p) => (p.id === id ? { ...p, on: !on } : p))); // revert

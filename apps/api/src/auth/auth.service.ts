@@ -21,6 +21,7 @@ import { SESSION_POLICY_PORT, type SessionPolicyPort } from "./session-policy.po
 import type { AuthUser } from "./types";
 import { resetFingerprint, resetLink, verifyResetToken } from "./reset-token";
 import { assertPersonName } from "../common/actor";
+import { PUBLISH_MAIL_PREF } from "../notifications/publish-mail.service";
 
 const STUDIO = process.env.STUDIO_URL ?? "http://localhost:3000";
 
@@ -173,15 +174,29 @@ export class AuthService {
         return { prefs: (u?.notificationPrefs ?? {}) as Record<string, boolean>, digestFrequency: u?.digestFrequency ?? "off" };
     }
 
-    /** Persist per-event email toggles + (optionally) the digest frequency. */
+    /** Save one email switch and/or the digest frequency. Merged in the database, so
+     *  switches that weren't touched keep their value. */
     async setNotificationPrefs(userId: string, prefs: Record<string, boolean>, digestFrequency?: string) {
-        await this.prisma.user.update({
-            where: { id: userId },
-            data: {
-                notificationPrefs: prefs as object,
-                ...(digestFrequency && ["off", "daily", "weekly"].includes(digestFrequency) ? { digestFrequency } : {}),
-            },
-        });
+        const changed = Object.entries(prefs).filter(([, v]) => typeof v === "boolean");
+        // A studio tab from before an upgrade sends every switch, stale ones included.
+        if (changed.length > 1) throw new BadRequestException("Reload the page, then change the switch again.");
+        if (changed.length) {
+            const patch = Object.fromEntries(changed);
+            const on = patch[PUBLISH_MAIL_PREF];
+            // The publish summary counts from the moment it is switched on.
+            if (on === true) {
+                const u = await this.prisma.user.findUnique({ where: { id: userId }, select: { notificationPrefs: true } });
+                if ((u?.notificationPrefs as Record<string, unknown> | null)?.[PUBLISH_MAIL_PREF] !== true) {
+                    await this.prisma.membership.updateMany({ where: { userId }, data: { publishMailAt: new Date() } });
+                }
+            } else if (on === false) {
+                await this.prisma.membership.updateMany({ where: { userId }, data: { publishMailAt: null } });
+            }
+            await this.prisma.$executeRaw`UPDATE "User" SET "notificationPrefs" = (CASE WHEN jsonb_typeof("notificationPrefs") = 'object' THEN "notificationPrefs" ELSE '{}'::jsonb END) || ${JSON.stringify(patch)}::jsonb WHERE "id" = ${userId}`;
+        }
+        if (digestFrequency && ["off", "daily", "weekly"].includes(digestFrequency)) {
+            await this.prisma.user.update({ where: { id: userId }, data: { digestFrequency } });
+        }
         return { ok: true };
     }
 

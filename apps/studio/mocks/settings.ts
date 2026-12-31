@@ -100,11 +100,12 @@ export const integrations: Integration[] = [
 ];
 
 export const notificationPrefs = [
-    { id: "n1", label: "Content submitted for review", on: true },
-    { id: "n2", label: "Content published", on: true },
+    { id: "n1", label: "Review updates (submitted, approved, changes, scheduled)", on: true },
+    { id: "n2", label: "Your content was published", on: true },
+    { id: "n7", label: "Email me when any page is published", on: false },
     { id: "n3", label: "Comments & mentions", on: true },
     { id: "n4", label: "Weekly SEO digest", on: false },
-    { id: "n5", label: "AI generation completed", on: false },
+    { id: "n8", label: "Done emails for AI generation and background tasks", on: true },
     { id: "n6", label: "Weekly internal link opportunities email", on: true },
 ];
 

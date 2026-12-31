@@ -159,6 +159,8 @@ model Membership {
   weeklyGoal      Int?
   weeklyGoalTopic String?
   createdAt   DateTime  @default(now())
+  // Publishes up to this moment have been covered by the user's publish summary email.
+  publishMailAt DateTime?
 
   @@unique([userId, workspaceId])
   @@index([workspaceId])

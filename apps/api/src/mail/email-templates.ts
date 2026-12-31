@@ -167,6 +167,20 @@ export const DEFAULT_TEMPLATES: Record<string, { name: string; subject: string; 
                 button("View it live", "{{link}}"),
         }),
     },
+    publish_summary: {
+        name: "Publish summary",
+        subject: "{{count}} page{{plural}} published on {{workspace}}",
+        html: layout({
+            preheader: "Here's what just went live.",
+            illustration: "ill-content_published.jpg",
+            headline: "{{count}} page{{plural}} published",
+            content:
+                text("Hi {{name}}, this went live on <b>{{workspace}}</b>:") +
+                panel(`<div class="body-txt" style="font-size:14px;line-height:1.7;color:${BODY};word-break:break-word;overflow-wrap:break-word;">{{items}}</div>`) +
+                text("{{more}}") +
+                button("Open Flow CMS", "{{studioUrl}}/content"),
+        }),
+    },
     alert: {
         name: "Notification",
         subject: "{{title}}",

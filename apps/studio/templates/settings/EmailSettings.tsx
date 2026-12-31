@@ -231,6 +231,7 @@ const SAMPLE_VARS: Record<string, Record<string, string>> = {
     content_published: { name: "Sarah", title: "Rebranding without the risk", link: "#" },
     alert: { name: "Sarah", title: "Weekly SEO scan finished", body: "Your scheduled scan found 3 quick wins and fixed 12 safe issues automatically.", link: "#" },
     digest: { name: "Sarah", count: "4", plural: "s", items: "“Rebranding without the risk” was published<br>Daniel submitted “Voice search in 2026” for review<br>2 assets were added to the library", link: "#" },
+    publish_summary: { name: "Sarah", count: "2", plural: "s", items: "Rebranding without the risk (Article)<br>Plumbing in Austin (City page)", more: "" },
 };
 
 /** Tokens each template understands (chips insert them at the cursor). */
@@ -241,6 +242,7 @@ const TEMPLATE_VARS: Record<string, string[]> = {
     content_published: ["name", "title", "link", "workspace", "studioUrl"],
     alert: ["name", "title", "body", "link", "workspace", "studioUrl"],
     digest: ["name", "count", "plural", "items", "link", "workspace", "studioUrl"],
+    publish_summary: ["name", "count", "plural", "items", "more", "workspace", "studioUrl"],
 };
 
 /**

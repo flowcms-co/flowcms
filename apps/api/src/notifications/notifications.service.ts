@@ -1,13 +1,27 @@
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import { escapeHtml } from "@flowcms/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { MailService } from "../mail/mail.service";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
+import { PUBLISH_MAIL_PREF, summaryScope } from "./publish-mail.service";
+import { RBAC_PORT, type RbacPort } from "../content/rbac.port";
 
 export type NotificationInput = { type: string; title: string; body?: string; href?: string };
 
 const REVIEWER_ROLES = new Set(["super_admin", "admin", "search_strategist"]);
 const STUDIO = process.env.STUDIO_URL ?? "http://localhost:3000";
+
+/** The profile toggle (User.notificationPrefs key) that controls each notice's email. */
+const EMAIL_PREF: Record<string, string> = {
+    review_requested: "n1",
+    approved: "n1",
+    changes_requested: "n1",
+    scheduled: "n1",
+    published: "n2",
+    mention: "n3",
+    // "n5" (the older switch for these) is ignored: it was saved as off by default.
+    job: "n8",
+};
 
 @Injectable()
 export class NotificationsService {
@@ -15,6 +29,7 @@ export class NotificationsService {
         private readonly prisma: PrismaService,
         private readonly mail: MailService,
         private readonly realtime: RealtimeGateway,
+        @Optional() @Inject(RBAC_PORT) private readonly rbac?: RbacPort,
     ) {}
 
     /** Push the new notification + fresh unread count to the user's live sockets. */
@@ -29,10 +44,10 @@ export class NotificationsService {
     }
 
     /** Create one notification + fire a best-effort email alert (no-op without SMTP). */
-    async create(workspaceId: string, userId: string, n: NotificationInput, opts: { email?: boolean } = {}) {
+    async create(workspaceId: string, userId: string, n: NotificationInput, opts: { email?: boolean; alwaysEmail?: boolean } = {}) {
         const created = await this.prisma.notification.create({ data: { workspaceId, userId, ...n } });
         void this.pushRealtime(workspaceId, userId, created);
-        if (opts.email !== false) void this.emailAlert(workspaceId, userId, n).catch(() => {});
+        if (opts.email !== false) void this.emailAlert(workspaceId, userId, n, opts.alwaysEmail).catch(() => {});
         return created;
     }
 
@@ -48,9 +63,15 @@ export class NotificationsService {
         return { count: ids.length };
     }
 
-    private async emailAlert(workspaceId: string, userId: string, n: NotificationInput) {
-        const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { email: true, name: true } });
+    private async emailAlert(workspaceId: string, userId: string, n: NotificationInput, always = false) {
+        const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { email: true, name: true, notificationPrefs: true } });
         if (!user?.email) return;
+        const prefs = (user.notificationPrefs ?? {}) as Record<string, unknown>;
+        // Only an explicit "off" stops the email; a user who never saved toggles gets it.
+        const key = EMAIL_PREF[n.type];
+        if (!always && key && prefs[key] === false) return;
+        // The publish summary email already covers this one.
+        if (n.type === "published" && prefs[PUBLISH_MAIL_PREF] === true && (await this.inSummary(workspaceId, userId, n.href))) return;
         const ws = await this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { name: true } });
         await this.mail.sendTemplate(workspaceId, "alert", user.email, {
             name: user.name ?? "there",
@@ -59,6 +80,18 @@ export class NotificationsService {
             body: n.body ?? "",
             link: STUDIO + (n.href ?? "/notifications"),
         });
+    }
+
+    /** Whether the user's publish summary will list the entry this notice links to. */
+    private async inSummary(workspaceId: string, userId: string, href?: string) {
+        const m = await this.prisma.membership.findFirst({ where: { workspaceId, userId }, select: { role: { select: { permissions: true, allowedTypeIds: true } } } });
+        if (!m) return false;
+        const scope = await summaryScope(m.role, this.rbac);
+        if (!scope.read) return false;
+        if (!scope.typeIds) return true;
+        const id = href?.split("id=")[1];
+        const entry = id ? await this.prisma.contentEntry.findFirst({ where: { id, workspaceId }, select: { contentTypeId: true } }) : null;
+        return !!entry && scope.typeIds.includes(entry.contentTypeId);
     }
 
     /** Members who should be notified of review-worthy events (excluding the actor). */

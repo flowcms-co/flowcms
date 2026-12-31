@@ -15,7 +15,18 @@ export type ConnectApiInput = { apiKey: string; from: string };
 export type ConnectInput =
     | ({ provider: "smtp" } & ConnectSmtpInput)
     | ({ provider: "resend" | "sendgrid" } & ConnectApiInput);
-export type SendResult = { sent: boolean; reason?: string; error?: string; messageId?: string };
+export type SendResult = { sent: boolean; reason?: string; error?: string; messageId?: string; maybeAccepted?: boolean };
+
+/** Whether a failed send may still have reached the provider: the connection dropped or
+ *  timed out without an answer, at a point we can't tell from before the message went. */
+export function maybeAccepted(err: unknown): boolean {
+    const e = err as { code?: string; responseCode?: number; timeoutType?: string; message?: string; cause?: { code?: string } };
+    // A reply, or a timeout while still connecting (nodemailer names the phase), means nothing was sent.
+    if (e.responseCode || (e.timeoutType && e.timeoutType !== "SOCKET_TIMEOUT")) return false;
+    const detail = `${e.message ?? ""} ${e.cause?.code ?? ""}`;
+    if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|UND_ERR_CONNECT_TIMEOUT/.test(detail)) return false;
+    return !["EDNS", "EAUTH", "ETLS", "EENVELOPE"].includes(e.code ?? "");
+}
 
 const RESEND_ENDPOINT = "https://api.resend.com/emails";
 const SENDGRID_ENDPOINT = "https://api.sendgrid.com/v3/mail/send";
@@ -127,7 +138,7 @@ export class MailService {
             return { sent: true, messageId: data.id };
         } catch (err) {
             this.logger.error(`Resend send failed → ${msg.to}`, err as Error);
-            return { sent: false, error: (err as Error).message };
+            return { sent: false, error: (err as Error).message, maybeAccepted: maybeAccepted(err) };
         }
     }
 
@@ -152,7 +163,7 @@ export class MailService {
             return { sent: true, messageId: res.headers.get("x-message-id") ?? undefined };
         } catch (err) {
             this.logger.error(`SendGrid send failed → ${msg.to}`, err as Error);
-            return { sent: false, error: (err as Error).message };
+            return { sent: false, error: (err as Error).message, maybeAccepted: maybeAccepted(err) };
         }
     }
 
@@ -176,7 +187,7 @@ export class MailService {
             return { sent: true, messageId: info.messageId };
         } catch (err) {
             this.logger.error(`Email send failed → ${msg.to}`, err as Error);
-            return { sent: false, error: (err as Error).message };
+            return { sent: false, error: (err as Error).message, maybeAccepted: maybeAccepted(err) };
         }
     }
 
