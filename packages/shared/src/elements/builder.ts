@@ -31,6 +31,7 @@ export const MAX_FIELDS = 40;
 export const MAX_OPTIONS = 40;
 export const MAX_PLAN_OPTIONS = 12;
 export const MAX_ADVICE = 10;
+export const MAX_OPEN = 8;
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
@@ -250,6 +251,32 @@ export function validateConfig(cfg: BuilderConfig): string[] {
         if (!a.text) out.push(`Advice line ${i + 1} needs text.`);
     });
     return out;
+}
+
+/**
+ * An opening choice (`data-open`: field id to value) put over a config: each named field's default is replaced.
+ * `config` is a new copy, the input is never changed. Any problem means the choice must not be used at all,
+ * because a calculator that fell back to another default would show the wrong price.
+ */
+export function applyOpen(raw: unknown, open: unknown): { config: BuilderConfig; problems: string[] } {
+    const config = normConfig(raw);
+    const problems: string[] = [];
+    if (!open || typeof open !== "object" || Array.isArray(open)) return { config, problems: ["The opening choice could not be read."] };
+    const entries = Object.entries(open);
+    if (entries.length > MAX_OPEN) problems.push(`The opening choice can set at most ${MAX_OPEN} fields.`);
+    for (const [id, value] of entries) {
+        const f = config.fields.find((x) => x.id === id);
+        if (!f) problems.push(`The opening choice names a field that does not exist: “${id}”.`);
+        else if (f.type === "choice") {
+            if (typeof value === "string" && f.options.some((o) => o.label === value)) f.default = value;
+            else problems.push(`${f.label}: the opening choice “${String(value)}” is not one of the options.`);
+        } else if (f.type === "addon") {
+            if (typeof value === "boolean") f.default = value;
+            else problems.push(`${f.label}: the opening choice must be ticked or not ticked.`);
+        } else if (typeof value === "number" && Number.isFinite(value) && value >= f.min && value <= f.max) f.default = value;
+        else problems.push(`${f.label}: the opening number must be from ${f.min} to ${f.max}.`);
+    }
+    return { config, problems };
 }
 
 /** The inputs and the result of a config at its defaults: the markup a reader sees before any script runs. */

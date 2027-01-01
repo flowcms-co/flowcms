@@ -100,7 +100,8 @@ export const FlowElement = Node.create({
     draggable: true,
     addAttributes() {
         // templateId: the workspace template this element links to (its values are then only a fallback snapshot).
-        return { template: { default: "steps" }, values: { default: {} }, templateId: { default: null } };
+        // open: a calculator's opening choice, kept as the raw attribute text so that even an unreadable one is saved back.
+        return { template: { default: "steps" }, values: { default: {} }, templateId: { default: null }, open: { default: null } };
     },
     parseHTML() {
         return [
@@ -114,13 +115,19 @@ export const FlowElement = Node.create({
                     } catch {
                         /* keep null */
                     }
-                    return { template: node.getAttribute("data-flow-element") ?? "", values, templateId: node.getAttribute("data-template") || null };
+                    return { template: node.getAttribute("data-flow-element") ?? "", values, templateId: node.getAttribute("data-template") || null, open: node.getAttribute("data-open") };
                 },
             },
         ];
     },
     renderHTML({ node }) {
-        return ["div", { "data-flow-element": String(node.attrs.template), ...(node.attrs.templateId ? { "data-template": String(node.attrs.templateId) } : {}), "data-values": safeJson(node.attrs.values ?? {}) }];
+        let open: string | null = node.attrs.open;
+        try {
+            if (open !== null) open = safeJson(JSON.parse(open));
+        } catch {
+            /* unreadable: written back as it was, so validation still reports it */
+        }
+        return ["div", { "data-flow-element": String(node.attrs.template), ...(node.attrs.templateId ? { "data-template": String(node.attrs.templateId) } : {}), ...(open !== null ? { "data-open": open } : {}), "data-values": safeJson(node.attrs.values ?? {}) }];
     },
     addNodeView() {
         return ReactNodeViewRenderer(ElementNodeView);

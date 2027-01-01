@@ -102,7 +102,7 @@ describe("elements in the editor", () => {
         const editor = open(stored);
         const node = editor.state.doc.child(1);
         expect(node.type.name).toBe("flowElement");
-        expect(node.attrs).toEqual({ template: "steps", values, templateId: null });
+        expect(node.attrs).toEqual({ template: "steps", values, templateId: null, open: null });
         expect(editor.getHTML()).toBe(stored);
     });
 
@@ -121,8 +121,27 @@ describe("elements in the editor", () => {
     it("a linked element keeps its template id and snapshot byte for byte", () => {
         const linked = `<p>Intro</p>${elementHtml("steps", values, "tpl123")}<p>After</p>`;
         const editor = open(linked);
-        expect(editor.state.doc.child(1).attrs).toEqual({ template: "steps", values, templateId: "tpl123" });
+        expect(editor.state.doc.child(1).attrs).toEqual({ template: "steps", values, templateId: "tpl123", open: null });
         expect(editor.getHTML()).toBe(linked);
+    });
+
+    it("keeps a calculator's opening choice byte for byte, also when another block is edited", () => {
+        const open1 = { kind: 'Large "B" & more', extra: true, size: 4 };
+        const original = `<h2>Costs</h2>\n${elementHtml("calculator", { preset: "builder" }, "tpl123", open1)}\n<p>Old words.</p>`;
+        const editor = open(original);
+        const baseline = editor.getHTML();
+        expect(baseline).toContain(elementHtml("calculator", { preset: "builder" }, "tpl123", open1));
+        retype(editor, "Old", "New");
+        const out = new RichTextTracker();
+        out.load(original);
+        out.ready(baseline);
+        expect(out.changed(editor.getHTML())).toBe(true);
+        expect(out.current).toBe(original.replace("Old", "New"));
+    });
+
+    it("does not drop an unreadable opening choice on save", () => {
+        const html = open('<div data-flow-element="calculator" data-open="{broken" data-values="{}"></div>').getHTML();
+        expect(html).toContain('data-open="{broken"');
     });
 
     it("an unreadable element is kept as a node, not dropped", () => {
