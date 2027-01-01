@@ -8,7 +8,7 @@ import { FetchSession, safeFetch } from "../common/ssrf";
 import { CacheService } from "../cache/cache.service";
 import { ContentEntriesService, NOT_PUBLISHED_MESSAGE } from "../content/content-entries.service";
 import { buildOverview, inWindow, lastDay, type Snap } from "../analytics/analytics-math";
-import { SitePagesService, absoluteUrl } from "./site-pages.service";
+import { SitePagesService, absoluteUrl, type SitePages } from "./site-pages.service";
 import { sitemapLastmods, crawlSeeds, mapLimit, parsePsi, pctChange, psiReason, psiUrl, singleFlight, sitemapLocs, speedScore, type PsiResult } from "./seo-math";
 import type { LiveFacts } from "./audit/audit-engine";
 import { linkedPaths, norm } from "./link-opportunities";
@@ -110,7 +110,7 @@ export class SeoService {
         const cfg = await this.linkSettings(workspaceId);
         if (!cfg.enabled) return { enabled: false, maxLinks: cfg.maxLinks, targets: [] };
         const [pages, impressions, crawl] = await Promise.all([this.sitePages.pages(workspaceId), this.impressionsByPath(workspaceId), this.cache.get<SeoCacheResult>(this.crawlKey(workspaceId)).catch(() => null)]);
-        return { enabled: true, maxLinks: cfg.maxLinks, targets: buildLinkTargets(this.withCrawl(pages, crawl), impressions, neverOf(cfg)) };
+        return { enabled: true, maxLinks: cfg.maxLinks, targets: buildLinkTargets(this.withCrawl(pages, crawl), impressions, neverOf(cfg)), ...(pages.total ? { checked: pages.length, total: pages.total } : {}) };
     }
 
     /** The stored Link Assist settings (defaults when none are stored). The caller decides whether they apply (Enterprise). */
@@ -201,7 +201,9 @@ export class SeoService {
         } finally {
             heavy.close();
         }
-        return { ...found, siteUrl, scannedAt: new Date().toISOString() };
+        // A capped scan cannot tell an orphan from a page linked by one it did not read, so it names none.
+        const capped = pages.total ? { total: pages.total, orphans: [], unchecked: pages.total } : {};
+        return { ...found, ...capped, siteUrl, scannedAt: new Date().toISOString() };
     }
 
     /**
@@ -1167,8 +1169,10 @@ export class SeoService {
         const [{ locs, ...files }, pageMap, mapped] = await Promise.all([
             this.rootFiles(site, await this.sitePages.crawlRate(workspaceId)),
             this.gscDimension(workspaceId, "page"),
-            this.sitePages.pages(workspaceId).catch(() => []),
+            this.sitePages.pages(workspaceId, undefined, false, true).catch(() => [] as SitePages),
         ]);
+        // On a capped site a noindexed URL may belong to a page not in `mapped`: its type's URL prefix says it is meant.
+        const hidden = mapped.total ? (await this.sitePages.pageTypes(workspaceId)).map((t) => (t.schema ?? {}) as { noindexIntended?: unknown; routePattern?: unknown }).filter((s) => s.noindexIntended === true).map((s) => String(s.routePattern ?? "").split("{")[0]).filter((x) => x.length > 1) : [];
         const gscTop = [...pageMap.entries()].sort((a, b) => b[1].impressions - a[1].impressions).map(([u]) => u).slice(0, 10);
         const seenType = new Set<string>();
         const perType = mapped.filter((p) => !seenType.has(p.typeId) && !!seenType.add(p.typeId)).map((p) => absoluteUrl(site, p.path));
@@ -1197,7 +1201,7 @@ export class SeoService {
         const pages = fetched
             .filter((f) => f.ok && f.html)
             .map((f) => this.parsePage(f.url, f.html, f.xRobots))
-            .map((p) => ({ ...p, noindexUnexpected: !p.indexable && !intended.has(p.path.replace(/(.)\/+$/, "$1")) && !!rankSignal(p.path, signals) }));
+            .map((p) => ({ ...p, noindexUnexpected: !p.indexable && !intended.has(p.path.replace(/(.)\/+$/, "$1")) && !hidden.some((h) => p.path.startsWith(h)) && !!rankSignal(p.path, signals) }));
         const blocked = fetched.filter((f) => !f.ok).map((f) => ({ url: f.url, status: f.status }));
         const crawledAt = new Date().toISOString();
 
@@ -1348,7 +1352,7 @@ export class SeoService {
         this.psiRunning.add(workspaceId);
         try {
             const key = await this.connectorKey(workspaceId, "pagespeed");
-            const mapped = await this.sitePages.pages(workspaceId).catch(() => []);
+            const mapped = await this.sitePages.pages(workspaceId, undefined, false, true).catch(() => []);
             const seenType = new Set<string>();
             const perType = mapped.filter((p) => !seenType.has(p.typeId) && !!seenType.add(p.typeId)).map((p) => absoluteUrl(site, p.path));
             const urls = crawlSeeds(site, [perType], this.PSI_MAX_URLS);

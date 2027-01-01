@@ -17,7 +17,7 @@ import {
 } from "./audit-engine";
 import { lookupCode } from "./seo-codes";
 import { entryToPageInput, type ParseContext } from "./parse-content";
-import { SitePagesService, absoluteUrl, rankPages, type SitePage } from "../site-pages.service";
+import { SitePagesService, absoluteUrl, rankPages, SITE_CAP, type SitePage } from "../site-pages.service";
 import { Stopped, isTransient, type Rate } from "../polite";
 import { ESCALATE_ROUNDS, RUN_BUDGET, SAMPLE_SIZE, estimateSeconds, fetchOrder, inferLive, planRun, pushTo, type Action, type Cand, type PlanRow, type RunMode, type Sampled } from "./audit-plan";
 import { verifyType } from "./audit-sample";
@@ -325,13 +325,15 @@ export class SeoAuditService {
     private async planFor(workspaceId: string, mode: RunMode) {
         // Rows are stamped with the moment the pages were read: an edit made during the run still reads as newer.
         const at = new Date();
-        const [published, site, rows, impressions] = await Promise.all([
+        const [published, site, impressions] = await Promise.all([
             this.sitePages.pages(workspaceId),
             this.sitePages.siteUrl(workspaceId),
-            this.prisma.pageAudit.findMany({ where: { workspaceId, task: PAGE }, select: { id: true, target: true, fetchedAt: true, lastCheckedAt: true, contentHash: true, live: true } }),
             this.seo.impressionsByPath(workspaceId).catch(() => new Map<string, number>()),
         ]);
         const pages = published.map(annotate);
+        const total = published.total ?? published.length;
+        // On a capped site only the selected pages' rows are read, never the whole ledger.
+        const rows = await this.ledger(workspaceId, published.total ? published.map((p) => p.id) : undefined);
         const rowById = new Map<string, PlanRow & { live: (LiveFacts & Partial<NotChecked>) | null; row: Ledger }>(
             rows.map((r) => {
                 const live = (r.live ?? null) as (LiveFacts & Partial<NotChecked>) | null;
@@ -341,13 +343,40 @@ export class SeoAuditService {
         // The site's own change signal. One or a few requests, only when there is something to compare with.
         const lastmod = site && mode === "changed" && rows.some((r) => r.fetchedAt) ? await this.seo.sitemapLastmod(site, await this.sitePages.crawlRate(workspaceId)).catch(() => new Map<string, Date>()) : undefined;
         const actions = planRun(pages, rowById, { mode, lastmod, hasSite: !!site, impressions });
-        return { pages, site, rowById, actions, impressions, at };
+        return { pages, total, site, rowById, actions, impressions, at };
+    }
+
+    private async ledger(workspaceId: string, targets?: string[]) {
+        const read = (only?: string[]) => this.prisma.pageAudit.findMany({ where: { workspaceId, task: PAGE, ...(only ? { target: { in: only } } : {}) }, select: { id: true, target: true, fetchedAt: true, lastCheckedAt: true, contentHash: true, live: true } });
+        if (!targets) return read();
+        const out: Awaited<ReturnType<typeof read>> = [];
+        for (let i = 0; i < targets.length; i += 2000) {
+            out.push(...(await read(targets.slice(i, i + 2000))));
+            await tick();
+        }
+        return out;
+    }
+
+    /** Drop the rows of entries that are no longer published pages. For a capped site, where the run's
+     *  page list is not all of them, so "not in the list" would delete rows that still count. */
+    private async pruneLedger(workspaceId: string) {
+        const typeIds = (await this.sitePages.pageTypes(workspaceId)).map((t) => t.id);
+        for (let after = ""; ; ) {
+            const ids = (await this.prisma.pageAudit.findMany({ where: { workspaceId, task: PAGE, ...(after ? { target: { gt: after } } : {}) }, select: { target: true }, orderBy: { target: "asc" }, take: 2000 })).map((r) => r.target);
+            if (!ids.length) return;
+            const live = new Set((await this.prisma.contentEntry.findMany({ where: { workspaceId, id: { in: ids }, status: "PUBLISHED", contentTypeId: { in: typeIds } }, select: { id: true } })).map((e) => e.id));
+            const gone = ids.filter((id) => !live.has(id));
+            if (gone.length) await this.prisma.pageAudit.deleteMany({ where: { workspaceId, task: PAGE, target: { in: gone } } });
+            if (ids.length < 2000) return;
+            after = ids[ids.length - 1];
+            await tick();
+        }
     }
 
     /** Before a run: how many pages it will fetch and roughly how long that takes
      *  at the current rate (it speeds up if the site allows, slows if it objects). */
     async plan(workspaceId: string, mode: RunMode = "changed") {
-        const { pages, site, actions } = await this.planFor(workspaceId, mode);
+        const { pages, total, site, actions } = await this.planFor(workspaceId, mode);
         const count = (a: Action) => [...actions.values()].filter((x) => x === a).length;
         const rate = await this.sitePages.crawlRate(workspaceId);
         const rps = site ? this.seo.currentRate(site, rate) : rate.start;
@@ -357,7 +386,7 @@ export class SeoAuditService {
         const worstCase = Math.min(RUN_BUDGET, toFetch + sampledTypes * ESCALATE_ROUNDS * SAMPLE_SIZE);
         const every = pages.length;
         return {
-            mode, total: pages.length, toFetch, reuse: count("reuse"), sampled: count("infer"), rps, maxRps: rate.max, live: !!site,
+            mode, total: pages.length, ...(total > pages.length ? { siteTotal: total } : {}), toFetch, reuse: count("reuse"), sampled: count("infer"), rps, maxRps: rate.max, live: !!site,
             estimatedSeconds: estimateSeconds(toFetch, rps),
             /** Most requests this run can make, and how long that takes, if samples disagree. */
             worstCaseRequests: worstCase, worstCaseSeconds: estimateSeconds(worstCase, rps), budget: RUN_BUDGET,
@@ -399,7 +428,7 @@ export class SeoAuditService {
     private readonly running = new Set<string>();
 
     private async auditLocked(workspaceId: string, onProgress: Progress | undefined, mode: RunMode) {
-        const { pages, site, rowById, actions, impressions, at } = await this.planFor(workspaceId, mode);
+        const { pages, total: siteTotal, site, rowById, actions, impressions, at } = await this.planFor(workspaceId, mode);
         const [media, baseRate] = await Promise.all([this.altRows(workspaceId), this.sitePages.crawlRate(workspaceId)]);
         const altFor = altLookupFrom(media);
         // A wait at the rate gate (the site asked us to slow down) gives up within a
@@ -408,7 +437,7 @@ export class SeoAuditService {
         // `requests` counts every live request of the run, redirect hops and extra files included.
         const rate: Rate = { ...baseRate, session, requests: { n: 0, max: mode === "sweep" ? Infinity : RUN_BUDGET }, stop: async () => (await this.cache.get<string>(this.ctlKey(workspaceId))) === "cancel" };
         try {
-            return await this.runAudit(workspaceId, mode, onProgress, { pages, site, rowById, actions, impressions, at, media, altFor, rate });
+            return await this.runAudit(workspaceId, mode, onProgress, { pages, total: siteTotal, site, rowById, actions, impressions, at, media, altFor, rate });
         } finally {
             session.close();
             // Whatever way the run ended, it leaves no "in progress" or pause/cancel flag behind.
@@ -421,9 +450,10 @@ export class SeoAuditService {
         workspaceId: string,
         mode: RunMode,
         onProgress: Progress | undefined,
-        { pages, site, rowById, actions, impressions, at, media, altFor, rate }: Awaited<ReturnType<SeoAuditService["planFor"]>> & { media: { url: string; alt: string | null }[]; altFor: AltLookup; rate: Rate },
+        { pages, total: siteTotal, site, rowById, actions, impressions, at, media, altFor, rate }: Awaited<ReturnType<SeoAuditService["planFor"]>> & { media: { url: string; alt: string | null }[]; altFor: AltLookup; rate: Rate },
     ) {
-        await this.prisma.pageAudit.deleteMany({ where: { workspaceId, task: PAGE, target: { notIn: pages.map((p) => p.id) } } });
+        if (siteTotal > pages.length) await this.pruneLedger(workspaceId);
+        else await this.prisma.pageAudit.deleteMany({ where: { workspaceId, task: PAGE, target: { notIn: pages.map((p) => p.id) } } });
         const of = (a: Action) => pages.filter((p) => actions.get(p.id) === a);
         let toFetch = fetchOrder(of("fetch"), rowById, impressions);
         const toInfer = of("infer");
@@ -569,7 +599,7 @@ export class SeoAuditService {
         await this.rebuild(workspaceId);
         toFetch = [];
         if (rejected) throw new PrefixRejected();
-        return { scanned: pages.length, checked: c.changed + c.unchanged, ...c, notChecked, cancelled, escalatedTypes, mixedTypes, unverified, requests: counter.n, budgetHit, mode, live: !!site, rps: site ? this.seo.currentRate(site, rate) : null };
+        return { ...(siteTotal > pages.length ? { siteTotal } : {}), scanned: pages.length, checked: c.changed + c.unchanged, ...c, notChecked, cancelled, escalatedTypes, mixedTypes, unverified, requests: counter.n, budgetHit, mode, live: !!site, rps: site ? this.seo.currentRate(site, rate) : null };
     }
 
     /** The site says these URLs changed (or that it was deployed): mark the pages
@@ -640,7 +670,9 @@ export class SeoAuditService {
         const rows = await this.prisma.pageAudit.findMany({
             where: { workspaceId, task: PAGE, ...this.currentRows },
             orderBy: [{ severity: "desc" }, { target: "asc" }],
-            ...(page ? { take: page.limit, skip: page.offset } : {}),
+            // Without a page: at most SITE_CAP rows, worst first (a huge site's ledger does not fit whole).
+            take: page?.limit ?? SITE_CAP,
+            skip: page?.offset ?? 0,
         });
         const titles = new Map<string, string>();
         const ids = rows.map((r) => r.entryId).filter((x): x is string => !!x);
@@ -1064,9 +1096,12 @@ export class SeoAuditService {
         // large sites need it. The pages compared are the most-seen ones (Search
         // Console impressions), else the newest, and the result carries how many of
         // the total were covered so a partial check never reads as "no duplicates".
+        // A capped site read its newest pages only, so the totals are the whole site's.
+        const all = published.total ?? indexable.length;
+        const how: Coverage["by"] = published.total ? "recency" : by;
         const coverage = {
-            duplicates: { checked: dupSet.length, total: indexable.length, capped: dupSet.length < indexable.length, by },
-            links: { checked: links.pages ?? 0, total: (links as { total?: number }).total ?? links.pages ?? 0, capped: (links.pages ?? 0) < ((links as { total?: number }).total ?? 0), by },
+            duplicates: { checked: dupSet.length, total: all, capped: dupSet.length < all, by: how },
+            links: { checked: links.pages ?? 0, total: (links as { total?: number }).total ?? links.pages ?? 0, capped: (links.pages ?? 0) < ((links as { total?: number }).total ?? 0), by: how },
         };
         // Clustered pages get one finding per cluster (green clusters none); the rest
         // keep the per-page check, against every page compared.
