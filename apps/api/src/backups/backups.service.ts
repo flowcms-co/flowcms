@@ -227,7 +227,8 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
 
     /** After a snapshot has committed: tidy up and record it. */
     private async saved(workspaceId: string, { row, fresh }: Awaited<ReturnType<BackupsService["build"]>>) {
-        await this.prune(workspaceId);
+        // The work is done and saved: a tidy-up that fails must not report it as failed.
+        await this.prune(workspaceId).catch((e: Error) => this.logger.warn(`pruning old backups failed: ${e.message}`));
         if (fresh && row.kind !== "daily") await this.audit?.log({ workspaceId, action: "workspace.backup", resource: "WorkspaceBackup", resourceId: row.id, title: row.kind, metadata: { counts: row.counts as Prisma.InputJsonValue, ...(row.note ? { note: row.note } : {}) } });
         return presentBackup(row);
     }

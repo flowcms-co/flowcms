@@ -418,8 +418,9 @@ export class PublicQueryService {
     }
 
     /** Entries by id, in that order. Bodies are left unread when only an entry's own columns were asked for. */
-    private async rowsOf(ids: string[], columnsOnly: boolean): Promise<ContentEntry[]> {
-        const where = { id: { in: ids } };
+    private async rowsOf(ids: string[], columnsOnly: boolean, preview?: boolean): Promise<ContentEntry[]> {
+        // Asked again: one unpublished since its id was read must not be delivered.
+        const where = { id: { in: ids }, ...(preview ? {} : { status: "PUBLISHED" as const }) };
         const rows = columnsOnly
             ? ((await this.prisma.contentEntry.findMany({ where, omit: { data: true, draftData: true } })) as unknown as ContentEntry[])
             : await this.prisma.contentEntry.findMany({ where });
@@ -444,7 +445,7 @@ export class PublicQueryService {
                   this.prisma.$queryRaw<{ id: string }[]>`SELECT e."id" FROM "ContentEntry" e WHERE ${where} ORDER BY ${by} ${dir}, e."id" ${dir} LIMIT ${take} OFFSET ${skip}`,
             walk ? undefined : this.total(ct, opts),
         ]);
-        const rows = await this.rowsOf(found.map((r) => r.id), columnsOnly);
+        const rows = await this.rowsOf(found.map((r) => r.id), columnsOnly, opts.preview);
         const alt = rows.length && !columnsOnly ? await this.altCtx(ct.workspaceId, rows) : undefined;
         const data = rows.map((e) => this.shape(e, top, ct.schema, alt));
         await this.populateRefs(ct, data, opts);

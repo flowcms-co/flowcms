@@ -128,6 +128,7 @@ export class ContentEntriesController {
     private async bulk(user: AuthUser, dto: BulkIdsDto, type: string, label: (items: string) => string, extra: Record<string, string> = {}) {
         const items = (n: number) => `${n.toLocaleString("en-US")} item${n === 1 ? "" : "s"}`;
         if (!dto.query) return this.jobs.enqueue(user.workspaceId, user.id, type, label(items(dto.ids!.length)), { ids: dto.ids!, ...extra }, dto.ids!.length);
+        if (dto.ids) throw new BadRequestException("Send ids or query, not both.");
         // A filter that is misspelled or can't be read would widen the job to more than was asked for.
         const unknown = Object.keys(dto.query).filter((k) => !BULK_FILTERS.has(k));
         if (unknown.length) throw new BadRequestException(`Unknown filter: ${unknown.join(", ")}.`);
