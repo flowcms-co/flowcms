@@ -4,6 +4,8 @@
 -- Every list is read per type and status, in the order the screen asks for.
 CREATE INDEX "ContentEntry_list_updated_idx" ON "ContentEntry" ("workspaceId", "contentTypeId", "status", "updatedAt" DESC, "id" DESC);
 CREATE INDEX "ContentEntry_list_published_idx" ON "ContentEntry" ("workspaceId", "contentTypeId", "status", "publishedAt" DESC, "id" DESC);
+-- Walking a whole collection in id order: sitemaps and bulk jobs.
+CREATE INDEX "ContentEntry_walk_idx" ON "ContentEntry" ("workspaceId", "contentTypeId", "status", "id");
 -- Only the start of the title is indexed: Postgres refuses an index row past 2.7 KB.
 CREATE INDEX "ContentEntry_list_title_idx" ON "ContentEntry" ("workspaceId", "contentTypeId", "status", lower(left(btrim("title"), 200)), "id");
 CREATE INDEX "ContentEntry_list_score_idx" ON "ContentEntry" ("workspaceId", "contentTypeId", "status", (CASE WHEN jsonb_typeof("data" -> 'seoScore') = 'number' THEN ("data" ->> 'seoScore')::float8 END), "id");
@@ -22,10 +24,13 @@ CREATE INDEX "ContentEntry_author_editor_idx" ON "ContentEntry" ("workspaceId", 
 
 -- What an entry's body names, so "where is this used" and filters on a reference do
 -- not read every body: the "/name.ext" part of its links, the ids of linked
--- templates, and the ids of the entries it points at.
+-- templates, and the ids of the entries it points at. Longer names are left out:
+-- Postgres refuses an index key past 2.7 KB, which would fail the save. The limits in
+-- common/entry-uses.ts and content/public-query.service.ts must stay below this one.
 CREATE FUNCTION flowcms_entry_uses(live jsonb, draft jsonb) RETURNS text[] LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     SELECT COALESCE(array_agg(DISTINCT COALESCE(m[1], 'template:' || m[2], m[3])), '{}')
     FROM regexp_matches(live::text || ' ' || COALESCE(draft::text, ''), '/([A-Za-z0-9_-]+\.[A-Za-z0-9]{2,5})|data-template=\\"([A-Za-z0-9_-]+)|"(c[a-z0-9]{20,})"', 'g') AS m
+    WHERE length(COALESCE(m[1], m[2], m[3])) <= 220
 $$;
 CREATE INDEX "ContentEntry_uses_idx" ON "ContentEntry" USING gin (flowcms_entry_uses("data", "draftData"));
 

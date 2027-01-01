@@ -80,7 +80,7 @@ const COLUMNS = new Set(["id", "slug", "locale", "publishedAt", "createdAt", "up
 /** Entries per call when walking a collection with `cursor` and `fields`. */
 const WALK_MAX = 1000;
 /** An entry id, as scale_indexes' flowcms_entry_uses() finds them in a body. */
-const ENTRY_ID = /^c[a-z0-9]{20,}$/;
+const ENTRY_ID = /^c[a-z0-9]{20,60}$/;
 
 const coerce = (v: string): string | number | boolean => {
     if (v === "true") return true;

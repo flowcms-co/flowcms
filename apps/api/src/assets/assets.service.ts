@@ -577,7 +577,7 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
             after: { size: m.size, mimeType: m.mimeType, width: m.width, height: m.height },
             affectedEntries: affected.map((a) => ({ id: a.id, type: a.type, title: a.title, slug: a.slug, fields: a.fields })),
         });
-        this.emit(workspaceId, "media.replaced", { ...shaped, previousUrl: this.urlOf(oldKey), entries: affected });
+        this.emit(workspaceId, "media.replaced", { ...shaped, previousUrl: this.urlOf(oldKey), entries: affected, ...(affected.length === USAGE_MAX ? { entriesTruncated: true } : {}) });
         return { ...shaped, affectedEntries: affected };
     }
 
@@ -748,11 +748,11 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
         if (f.missingAlt) and.push({ mimeType: { startsWith: "image/" } }, { OR: [{ alt: null }, { alt: "" }] });
         if (f.unused) {
             const used = await this.prisma.$queryRaw<{ id: string }[]>`
-                SELECT m.id FROM "Media" m WHERE m."workspaceId" = ${workspaceId} AND EXISTS (
-                    SELECT 1 FROM "ContentEntry" e WHERE e."workspaceId" = m."workspaceId"
-                      AND flowcms_entry_uses(e.data, e."draftData") @> ARRAY[regexp_replace(m.url, '^.*/', '')]
-                      AND (e.data::text LIKE '%/' || regexp_replace(m.url, '^.*/', '') || '%'
-                           OR COALESCE(e."draftData"::text, '') LIKE '%/' || regexp_replace(m.url, '^.*/', '') || '%'))`;
+                SELECT m.id FROM (SELECT id, "workspaceId", regexp_replace(url, '^.*/', '') AS key FROM "Media" WHERE "workspaceId" = ${workspaceId}) m
+                WHERE CASE WHEN m.key ~ '^[A-Za-z0-9_-]{1,200}\\.[A-Za-z0-9]{2,5}$'
+                    THEN EXISTS (SELECT 1 FROM "ContentEntry" e WHERE e."workspaceId" = m."workspaceId" AND flowcms_entry_uses(e.data, e."draftData") @> ARRAY[m.key])
+                    -- An odd file name the index doesn't list: read the bodies.
+                    ELSE EXISTS (SELECT 1 FROM "ContentEntry" e WHERE e."workspaceId" = m."workspaceId" AND strpos(e.data::text || COALESCE(e."draftData"::text, ''), '/' || m.key) > 0) END`;
             and.push({ id: { notIn: used.map((u) => u.id) } });
         }
         const where: Prisma.MediaWhereInput = { workspaceId, AND: and };

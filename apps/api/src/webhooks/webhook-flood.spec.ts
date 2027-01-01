@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebhooksService } from "./webhooks.service";
 
-const fetches = vi.hoisted(() => ({ ok: true, now: 0, most: 0, n: 0 }));
+const fetches = vi.hoisted(() => ({ ok: true, now: 0, most: 0, n: 0, slow: 0 }));
 vi.mock("../common/ssrf", () => ({
     assertPublicUrl: async () => undefined,
     safeFetch: async () => {
         fetches.n++;
         fetches.most = Math.max(fetches.most, ++fetches.now);
-        await new Promise((r) => setImmediate(r));
+        await new Promise((r) => (fetches.slow ? setTimeout(r, fetches.slow) : setImmediate(r)));
         fetches.now--;
         if (!fetches.ok) throw new Error("connection refused");
         return { ok: true, status: 200, text: async () => "" };
@@ -24,7 +24,7 @@ function setup() {
 }
 
 describe("thousands of webhooks at once, without Redis", () => {
-    beforeEach(() => Object.assign(fetches, { ok: true, now: 0, most: 0, n: 0 }));
+    beforeEach(() => Object.assign(fetches, { ok: true, now: 0, most: 0, n: 0, slow: 0 }));
     afterEach(() => vi.useRealTimers());
 
     it("sends them all, ten at a time", async () => {
@@ -34,6 +34,20 @@ describe("thousands of webhooks at once, without Redis", () => {
         expect(rows.every((r) => r.success)).toBe(true);
         expect(fetches.most).toBeLessThanOrEqual(10);
     });
+
+    it("holds the writer back when the endpoint works but is slow", async () => {
+        const { rows, hooks } = setup();
+        fetches.slow = 20;
+        let most = 0;
+        for (let i = 0; i < 2500; i++) {
+            await hooks.room();
+            await hooks.dispatch("w", "content.published", { id: i });
+            most = Math.max(most, i + 1 - rows.length);
+        }
+        expect(most).toBeLessThanOrEqual(2020);
+        await expect.poll(() => rows.length, { timeout: 15_000 }).toBe(2500);
+        expect(rows.every((r) => r.success)).toBe(true);
+    }, 30_000);
 
     it("does not let an endpoint that is down hold up the rest, and records what was not sent", async () => {
         const { rows, hooks } = setup();

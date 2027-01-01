@@ -1002,13 +1002,18 @@ export class ContentEntriesService {
         const root = (base ?? "").trim();
         if (!root) return root;
         // Append a zero-padded counter on collision: foo, foo-01, foo-02, …
-        let candidate = root;
-        let n = 1;
-        while (await this.slugConflict(workspaceId, contentTypeId, candidate, locale, excludeId)) {
-            candidate = `${root}-${String(n).padStart(2, "0")}`;
-            n++;
+        if (!(await this.slugConflict(workspaceId, contentTypeId, root, locale, excludeId))) return root;
+        // Asked for many at a time: hundreds of pages can start from one slug.
+        for (let n = 1, many = 20; ; n += many, many = 1_000) {
+            const names = Array.from({ length: many }, (_, i) => `${root}-${String(n + i).padStart(2, "0")}`);
+            const taken = await this.prisma.contentEntry.findMany({
+                where: { workspaceId, contentTypeId, locale, slug: { in: names }, ...(excludeId ? { id: { not: excludeId } } : {}) },
+                select: { slug: true },
+            });
+            const used = new Set(taken.map((t) => t.slug));
+            const free = names.find((s) => !used.has(s));
+            if (free) return free;
         }
-        return candidate;
     }
 
     /** Inline availability check for the studio's slug input: returns whether the
@@ -1415,6 +1420,7 @@ export class ContentEntriesService {
             entries.push({ id: r.id, slug: r.slug, status: r.status, changes });
             if (opts.dryRun) continue;
             try {
+                await this.room();
                 const next = setPaths(base, opts.set);
                 // Send whole top-level values (update() merges one level deep).
                 const tops = [...new Set(changes.map((c) => pathKeysTop(c.path)))];

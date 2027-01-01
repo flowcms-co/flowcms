@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { PrismaClient } from "@flowcms/db";
 import { ContentEntriesController } from "./content-entries.controller";
+import { ContentEntriesService } from "./content-entries.service";
 import { ContentJobHandlers } from "./content-job.handlers";
 import { ContentListService, type EntryPageQuery } from "./content-list.service";
 import { PublicQueryService } from "./public-query.service";
@@ -44,7 +45,7 @@ describe.skipIf(!RUN)("large lists (integration)", () => {
                     locale: i % 5 ? "en" : "fr",
                     authorId: i % 4 === 0 ? null : `user-${i % 3}`,
                     authorOverrideId: i % 11 === 0 ? "user-9" : null,
-                    data: { ...(i % 17 ? { title: `${i % 2 ? "Plumber" : "roofer"} 100%_${(i * 37) % 50}` } : {}), ...(i % 3 ? { seoScore: i % 20 } : {}), ...(i % 10 ? {} : { views: "many" }) },
+                    data: { ...(i % 17 ? { title: `${i % 2 ? "Baker" : "tailor"} 100%_${(i * 37) % 50}` } : {}), ...(i % 3 ? { seoScore: i % 20 } : {}), ...(i % 10 ? {} : { views: "many" }) },
                     publishedAt: status === "PUBLISHED" ? day(i % 9) : null,
                     scheduledAt: status === "SCHEDULED" ? day(100 + (i % 9)) : null,
                 };
@@ -127,9 +128,9 @@ describe.skipIf(!RUN)("large lists (integration)", () => {
         const enqueue = vi.fn(async (..._args: unknown[]) => ({ id: "j" }));
         const controller = new ContentEntriesController({} as never, lists, { enqueue } as never, {} as never);
         const user = { id: "u", workspaceId: ws, role: {} } as never;
-        await controller.bulkPublish(user, { query: { scope: "content", status: "DRAFT", q: "plumber" } });
+        await controller.bulkPublish(user, { query: { scope: "content", status: "DRAFT", q: "baker" } });
         const [, , type, label, payload, total] = enqueue.mock.calls[0] as [string, string, string, string, object, number];
-        const want = all.filter((e) => e.contentTypeId !== types[2] && e.status === "DRAFT" && title(e)?.includes("plumber")).map((e) => e.id);
+        const want = all.filter((e) => e.contentTypeId !== types[2] && e.status === "DRAFT" && title(e)?.includes("baker")).map((e) => e.id);
         expect([type, label, total]).toEqual(["content.bulkPublish", `Publish ${want.length} items`, want.length]);
 
         const late = await prisma.contentEntry.create({ data: { workspaceId: ws, contentTypeId: types[0], data: { title: "Plumber late" }, createdAt: new Date(Date.now() + 60_000) } });
@@ -139,6 +140,26 @@ describe.skipIf(!RUN)("large lists (integration)", () => {
         // A typo must never widen the job to the whole workspace.
         await expect(controller.bulkDelete(user, { query: { types: types[0] } })).rejects.toThrow(/Unknown filter/);
         await expect(controller.bulkDelete(user, { query: { from: "soon" } })).rejects.toThrow(/not a date/);
+    });
+
+    it("saves an entry whose body holds a name too long for an index", async () => {
+        const long = Array.from({ length: 300 }, () => uniq()).join("");
+        const made = await prisma.contentEntry.create({ data: { workspaceId: ws, contentTypeId: types[2], slug: `long-${uniq()}`, data: { a: `/${long}.png`, b: `c${long}`, c: `/files/${"k".repeat(60)}.png` } } });
+        const [{ uses }] = await prisma.$queryRaw<{ uses: string[] }[]>`SELECT flowcms_entry_uses("data", "draftData") AS "uses" FROM "ContentEntry" WHERE "id" = ${made.id}`;
+        await prisma.contentEntry.delete({ where: { id: made.id } });
+        expect(uses).toEqual([`${"k".repeat(60)}.png`]);
+    });
+
+    it("finds the next free slug after many that are taken", async () => {
+        const slug = `same-${uniq()}`;
+        const taken = [slug, ...Array.from({ length: 30 }, (_, i) => `${slug}-${String(i + 1).padStart(2, "0")}`)].filter((_, i) => i !== 28);
+        await prisma.contentEntry.createMany({ data: taken.map((t) => ({ workspaceId: ws, contentTypeId: types[2], slug: t, data: {} })) });
+        const entries = Object.assign(Object.create(ContentEntriesService.prototype), { prisma }) as ContentEntriesService;
+        const first = await entries.slugAvailability(ws, types[2], slug, "en");
+        await prisma.contentEntry.create({ data: { workspaceId: ws, contentTypeId: types[2], slug: `${slug}-28`, data: {} } });
+        const second = await entries.slugAvailability(ws, types[2], slug, "en");
+        await prisma.contentEntry.deleteMany({ where: { workspaceId: ws, slug: { startsWith: slug } } });
+        expect([first, second]).toEqual([{ available: false, suggestion: `${slug}-28` }, { available: false, suggestion: `${slug}-31` }]);
     });
 
     it("public API: walks a collection with a cursor, and finds entries by what they point at", async () => {

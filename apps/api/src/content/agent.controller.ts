@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, ForbiddenException, Get, Param, Query, Req, Patch, Post, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, ForbiddenException, Get, Param, Query, Req, Patch, Post, UseGuards, UseInterceptors } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import type { Request } from "express";
 import { Type } from "class-transformer";
@@ -10,6 +10,7 @@ import { tokenScopeAllows } from "./agent-scope";
 import { ContentEntriesService } from "./content-entries.service";
 import { ContentTypesService } from "./content-types.service";
 import { PublicQueryService } from "./public-query.service";
+import { WebhookRoomInterceptor } from "./webhook-room.interceptor";
 import { AuditService } from "../audit/audit.service";
 import { activityFilter } from "../audit/audit.controller";
 
@@ -77,6 +78,7 @@ class AgentReviewDto {
 @Controller("agent")
 @Public() // skip the session guard; the token guard authenticates instead
 @UseGuards(AgentTokenGuard)
+@UseInterceptors(WebhookRoomInterceptor)
 @Throttle({ default: { limit: 600, ttl: 60_000 } }) // per-token (programmatic) headroom
 export class AgentController {
     constructor(
