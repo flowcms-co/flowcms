@@ -1,0 +1,48 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WebhooksService } from "./webhooks.service";
+
+const fetches = vi.hoisted(() => ({ ok: true, now: 0, most: 0, n: 0 }));
+vi.mock("../common/ssrf", () => ({
+    assertPublicUrl: async () => undefined,
+    safeFetch: async () => {
+        fetches.n++;
+        fetches.most = Math.max(fetches.most, ++fetches.now);
+        await new Promise((r) => setImmediate(r));
+        fetches.now--;
+        if (!fetches.ok) throw new Error("connection refused");
+        return { ok: true, status: 200, text: async () => "" };
+    },
+}));
+
+function setup() {
+    const rows: { success: boolean; responseBody: string }[] = [];
+    const prisma = {
+        webhook: { findMany: async () => [{ id: "h", url: "https://site.test/hook", events: ["content.published"], secret: null }] },
+        webhookDelivery: { create: async ({ data }: { data: (typeof rows)[number] }) => void rows.push(data) },
+    };
+    return { rows, hooks: new WebhooksService(prisma as never, { enabled: false, client: null } as never) };
+}
+
+describe("thousands of webhooks at once, without Redis", () => {
+    beforeEach(() => Object.assign(fetches, { ok: true, now: 0, most: 0, n: 0 }));
+    afterEach(() => vi.useRealTimers());
+
+    it("sends them all, ten at a time", async () => {
+        const { rows, hooks } = setup();
+        for (let i = 0; i < 3000; i++) await hooks.dispatch("w", "content.published", { id: i });
+        await expect.poll(() => rows.length, { timeout: 10_000 }).toBe(3000);
+        expect(rows.every((r) => r.success)).toBe(true);
+        expect(fetches.most).toBeLessThanOrEqual(10);
+    });
+
+    it("does not let an endpoint that is down hold up the rest, and records what was not sent", async () => {
+        const { rows, hooks } = setup();
+        fetches.ok = false;
+        await Promise.all(Array.from({ length: 4000 }, (_, i) => hooks.dispatch("w", "content.published", { id: i })));
+        await hooks.room();
+        await expect.poll(() => rows.length, { timeout: 10_000 }).toBe(4000);
+        const skipped = rows.filter((r) => r.responseBody.startsWith("Not sent"));
+        expect(skipped.length).toBeGreaterThan(1000);
+        expect(fetches.n).toBe(4000 - skipped.length);
+    });
+});
