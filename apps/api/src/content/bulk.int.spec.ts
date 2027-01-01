@@ -70,7 +70,7 @@ describe.skipIf(!RUN)("API tokens: bulk jobs, and no mail (integration)", () => 
         const { id } = await bulk.create(as, { type: "page", ...input });
         const up = lines.length ? await bulk.upload(as, id, request(lines)) : null;
         await bulk.start(as, id);
-        for (let n = 0; n < 200 && (await bulk.status(as, id)).status === "RUNNING"; n++) await new Promise((r) => setTimeout(r, 50));
+        for (let n = 0; n < 600 && (await bulk.status(as, id)).status === "RUNNING"; n++) await new Promise((r) => setTimeout(r, 50));
         await settle();
         const { items } = await bulk.items(as, id, {});
         return { id, up, status: await bulk.status(as, id), items };
@@ -108,6 +108,9 @@ describe.skipIf(!RUN)("API tokens: bulk jobs, and no mail (integration)", () => 
         expect(first.status).toMatchObject({ status: "DONE", counts: { created: 3, failed: 1 } });
         expect((await row("a")).status).toBe("DRAFT");
         expect(dispatch.mock.calls.filter((c) => (c as unknown[])[1] === "content.created")).toHaveLength(1);
+        // The job's own notice to the token's creator is not mailed, by itself or in the digest.
+        expect(await prisma.notification.count({ where: { workspaceId, userId, type: "job", viaToken: true } })).toBeGreaterThan(0);
+        expect((await notifications.sendDigest(workspaceId, userId)).sent).toBe(false);
         expect(await prisma.contentVersion.count({ where: { entry: { workspaceId, slug: "a" } } })).toBe(1);
 
         const again = await job({ action: "upsert" }, [page("a"), page("b"), page("c")]);
@@ -207,5 +210,57 @@ describe.skipIf(!RUN)("API tokens: bulk jobs, and no mail (integration)", () => 
         await entries.update(workspaceId, e.id, { status: "IN_REVIEW" }, userId, undefined, ["content.publish"]);
         await settle();
         expect(send).toHaveBeenCalled();
+    });
+
+    it("keeps links between entries as the single-entry routes do", async () => {
+        const target = async (slug: string) => (await entries.create(workspaceId, userId, { contentTypeId: typeId, slug, title: slug, data: { body: "x" } })).id;
+        const [one, two] = [await target("t1"), await target("t2")];
+        const linkType = (await prisma.contentType.create({ data: { workspaceId, name: "Linker", apiId: "linker", pluralApiId: "linkers", kind: "COLLECTION", schema: { fields: [{ name: "title", type: "Text" }, { name: "to", type: "Reference", multiple: true, referencedTypeId: typeId }] } } })).id;
+        const pageType = typeId;
+        const links = async (slug: string) => {
+            const from = await prisma.contentEntry.findFirstOrThrow({ where: { workspaceId, slug, contentTypeId: linkType } });
+            return (await prisma.entryRelation.findMany({ where: { fromId: from.id }, orderBy: { order: "asc" } })).map((r) => [r.fromField, r.toId, r.order]);
+        };
+        const single = await entries.create(workspaceId, userId, { contentTypeId: linkType, slug: "single", title: "single", data: { to: [one, "gone"] } });
+        typeId = linkType;
+        const line = (to: string[]) => [{ slug: "bulk", title: "bulk", data: { to } }];
+        /** The same change both ways; the links must come out the same. */
+        const both = async (to: string[]) => {
+            await entries.update(workspaceId, single.id, { data: { to } } as never);
+            const r = await job({ action: "upsert" }, line(to));
+            expect(await links("bulk")).toEqual(await links("single"));
+            return r;
+        };
+        await job({ action: "upsert" }, line([one, "gone"]));
+        expect(await links("bulk")).toEqual(await links("single"));
+        expect(await links("bulk")).toEqual([["to", one, 0]]);
+        await both([two, one]);
+        expect(await links("bulk")).toHaveLength(2);
+        await entries.publish(workspaceId, single.id);
+        await job({ action: "publish" }, [{ slug: "bulk" }]);
+        await both([two]); // live: the links wait for the publish
+        expect(await links("bulk")).toHaveLength(2);
+        await entries.publish(workspaceId, single.id);
+        await job({ action: "publish" }, [{ slug: "bulk" }]);
+        expect(await links("bulk")).toEqual(await links("single"));
+        expect(await links("bulk")).toEqual([["to", two, 0]]);
+
+        // An entry at the version limit drops its oldest.
+        const bulkEntry = await prisma.contentEntry.findFirstOrThrow({ where: { workspaceId, slug: "bulk" } });
+        const last = (await prisma.contentVersion.findFirstOrThrow({ where: { entryId: bulkEntry.id }, orderBy: { versionNumber: "desc" } })).versionNumber;
+        await prisma.contentVersion.createMany({ data: Array.from({ length: 50 - last }, (_, i) => ({ entryId: bulkEntry.id, data: {}, status: "PUBLISHED" as const, versionNumber: last + 1 + i })) });
+        const over = await job({ action: "upsert" }, line([one]));
+        expect(over.items[0]).toMatchObject({ outcome: "updated", versionAfter: 51 });
+        const kept = await prisma.contentVersion.findMany({ where: { entryId: bulkEntry.id }, orderBy: { versionNumber: "asc" } });
+        expect([kept.length, kept[0].versionNumber]).toEqual([50, 2]);
+        typeId = pageType;
+    });
+
+    it("runs several batches side by side, each entry once", async () => {
+        const lines = Array.from({ length: 1_700 }, (_, i) => page(`many-${i}`));
+        const made = await job({ action: "upsert" }, [...lines, { ...lines[0], slug: "many-0 " }]);
+        expect(made.status.status).toBe("DONE");
+        expect(made.status.counts).toMatchObject({ created: 1_700, failed: 1 });
+        expect(await prisma.contentEntry.count({ where: { workspaceId, slug: { startsWith: "many-" } } })).toBe(1_700);
     });
 });

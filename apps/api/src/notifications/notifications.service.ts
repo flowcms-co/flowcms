@@ -7,7 +7,7 @@ import { RealtimeGateway } from "../realtime/realtime.gateway";
 import { PUBLISH_MAIL_PREF, summaryScope } from "./publish-mail.service";
 import { RBAC_PORT, type RbacPort } from "../content/rbac.port";
 
-export type NotificationInput = { type: string; title: string; body?: string; href?: string };
+export type NotificationInput = { type: string; title: string; body?: string; href?: string; viaToken?: boolean };
 
 const REVIEWER_ROLES = new Set(["super_admin", "admin", "search_strategist"]);
 const STUDIO = process.env.STUDIO_URL ?? "http://localhost:3000";

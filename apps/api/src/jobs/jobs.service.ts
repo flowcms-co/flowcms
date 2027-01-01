@@ -5,6 +5,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
 import { NotificationsService } from "../notifications/notifications.service";
+import { requestContext } from "../common/request-context";
 
 /** The row passed to a handler (the persisted Job). */
 export interface JobRow {
@@ -201,13 +202,19 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
         while (this.active < CONCURRENCY && this.pending.length) {
             const id = this.pending.shift()!;
             this.active++;
-            void this.runJob(id).finally(() => { this.active--; this.pump(); });
+            void this.detached(() => this.runJob(id)).finally(() => { this.active--; this.pump(); });
         }
         while (this.fastActive < FAST_CONCURRENCY && this.fastPending.length) {
             const id = this.fastPending.shift()!;
             this.fastActive++;
-            void this.runJob(id).finally(() => { this.fastActive--; this.pump(); });
+            void this.detached(() => this.runJob(id)).finally(() => { this.fastActive--; this.pump(); });
         }
+    }
+
+    /** A job started from an API token's request must not run as that token: the next job in
+     *  line, often a person's, would inherit it (and with it, no mail and the wrong name). */
+    private detached<T>(run: () => Promise<T>): Promise<T> {
+        return (requestContext.getStore() as { apiToken?: unknown } | undefined)?.apiToken ? requestContext.exit(run) : run();
     }
 
     /** Load + execute a job through its registered handler, persisting progress. */
@@ -293,6 +300,8 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
                 : "";
         await this.notifications.create(workspaceId, userId, {
             type: "job",
+            // Marked as a token's, so the digest leaves it out as well.
+            ...(this.unmailed.has(job.type) ? { viaToken: true } : {}),
             title: ok ? `Done: ${label}` : status === "PARTIAL" ? `Partly done: ${label}` : `Failed: ${label}`,
             body: ok
                 ? `${job.completed} completed.`

@@ -38,6 +38,9 @@ const JOB = "content.agentBulk";
 const BATCH = 500;
 /** ...and this much stored or sent JSON, so a batch of large pages stays small in memory. */
 const BATCH_BYTES = 8 * 1024 * 1024;
+/** Batches worked at once (each on its own connection), and their data all together. */
+const PARALLEL = Math.max(1, Number(process.env.BULK_PARALLEL) || 4);
+const WINDOW_BYTES = 16 * 1024 * 1024;
 const STAGE_ROWS = 1_000;
 const MAX_LINE = 10 * 1024 * 1024; // the limit of a single-entry request
 const MAX_REQUEST = 4 * 1024 * 1024 * 1024; // unpacked
@@ -386,9 +389,11 @@ export class BulkService implements OnModuleInit {
             }
             this.requireFor(token, job.action, job.approve);
             assertWritable();
+            // A few batches side by side: the database does most of the work, and can do
+            // several at once. The window as a whole is capped by rows and bytes.
             const sizes = await this.prisma.$queryRaw<{ seq: bigint; bytes: number }[]>`
                 SELECT i."seq", (COALESCE(octet_length(i."payload"::text), 0) + COALESCE(pg_column_size(e."data"), 0) + COALESCE(pg_column_size(e."draftData"), 0))::int AS "bytes"
-                FROM (SELECT * FROM "BulkItem" WHERE "importId" = ${job.id} AND "outcome" IS NULL AND "seq" > ${after} ORDER BY "seq" LIMIT ${BATCH}) i
+                FROM (SELECT * FROM "BulkItem" WHERE "importId" = ${job.id} AND "outcome" IS NULL AND "seq" > ${after} ORDER BY "seq" LIMIT ${BATCH * PARALLEL}) i
                 LEFT JOIN LATERAL (
                     SELECT "data", "draftData" FROM "ContentEntry" WHERE "id" = i."payload"->>'id'
                     UNION ALL
@@ -399,15 +404,34 @@ export class BulkService implements OnModuleInit {
                 ORDER BY i."seq"`;
             if (!sizes.length) break;
             let bytes = 0;
-            const seqs: bigint[] = [];
+            let total = 0;
+            const groups: bigint[][] = [[]];
             for (const s of sizes) {
-                if (seqs.length && bytes + s.bytes > BATCH_BYTES) break;
+                let group = groups[groups.length - 1];
+                if (group.length && (group.length >= BATCH || bytes + s.bytes > BATCH_BYTES)) {
+                    if (groups.length >= PARALLEL || total + s.bytes > WINDOW_BYTES) break;
+                    groups.push((group = []));
+                    bytes = 0;
+                }
+                group.push(s.seq);
                 bytes += s.bytes;
-                seqs.push(s.seq);
+                total += s.bytes;
+                after = s.seq;
             }
-            const items = (await this.prisma.bulkItem.findMany({ where: { seq: { in: seqs } }, orderBy: { seq: "asc" }, select: { seq: true, ref: true, payload: true } })) as unknown as Item[];
-            after = items[items.length - 1].seq;
-            for (const r of await this.safely(job, token, items)) {
+            const results = await oneAtATime(async () => {
+                const all = await Promise.allSettled(
+                    groups.map(async (seqs) => {
+                        const items = (await this.prisma.bulkItem.findMany({ where: { seq: { in: seqs } }, orderBy: { seq: "asc" }, select: { seq: true, ref: true, payload: true } })) as unknown as Item[];
+                        return this.safely(job, token, items);
+                    }),
+                );
+                // Every batch has finished before a failure is passed on.
+                return all.flatMap((r) => {
+                    if (r.status === "rejected") throw r.reason;
+                    return r.value;
+                });
+            });
+            for (const r of results) {
                 if (r.outcome === "failed") failed++;
                 else done++;
             }
@@ -422,7 +446,7 @@ export class BulkService implements OnModuleInit {
     /** One batch in one transaction. If that fails, its items go one by one, so one bad item costs only itself. */
     private async safely(job: BulkJob, token: BulkToken, items: Item[]): Promise<Done[]> {
         try {
-            return await oneAtATime(() => this.batch(job, token, items));
+            return await this.batch(job, token, items);
         } catch (e) {
             if (items.length > 1) {
                 this.logger.warn(`Bulk batch failed, trying its items one by one: ${(e as Error).message.slice(0, 300)}`);
