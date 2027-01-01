@@ -39,7 +39,15 @@ log "Database is ready."
 # `dotenv -e ../../.env`, but in the container env comes from the process, not a
 # .env file.
 log "Applying migrations..."
-node node_modules/.bin/prisma migrate deploy --schema="$SCHEMA"
+if ! node node_modules/.bin/prisma migrate deploy --schema="$SCHEMA"; then
+  # A start cut off while the scale_indexes migration ran leaves it marked as failed,
+  # and no version boots until that is cleared. It only builds indexes and is safe to
+  # repeat. Any other failure stops here, as before.
+  node node_modules/.bin/prisma migrate resolve --rolled-back 20270102000000_scale_indexes --schema="$SCHEMA" \
+    || { log "FATAL: migrations failed"; exit 1; }
+  log "Repeating an interrupted migration..."
+  node node_modules/.bin/prisma migrate deploy --schema="$SCHEMA"
+fi
 
 # --- bootstrap default workspace + roles + Super Admin (idempotent, no deletes) -
 # Safe to run on every boot. Set SEED_ON_BOOT=false to skip once provisioned.
