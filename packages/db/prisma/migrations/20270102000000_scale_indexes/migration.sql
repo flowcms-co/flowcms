@@ -6,6 +6,7 @@ CREATE INDEX "ContentEntry_list_updated_idx" ON "ContentEntry" ("workspaceId", "
 CREATE INDEX "ContentEntry_list_published_idx" ON "ContentEntry" ("workspaceId", "contentTypeId", "status", "publishedAt" DESC, "id" DESC);
 -- Only the start of the title is indexed: Postgres refuses an index row past 2.7 KB.
 CREATE INDEX "ContentEntry_list_title_idx" ON "ContentEntry" ("workspaceId", "contentTypeId", "status", lower(left(btrim("title"), 200)), "id");
+CREATE INDEX "ContentEntry_list_score_idx" ON "ContentEntry" ("workspaceId", "contentTypeId", "status", (CASE WHEN jsonb_typeof("data" -> 'seoScore') = 'number' THEN ("data" ->> 'seoScore')::float8 END), "id");
 -- Covered by the first one.
 DROP INDEX "ContentEntry_workspaceId_contentTypeId_status_idx";
 

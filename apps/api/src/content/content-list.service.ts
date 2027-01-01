@@ -33,22 +33,25 @@ const MAX_PAGE_SIZE = 500;
 const MAX_IDS = 20_000; // the most entries one "select all" returns; past this the studio sends the filter itself
 /** Filtered totals are counted up to here, then shown as "10,000+". */
 const COUNT_CAP = 10_000;
+/** Rows skipped before a page is read from whichever end is nearer. */
+const FAR = 100;
 const COUNTS_TTL = 10; // seconds the per-type counts of a large workspace are kept
 const SLOW_MS = 100;
 const clamp = (n: number | undefined, min: number, max: number, def: number) =>
     n == null || !Number.isFinite(n) ? def : Math.min(Math.max(min, Math.floor(n)), max);
 
 const STATUSES = ["DRAFT", "IN_REVIEW", "APPROVED", "SCHEDULED", "PUBLISHED", "ARCHIVED"];
-/** A number stored in the entry body, or NULL when it is missing or not a number. */
-const num = (key: string) => Prisma.sql`CASE WHEN jsonb_typeof(e."data" -> ${key}) = 'number' THEN (e."data" ->> ${key})::float8 END`;
+/** A number stored in the entry body, or NULL when it is missing or not a number.
+ *  The key is written out, not passed as a value, so Postgres sees the index's own words. */
+const num = (key: "seoScore" | "views") => Prisma.raw(`CASE WHEN jsonb_typeof(e."data" -> '${key}') = 'number' THEN (e."data" ->> '${key}')::float8 END`);
 const WHEN = Prisma.sql`COALESCE(e."scheduledAt", e."publishedAt")`;
-/** What a list can be ordered by. Each of the first three has its own index, and
+/** What a list can be ordered by. Each marked `indexed` has its own index, and
  *  must read exactly as it does there (scale_indexes migration). */
 const SORTS: Record<string, { by: Prisma.Sql; indexed?: boolean; nullable?: boolean }> = {
     updated: { by: Prisma.sql`e."updatedAt"`, indexed: true },
     published: { by: Prisma.sql`e."publishedAt"`, indexed: true, nullable: true },
     title: { by: Prisma.sql`lower(left(btrim(e."title"), 200))`, indexed: true, nullable: true },
-    seoScore: { by: num("seoScore"), nullable: true },
+    seoScore: { by: num("seoScore"), indexed: true, nullable: true },
     views: { by: num("views"), nullable: true },
     date: { by: WHEN, nullable: true },
 };
@@ -168,10 +171,10 @@ export class ContentListService {
     }
 
     /** The ids of one page, in order. */
-    private async pageIds(c: Conditions, workspaceId: string, sortKey: string, asc: boolean, take: number, skip: number): Promise<string[]> {
+    private async pageIds(c: Conditions, workspaceId: string, sortKey: string, asc: boolean, take: number, skip: number, fromEnd = false): Promise<string[]> {
         const sort = SORTS[sortKey] ?? SORTS.updated;
-        const dir = asc ? Prisma.sql`ASC` : Prisma.sql`DESC`;
-        const order = sort.nullable ? Prisma.sql`${dir} NULLS LAST` : dir;
+        const dir = asc !== fromEnd ? Prisma.sql`ASC` : Prisma.sql`DESC`;
+        const order = !sort.nullable ? dir : fromEnd ? Prisma.sql`${dir} NULLS FIRST` : Prisma.sql`${dir} NULLS LAST`;
         // Nothing but types and statuses: take the first rows of each pair straight from
         // the index and merge them, so a list of the whole workspace reads a few hundred
         // rows, not all of them. Rows without the sorted value go last, as a second set.
@@ -192,7 +195,17 @@ export class ContentListService {
                 : await this.prisma.$queryRaw<{ id: string }[]>`
                     SELECT e."id" FROM "ContentEntry" e WHERE ${Prisma.join(c.where, " AND ")}
                     ORDER BY ${sort.by} ${order}, e."id" ${dir} LIMIT ${take} OFFSET ${skip}`;
-        return rows.map((r) => r.id);
+        return fromEnd ? rows.map((r) => r.id).reverse() : rows.map((r) => r.id);
+    }
+
+    /** A page in the back half of a long list is read from the end, so the last page opens as fast as the first. */
+    private async pageAt(c: Conditions, workspaceId: string, sortKey: string, asc: boolean, take: number, skip: number, total: Promise<number>): Promise<string[]> {
+        if (c.plain && skip > FAR) {
+            const left = (await total) - skip;
+            if (left <= 0) return [];
+            if (left < skip) return this.pageIds(c, workspaceId, sortKey, asc, Math.min(take, left), Math.max(0, left - take), true);
+        }
+        return this.pageIds(c, workspaceId, sortKey, asc, take, skip);
     }
 
     async page(workspaceId: string, query: EntryPageQuery, role?: RoleRules) {
@@ -201,12 +214,13 @@ export class ContentListService {
         const page = clamp(query.page, 1, Number.MAX_SAFE_INTEGER, 1);
         const sum = (counts: Counts) => counts.filter((x) => c.typeIds.includes(x.typeId) && c.statuses.includes(x.status)).reduce((t, x) => t + x.n, 0);
 
+        const counting = c.plain
+            ? this.counts(workspaceId).then(sum)
+            : this.prisma.$queryRaw<{ n: bigint }[]>`
+                  SELECT count(*) AS "n" FROM (SELECT 1 FROM "ContentEntry" e WHERE ${Prisma.join(c.where, " AND ")} LIMIT ${COUNT_CAP + 1}) x`.then(([r]) => Number(r.n));
         const [ids, total, facets] = await Promise.all([
-            this.pageIds(c, workspaceId, query.sort ?? "updated", query.dir === "asc", pageSize, (page - 1) * pageSize),
-            c.plain
-                ? this.counts(workspaceId).then(sum)
-                : this.prisma.$queryRaw<{ n: bigint }[]>`
-                      SELECT count(*) AS "n" FROM (SELECT 1 FROM "ContentEntry" e WHERE ${Prisma.join(c.where, " AND ")} LIMIT ${COUNT_CAP + 1}) x`.then(([r]) => Number(r.n)),
+            this.pageAt(c, workspaceId, query.sort ?? "updated", query.dir === "asc", pageSize, (page - 1) * pageSize, counting),
+            counting,
             query.facets ? this.facets(workspaceId, c) : undefined,
         ]);
         const capped = !c.plain && total > COUNT_CAP;
