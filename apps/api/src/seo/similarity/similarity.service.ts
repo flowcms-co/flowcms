@@ -6,15 +6,31 @@ import { fieldsOf } from "../../content/entry-validation";
 import { entryPath } from "../../content/route-path";
 import { placeholdersIn, resolvePlaceholders } from "../../content/slug-pattern";
 import { SeoService } from "../seo.service";
+import { SITE_CAP, shares } from "../site-pages.service";
+import { openHeavy, type Heavy } from "../audit/audit-heavy";
 import { isNoindex } from "../link-targets";
-import { buildClusters, buildClustersAsync, suggestRules, toScorePage, workingData, type ClusterInput, type EntryRow, type RefRow, type RuleLike, type TypeRow } from "./similarity-input";
-import { checkPage, gatePage } from "./similarity-page";
+import { buildClustersAsync, suggestRules, toScorePage, workingData, type ClusterInput, type EntryRow, type RefRow, type RuleLike, type TypeRow } from "./similarity-input";
+import { checkPage, gatePage, SIBLING_CAP } from "./similarity-page";
 import type { JobHelpers } from "../../jobs/jobs.service";
 
 export const KEEP_REPORTS = 12;
 /** Stored when the last rule is deleted, so the suggested rules do not come back on their own. The key cannot be typed (underscore). */
 export const OFF_KEY = "_off";
 const SAMPLE = 50;
+/** Entries per query when loading a type, so decoding one never holds the event loop for long. */
+const CHUNK = 250;
+// A type with more than SITE_CAP entries is never loaded whole: the scan scores up to SITE_CAP of its pages
+// per rule, cluster by cluster (the first by id, as the editor badge does), and says how many of how many.
+/** Most pages of one cluster a capped scan scores. */
+export const CLUSTER_CAP = 2_000;
+/** Fewest pages a capped scan gives a cluster: with more clusters than this allows, the largest are scored. */
+const CLUSTER_MIN = 20;
+/** Above this a cluster is scored on a worker thread. */
+const WORKER_OVER = 500;
+/** Pages read for a badge or scan of a big type whose rule has no reference group field. */
+const UNGROUPED_SAMPLE = 1_000;
+/** Badge clusters held at once. */
+const CACHE_MAX = 8;
 const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
 /** Slash-tolerant impressions lookup for one page path. */
 export const impressionsOf = (imp: Map<string, number>, path: string) => {
@@ -33,6 +49,8 @@ export type AuditCluster = { id: string; label: string; hubId: string | null; ba
 type AuditPage = { id: string; path: string; typeId: string; data: Record<string, unknown> };
 
 type TypeFull = TypeRow & { pluralApiId: string | null };
+/** Clusters held for the editor badge; `total` when only part of the page's own cluster is loaded. */
+type Loaded = { clusters: ClusterInput[]; entries: Map<string, EntryRow>; refs: Map<string, RefRow>; total?: number; sampled?: boolean };
 
 @Injectable()
 export class SimilarityService {
@@ -174,20 +192,56 @@ export class SimilarityService {
         return out;
     }
 
-    /** Pages of the rule's type with their real paths, and what they reference. */
-    private async load(workspaceId: string, rule: RuleLike) {
+    private typeWhere(workspaceId: string, typeId: string, rule: RuleLike) {
+        return { workspaceId, contentTypeId: typeId, status: rule.includeDrafts ? { not: "ARCHIVED" as const } : ("PUBLISHED" as const) };
+    }
+
+    /** The type's entry count when it is too big to load whole, else 0. Kept 60 s. */
+    private sizeMemo = new Map<string, { at: number; value: Promise<number> }>();
+    private bigSize(workspaceId: string, typeId: string, rule: RuleLike): Promise<number> {
+        const k = `${workspaceId}:${typeId}:${rule.includeDrafts}`;
+        const hit = this.sizeMemo.get(k);
+        if (hit && Date.now() - hit.at < 60_000) return hit.value;
+        const value = Promise.resolve(this.prisma.contentEntry.count?.({ where: this.typeWhere(workspaceId, typeId, rule) })).then((n) => ((n ?? 0) > SITE_CAP ? n! : 0));
+        this.sizeMemo.set(k, { at: Date.now(), value });
+        value.catch(() => this.sizeMemo.delete(k));
+        return value;
+    }
+
+    /** Pages of the rule's type with their real paths, and what they reference. In id order; `only`
+     *  narrows them to some ids or to the first so many. */
+    private async load(workspaceId: string, rule: RuleLike, only: { ids?: string[]; first?: number } = {}) {
         const type = (await this.types(workspaceId)).find((t) => t.apiId === rule.contentTypeApiId);
         if (!type) return { entries: [] as EntryRow[], refs: new Map<string, RefRow>() };
-        const rows = await this.prisma.contentEntry.findMany({
-            where: { workspaceId, contentTypeId: type.id, status: rule.includeDrafts ? { not: "ARCHIVED" } : "PUBLISHED" },
-            select: { id: true, slug: true, locale: true, title: true, data: true, draftData: true },
-            orderBy: { id: "asc" },
-        });
+        const read = (extra: object) =>
+            this.prisma.contentEntry.findMany({
+                where: { ...this.typeWhere(workspaceId, type.id, rule), ...extra },
+                select: { id: true, slug: true, locale: true, title: true, data: true, draftData: true },
+                orderBy: { id: "asc" },
+                take: CHUNK,
+            });
+        const rows: Awaited<ReturnType<typeof read>> = [];
+        if (only.ids) {
+            const wanted = [...only.ids].sort();
+            for (let i = 0; i < wanted.length; i += CHUNK) {
+                rows.push(...(await read({ id: { in: wanted.slice(i, i + CHUNK) } })));
+                await yieldLoop();
+            }
+        } else {
+            for (let last = ""; rows.length < (only.first ?? Infinity); ) {
+                const chunk = await read(last ? { id: { gt: last } } : {});
+                rows.push(...chunk);
+                if (chunk.length !== CHUNK) break;
+                last = chunk[chunk.length - 1].id;
+                await yieldLoop();
+            }
+        }
         const pattern = placeholdersIn(String((type.schema as { routePattern?: unknown } | null)?.routePattern ?? ""));
         const refs = await this.refsOf(workspaceId, rows, this.refNames(type, rule));
         const fields = fieldsOf(type.schema);
         const entries: EntryRow[] = [];
         for (const e of rows) {
+            if (entries.length % 200 === 199) await yieldLoop();
             const data = (e.data ?? {}) as Record<string, unknown>;
             const values = pattern.length ? await resolvePlaceholders(fields, (e.draftData ?? data) as Record<string, unknown>, pattern, async (id) => { const r = refs.get(id); return r ? { slug: String(r.data.slug ?? "") || null, title: r.title ?? "" } : null; }) : undefined;
             entries.push({ id: e.id, title: e.title, path: entryPath(type, e.slug, { locale: e.locale, values }), data, draftData: (e.draftData ?? null) as Record<string, unknown> | null });
@@ -195,18 +249,102 @@ export class SimilarityService {
         return { entries, refs };
     }
 
-    /** Pages of the rule's type, clustered, kept 30 s so typing in the editor does not reload the type each time. */
-    private cache = new Map<string, { at: number; clusters: ClusterInput[]; entries: Map<string, EntryRow>; refs: Map<string, RefRow> }>();
-    private async clustered(workspaceId: string, rule: RuleLike) {
-        const k = `${workspaceId}:${rule.key}`;
+    /** The entries of one group of a big type, found through the relation index. Null when the rule does not group by a reference field. */
+    private relationWhere(workspaceId: string, type: TypeFull, rule: RuleLike) {
+        if (!fieldsOf(type.schema).some((f) => f.name === rule.groupByField && f.type === "Reference")) return null;
+        const { status } = this.typeWhere(workspaceId, type.id, rule);
+        return { workspaceId, fromTypeId: type.id, fromField: rule.groupByField, order: 0, from: { status } };
+    }
+
+    private async memberIds(where: Prisma.EntryRelationWhereInput, take: number, after = "") {
+        const rows = await this.prisma.entryRelation.findMany({ where: { ...where, ...(after ? { fromId: { gt: after } } : {}) }, select: { fromId: true }, orderBy: { fromId: "asc" }, take });
+        return rows.map((r) => r.fromId);
+    }
+
+    /** Loaded clusters, kept 30 s so typing in the editor does not reload them each time. A load in
+     *  progress is shared, so a slow one is not started again by the next pause. */
+    private cache = new Map<string, { at: number; value: Promise<Loaded> }>();
+    private cached(k: string, make: () => Promise<Loaded>): Promise<Loaded> {
         const hit = this.cache.get(k);
-        if (hit && Date.now() - hit.at < 30_000) return hit;
-        const { entries, refs } = await this.load(workspaceId, rule);
-        const fresh = { at: Date.now(), clusters: buildClusters(entries, refs, rule), entries: new Map(entries.map((e) => [e.id, e])), refs };
+        if (hit && Date.now() - hit.at < 30_000) return hit.value;
         // Drop every expired entry now, so a workspace that stopped editing does not keep its pages in memory.
         for (const [key, v] of this.cache) if (Date.now() - v.at >= 30_000) this.cache.delete(key);
-        this.cache.set(k, fresh);
-        return fresh;
+        const row = { at: Date.now(), value: make() };
+        this.cache.set(k, row);
+        // A big type keeps one entry per edited page, so only the newest few are held.
+        for (const key of this.cache.keys()) {
+            if (this.cache.size <= CACHE_MAX) break;
+            this.cache.delete(key);
+        }
+        row.value.then(() => { row.at = Date.now(); }, () => this.cache.delete(k));
+        return row.value;
+    }
+
+    /** Pages of the rule's type, clustered. */
+    private clustered(workspaceId: string, rule: RuleLike) {
+        return this.cached(`${workspaceId}:${rule.key}`, async () => {
+            const { entries, refs } = await this.load(workspaceId, rule);
+            return { clusters: await buildClustersAsync(entries, refs, rule, yieldLoop), entries: new Map(entries.map((e) => [e.id, e])), refs };
+        });
+    }
+
+    /** A big type: only the page's own cluster, as far as the badge compares it (the first SIBLING_CAP others by id). */
+    private ownCluster(workspaceId: string, type: TypeFull, rule: RuleLike, entryId: string) {
+        return this.cached(`${workspaceId}:${rule.key}:${entryId}`, async () => {
+            const self = await this.load(workspaceId, rule, { ids: [entryId] });
+            const entries = new Map(self.entries.map((e) => [e.id, e]));
+            const refs = self.refs;
+            const add = (L: { entries: EntryRow[]; refs: Map<string, RefRow> }) => {
+                for (const e of L.entries) entries.set(e.id, e);
+                for (const [id, r] of L.refs) refs.set(id, r);
+            };
+            const own = async () => (await buildClustersAsync([...entries.values()].sort((a, b) => (a.id < b.id ? -1 : 1)), refs, rule, yieldLoop)).filter((c) => c.pages.some((p) => p.id === entryId));
+            const key = rule.groupByField && self.entries.length ? idsOf(workingData(self.entries[0], rule.includeDrafts)[rule.groupByField])[0] : undefined;
+            const where = this.relationWhere(workspaceId, type, rule);
+            if (!self.entries.length) return { clusters: [], entries, refs };
+            if (rule.groupByField && !key) return { clusters: [], entries, refs };
+            const group = where && { ...where, toId: key };
+            const total = group ? await this.prisma.entryRelation.count({ where: group }) : 0;
+            // No relation rows to follow (no reference group field, or the index was never built): a sample of the type.
+            if (!group || !total) {
+                add(await this.load(workspaceId, rule, { first: UNGROUPED_SAMPLE }));
+                return { clusters: await own(), entries, refs, sampled: true };
+            }
+            // Read on until enough members match (path prefix, draft group), a few batches at most.
+            for (let after = "", batch = 0; batch < 8; batch++) {
+                const ids = await this.memberIds(group, CHUNK, after);
+                add(await this.load(workspaceId, rule, { ids }));
+                // The loaded count says when to stop: building the cluster just to count it is the slow part.
+                if (ids.length < CHUNK || [...entries.values()].filter((e) => !rule.pathPrefix || e.path.startsWith(rule.pathPrefix)).filter((e) => idsOf(workingData(e, rule.includeDrafts)[rule.groupByField])[0] === key).length > SIBLING_CAP) break;
+                after = ids[ids.length - 1];
+            }
+            return { clusters: await own(), entries, refs, total };
+        });
+    }
+
+    /** What a scan scores for one rule, a part at a time: the whole type, or for a big one its clusters
+     *  one by one (`size` is how many pages that cluster really has). */
+    private async *parts(workspaceId: string, rule: RuleLike, type: TypeFull | undefined, big: number): AsyncGenerator<{ entries: EntryRow[]; clusters: (ClusterInput & { size?: number })[] }> {
+        const where = big && type ? this.relationWhere(workspaceId, type, rule) : null;
+        const all = where ? await this.prisma.entryRelation.groupBy({ by: ["toId"], where, _count: { _all: true } }) : [];
+        // No relation rows to follow (no reference group field, or the index was never built): the first pages of the type.
+        if (!where || !all.length) {
+            const { entries, refs } = await this.load(workspaceId, rule, big ? { first: SITE_CAP } : {});
+            const clusters = await buildClustersAsync(entries, refs, rule, yieldLoop);
+            yield { entries, clusters: big ? clusters.map((c) => ({ ...c, pages: c.pages.slice(0, CLUSTER_CAP) })) : clusters };
+            return;
+        }
+        const groups = all
+            .map((g) => ({ key: g.toId, size: g._count._all }))
+            .filter((g) => g.size >= 2)
+            .sort((a, b) => b.size - a.size || (a.key < b.key ? -1 : 1))
+            .slice(0, Math.floor(SITE_CAP / CLUSTER_MIN));
+        const room = shares(groups.map((g) => ({ key: g.key, size: Math.min(g.size, CLUSTER_CAP) })), SITE_CAP);
+        for (const g of groups) {
+            const { entries, refs } = await this.load(workspaceId, rule, { ids: await this.memberIds({ ...where, toId: g.key }, room.get(g.key)!) });
+            const clusters = await buildClustersAsync(entries, refs, rule, yieldLoop);
+            yield { entries, clusters: clusters.filter((c) => c.key === g.key).map((c) => ({ ...c, size: g.size })) };
+        }
     }
 
     /** Every clustered page's own figure from the latest reports (the scan's numbers, Community). */
@@ -232,7 +370,7 @@ export class SimilarityService {
         if (!type) return null;
         const { rules } = await this.rules(workspaceId);
         for (const rule of rules.filter((r) => r.contentTypeApiId === type.apiId)) {
-            const L = await this.clustered(workspaceId, rule);
+            const L = (await this.bigSize(workspaceId, type.id, rule)) ? await this.ownCluster(workspaceId, type, rule, entryId) : await this.clustered(workspaceId, rule);
             const cluster = L.clusters.find((c) => c.pages.some((p) => p.id === entryId));
             if (!cluster) continue;
             const row = L.entries.get(entryId)!;
@@ -241,7 +379,8 @@ export class SimilarityService {
             const live = checkPage(cluster, entryId, titles, open)!;
             const report = await this.prisma.similarityReport.findFirst({ where: { workspaceId, ruleKey: rule.key }, orderBy: { createdAt: "desc" } });
             const rc = (report?.result as { clusters?: { key: string; band: Band; meanPairwise: number; means?: Record<string, number> }[] } | null)?.clusters?.find((c) => c.key === cluster.key);
-            return { ruleKey: rule.key, clusterKey: cluster.key, label: cluster.label, pages: cluster.pages.length, band: rc?.band ?? null, clusterPercent: rc?.meanPairwise ?? null, stored: rc?.means?.[entryId] ?? null, scannedAt: report?.createdAt ?? null, ...gatePage(live, full) };
+            const pages = L.total ?? cluster.pages.length;
+            return { ruleKey: rule.key, clusterKey: cluster.key, label: cluster.label, pages, band: rc?.band ?? null, clusterPercent: rc?.meanPairwise ?? null, stored: rc?.means?.[entryId] ?? null, scannedAt: report?.createdAt ?? null, ...gatePage({ ...live, sampled: live.sampled || !!L.sampled || pages - 1 > live.siblings }, full) };
         }
         return null;
     }
@@ -252,28 +391,45 @@ export class SimilarityService {
         await helpers?.setTotal(rules.length);
         const impressions = await this.seo.impressionsByPath(workspaceId).catch(() => new Map<string, number>());
         const valueSource = impressions.size ? "impressions" : "pages";
+        const types = await this.types(workspaceId);
         let done = 0;
         let clusters = 0;
-        for (const rule of rules) {
-            const { entries, refs } = await this.load(workspaceId, rule);
-            const scored = [];
-            const byId = new Map(entries.map((e) => [e.id, e]));
-            for (const c of buildClusters(entries, refs, rule)) {
-                const { perPage, ...s } = await scoreCluster(c.pages, { bands: mergeBands(rule.bands as Partial<Bands> | null), yield: yieldLoop });
-                const uniqueWordsFull = perPage.length ? perPage.reduce((a, p) => a + p.uniqueFull * p.words, 0) / perPage.length : 0;
-                const value = valueSource === "impressions" ? c.pages.reduce((a, p) => a + impressionsOf(impressions, p.path ?? ""), 0) : c.pages.length;
-                const allNoindex = c.pages.every((p) => { const e = byId.get(p.id); return !!e && isNoindex(workingData(e, rule.includeDrafts)); });
-                const pathOf = new Map(c.pages.map((p) => [p.id, p.path]));
-                const worst = s.worst.map((w) => ({ ...w, closestPath: w.closestId ? pathOf.get(w.closestId) ?? null : null }));
-                const means = Object.fromEntries(perPage.map((p) => [p.id, Math.round(p.mean * 1e4) / 1e4]));
-                scored.push({ key: c.key, label: c.label, hubId: c.hubId, ...s, uniqueWordsFull, worst, means, value, valueSource, priority: s.meanPairwise * value, allNoindex });
+        let partial = "";
+        let heavy: Heavy | null = null;
+        try {
+            for (const rule of rules) {
+                const type = types.find((t) => t.apiId === rule.contentTypeApiId);
+                const big = type ? await this.bigSize(workspaceId, type.id, rule) : 0;
+                const bands = mergeBands(rule.bands as Partial<Bands> | null);
+                const scored = [];
+                let loaded = 0;
+                let checked = 0;
+                for await (const part of this.parts(workspaceId, rule, type, big)) {
+                    loaded += part.entries.length;
+                    const byId = new Map(part.entries.map((e) => [e.id, e]));
+                    for (const c of part.clusters) {
+                        const { perPage, ...s } = c.pages.length > WORKER_OVER ? await (heavy ??= openHeavy()).call("scoreFull", { pages: c.pages, bands }) : await scoreCluster(c.pages, { bands, yield: yieldLoop });
+                        await yieldLoop();
+                        const uniqueWordsFull = perPage.length ? perPage.reduce((a, p) => a + p.uniqueFull * p.words, 0) / perPage.length : 0;
+                        const value = valueSource === "impressions" ? c.pages.reduce((a, p) => a + impressionsOf(impressions, p.path ?? ""), 0) : c.size ?? c.pages.length;
+                        const allNoindex = c.pages.every((p) => { const e = byId.get(p.id); return !!e && isNoindex(workingData(e, rule.includeDrafts)); });
+                        const pathOf = new Map(c.pages.map((p) => [p.id, p.path]));
+                        const worst = s.worst.map((w) => ({ ...w, closestPath: w.closestId ? pathOf.get(w.closestId) ?? null : null }));
+                        const means = Object.fromEntries(perPage.map((p) => [p.id, Math.round(p.mean * 1e4) / 1e4]));
+                        checked += c.pages.length;
+                        scored.push({ key: c.key, label: c.label, hubId: c.hubId, ...s, uniqueWordsFull, worst, means, value, valueSource, priority: s.meanPairwise * value, allNoindex, ...(big ? { total: c.size, checked: c.pages.length } : {}) });
+                    }
+                }
+                rankClusters(scored);
+                clusters += scored.length;
+                if (big) partial += `, ${rule.key}: checked ${checked} of ${big} pages`;
+                await this.store(workspaceId, rule.key, { ruleKey: rule.key, includeDrafts: rule.includeDrafts, pages: big || loaded, ...(big ? { checked } : {}), clusters: scored });
+                await helpers?.progress(++done);
             }
-            rankClusters(scored);
-            clusters += scored.length;
-            await this.store(workspaceId, rule.key, { ruleKey: rule.key, includeDrafts: rule.includeDrafts, pages: entries.length, clusters: scored });
-            await helpers?.progress(++done);
+        } finally {
+            heavy?.close();
         }
-        return { summary: `Scored ${clusters} cluster${clusters === 1 ? "" : "s"} across ${rules.length} rule${rules.length === 1 ? "" : "s"}` };
+        return { summary: `Scored ${clusters} cluster${clusters === 1 ? "" : "s"} across ${rules.length} rule${rules.length === 1 ? "" : "s"}${partial}` };
     }
 
     async store(workspaceId: string, ruleKey: string, result: Prisma.InputJsonValue) {

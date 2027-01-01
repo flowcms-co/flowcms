@@ -113,7 +113,7 @@ export interface IssuesResult {
     /** Something changed since the snapshot was built; a rebuild is under way. */
     stale?: boolean;
     /** Coverage of the checks that do not look at every page. */
-    coverage?: { duplicates: Coverage; links: Coverage };
+    coverage?: { duplicates: Coverage; links: Coverage; /** Page checks, set only when a huge site was not read whole. */ pages?: Coverage };
     /** Types with published entries that are not marked as pages (not audited). */
     nonPageTypes?: { id: string; name: string; published: number; hasPattern: boolean }[];
     categories: CategoryMeta[];

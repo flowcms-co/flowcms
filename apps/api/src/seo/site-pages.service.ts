@@ -51,6 +51,24 @@ export function rankPages<T extends { id: string; path: string; publishedAt: Dat
     return [...pages].sort((a, b) => (impressionsByPath.size ? imp(b) - imp(a) : 0) || byRecency(a, b));
 }
 
+/** Most pages a whole-site calculation (link finder, audit, issue set) reads. A bigger site is checked
+ *  on this many and the result says so: they would not fit in memory together. */
+export const SITE_CAP = 20_000;
+/** `total` is set only when the site is bigger than SITE_CAP: how many published pages it really has. */
+export type SitePages = SitePage[] & { total?: number };
+
+/** Split `room` over groups of these sizes: small groups whole, the rest an equal share of what is left. */
+export function shares<T>(groups: { key: T; size: number }[], room: number): Map<T, number> {
+    const sorted = [...groups].sort((a, b) => a.size - b.size || (String(a.key) < String(b.key) ? -1 : 1));
+    const out = new Map<T, number>();
+    sorted.forEach((g, i) => {
+        const n = Math.min(g.size, Math.floor(room / (sorted.length - i)));
+        out.set(g.key, n);
+        room -= n;
+    });
+    return out;
+}
+
 /** A site origin with no trailing slash ("https://example.com"), or null. Accepts a
  *  bare host, a full URL (a preview URL template, a Search Console URL-prefix
  *  property) and a Search Console domain property ("sc-domain:example.com"). */
@@ -168,10 +186,26 @@ export class SitePagesService {
         return types.filter(isPageType);
     }
 
+    /** On a site over SITE_CAP, the pages a whole-site read takes: every small page type whole (the hubs),
+     *  the rest of the room split over the big types, most recently published first. Else null. */
+    private async capped(workspaceId: string, typeIds: string[]): Promise<{ ids: string[]; total: number } | null> {
+        const where = { workspaceId, status: "PUBLISHED" as const, contentTypeId: { in: typeIds } };
+        const total = (await this.prisma.contentEntry.count?.({ where })) ?? 0;
+        if (total <= SITE_CAP) return null;
+        const counts = await this.prisma.contentEntry.groupBy({ by: ["contentTypeId"], where, _count: { _all: true } });
+        const ids: string[] = [];
+        for (const [contentTypeId, take] of shares(counts.map((c) => ({ key: c.contentTypeId, size: c._count._all })), SITE_CAP)) {
+            const rows = await this.prisma.contentEntry.findMany({ where: { ...where, contentTypeId }, select: { id: true }, orderBy: [{ publishedAt: { sort: "desc", nulls: "last" } }, { id: "asc" }], take });
+            for (const r of rows) ids.push(r.id);
+        }
+        return { ids, total };
+    }
+
     /** Every published page with its real path, in a stable order. `ids` narrows it.
-     *  Read in chunks of 1,000, though the pages returned still all sit in memory.
-     *  `working`: `data` is the editor's working copy (draft over live) instead of the live data. */
-    async pages(workspaceId: string, ids?: string[], working = false): Promise<SitePage[]> {
+     *  Without `ids`, at most SITE_CAP pages (`total` then says how many there are).
+     *  `working`: `data` is the editor's working copy (draft over live) instead of the live data.
+     *  `lean`: paths and types only, `data` left empty. */
+    async pages(workspaceId: string, ids?: string[], working = false, lean = false): Promise<SitePages> {
         const types = await this.pageTypes(workspaceId);
         if (!types.length) return [];
         const typeById = new Map(types.map((t) => [t.id, t]));
@@ -184,6 +218,8 @@ export class SitePagesService {
                 take: PAGE_CHUNK,
             });
         const entries: Awaited<ReturnType<typeof load>> = [];
+        const cap = ids ? null : await this.capped(workspaceId, [...typeById.keys()]);
+        if (cap) ids = cap.ids;
         if (ids) {
             const wanted = [...ids].sort();
             for (let i = 0; i < wanted.length; i += PAGE_CHUNK) entries.push(...(await load({ id: { in: wanted.slice(i, i + PAGE_CHUNK) } })));
@@ -223,7 +259,8 @@ export class SitePagesService {
         const fieldMap = Object.fromEntries(components.map((c) => [c.apiId, fieldsOf((c as { schema?: unknown }).schema)]));
         const specByType = new Map(working ? types.map((t) => [t.id, linkSpec(t.schema, fieldMap)] as const) : []);
 
-        const out: SitePage[] = [];
+        const out: SitePages = [];
+        if (cap) out.total = cap.total;
         for (const e of entries) {
             if (out.length % 200 === 199) await new Promise<void>((r) => setImmediate(r));
             const t = typeById.get(e.contentTypeId)!;
@@ -252,7 +289,7 @@ export class SitePagesService {
                         ...componentsOf(t.schema, data).map((c) => componentAt.get(c)?.getTime() ?? 0),
                     ),
                 ),
-                data: shown,
+                data: lean ? {} : shown,
                 ...(specByType.get(t.id) ? { linkSpec: specByType.get(t.id) } : {}),
             });
         }

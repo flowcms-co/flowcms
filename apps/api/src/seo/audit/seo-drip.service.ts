@@ -65,6 +65,21 @@ export class SeoDripService implements OnModuleInit, OnModuleDestroy {
     }
     private readonly owed = new Map<string, number>();
 
+    /** The latest-updated published entries across workspaces. Asked per workspace, which the
+     *  (workspaceId, status, updatedAt) index answers without sorting every entry. */
+    private async recent() {
+        const rows = [];
+        for (const w of await this.prisma.workspace.findMany({ select: { id: true } })) {
+            rows.push(...(await this.prisma.contentEntry.findMany({
+                where: { workspaceId: w.id, status: "PUBLISHED" },
+                select: { id: true, workspaceId: true, updatedAt: true, contentType: { select: { kind: true, schema: true, apiId: true, name: true } } },
+                orderBy: { updatedAt: "desc" },
+                take: CANDIDATES,
+            })));
+        }
+        return rows.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime()).slice(0, CANDIDATES);
+    }
+
     /** Audit up to BATCH stale published pages this tick (idle when none). */
     async tick() {
         if (this.running) return; // never overlap ticks
@@ -74,14 +89,7 @@ export class SeoDripService implements OnModuleInit, OnModuleDestroy {
             // avoids two instances re-auditing the same batch and wasting CPU.
             if (!(await this.redis.tryAcquire("sched:seo-drip", TICK_MS - 5_000))) return;
             await this.maintain().catch((err) => this.logger.warn(`drip maintenance failed: ${err instanceof Error ? err.message : err}`));
-            const candidates = (
-                await this.prisma.contentEntry.findMany({
-                    where: { status: "PUBLISHED" },
-                    select: { id: true, workspaceId: true, updatedAt: true, contentType: { select: { kind: true, schema: true, apiId: true, name: true } } },
-                    orderBy: { updatedAt: "desc" },
-                    take: CANDIDATES,
-                })
-            ).filter((c) => isPageType(c.contentType));
+            const candidates = (await this.recent()).filter((c) => isPageType(c.contentType));
             if (!candidates.length) return;
 
             const audits = await this.prisma.pageAudit.findMany({

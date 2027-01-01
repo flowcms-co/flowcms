@@ -20,8 +20,9 @@ type BatchPayload = { fix: string; key: string; pages: { id: string; url: string
 export const waitingNote = (seconds: number) => `Waiting, the site asked us to slow down (resumes in ${seconds}s)`;
 
 /** The audit job's one-line result: pages checked, skipped (unchanged) and failed. */
-export function auditSummary(r: { scanned: number; checked: number; unchanged: number; notChecked: number; failed: number; fetched?: number; inferred?: number; unverified?: number; budgetHit?: boolean; cancelled?: boolean }): string {
+export function auditSummary(r: { scanned: number; checked: number; unchanged: number; notChecked: number; failed: number; fetched?: number; inferred?: number; unverified?: number; budgetHit?: boolean; cancelled?: boolean; siteTotal?: number }): string {
     const parts = [`Checked ${r.checked} of ${r.scanned} page${r.scanned === 1 ? "" : "s"}`, `${r.unchanged} unchanged`];
+    if (r.siteTotal) parts.push(`the site has ${r.siteTotal} pages, a run covers the ${r.scanned} most recently published`);
     if (r.fetched !== undefined) parts.push(`${r.fetched} fetched from the site`);
     if (r.inferred) parts.push(`${r.inferred} inferred from a sample`);
     if (r.unverified) parts.push(`${r.unverified} not verified yet (the type is mixed; the background check will reach them)`);
