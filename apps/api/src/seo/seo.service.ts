@@ -8,6 +8,7 @@ import { FetchSession, safeFetch } from "../common/ssrf";
 import { CacheService } from "../cache/cache.service";
 import { ContentEntriesService, NOT_PUBLISHED_MESSAGE } from "../content/content-entries.service";
 import { buildOverview, inWindow, lastDay, type Snap } from "../analytics/analytics-math";
+import { oneAtATime } from "../common/heavy-gate";
 import { SitePagesService, absoluteUrl, type SitePages } from "./site-pages.service";
 import { sitemapLastmods, crawlSeeds, mapLimit, parsePsi, pctChange, psiReason, psiUrl, singleFlight, sitemapLocs, speedScore, type PsiResult } from "./seo-math";
 import type { LiveFacts } from "./audit/audit-engine";
@@ -110,7 +111,7 @@ export class SeoService {
         const cfg = await this.linkSettings(workspaceId);
         if (!cfg.enabled) return { enabled: false, maxLinks: cfg.maxLinks, targets: [] };
         // Every editor asks for this: concurrent requests share one read of the pages.
-        return this.flight(`seo:linktargets:${workspaceId}`, () => this.buildTargets(workspaceId, cfg));
+        return this.flight(`seo:linktargets:${workspaceId}`, () => oneAtATime(() => this.buildTargets(workspaceId, cfg)));
     }
 
     private async buildTargets(workspaceId: string, cfg: LinkSettings) {
@@ -183,11 +184,16 @@ export class SeoService {
 
     /** `cachedCrawl`: read the stored crawl only, never start one (the weekly digest). */
     private async scanLinks(workspaceId: string, useSettings: boolean, cachedCrawl: boolean) {
-        const [pages, impressions, crawl, siteUrl] = await Promise.all([
+        // Before taking a turn: this can start a crawl, which takes its own.
+        const crawl = await (cachedCrawl ? this.cache.get<SeoCacheResult>(this.crawlKey(workspaceId)) : this.crawl(workspaceId)).catch(() => null);
+        return oneAtATime(() => this.findLinks(workspaceId, useSettings, crawl));
+    }
+
+    private async findLinks(workspaceId: string, useSettings: boolean, crawl: SeoCacheResult | null) {
+        const [pages, impressions, siteUrl] = await Promise.all([
             // The working copy (draft over live), so a link just applied is not offered again.
             this.sitePages.pages(workspaceId, undefined, true),
             this.impressionsByPath(workspaceId),
-            (cachedCrawl ? this.cache.get<SeoCacheResult>(this.crawlKey(workspaceId)) : this.crawl(workspaceId)).catch(() => null),
             this.sitePages.siteUrl(workspaceId),
         ]);
         // The never-link list and density are Enterprise settings; Community gets the defaults.

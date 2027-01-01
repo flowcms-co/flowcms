@@ -59,4 +59,14 @@ describe("thousands of webhooks at once, without Redis", () => {
         expect(skipped.length).toBeGreaterThan(1000);
         expect(fetches.n).toBe(4000 - skipped.length);
     });
+
+    it("holds a limited number of retries when an endpoint fails as fast as entries are published", async () => {
+        const { rows, hooks } = setup();
+        fetches.ok = false;
+        for (let i = 1; i <= 2500; i++) {
+            await hooks.dispatch("w", "content.published", { id: i });
+            if (i % 50 === 0) await expect.poll(() => rows.length, { interval: 1, timeout: 5_000 }).toBeGreaterThanOrEqual(i); // never a queue
+        }
+        expect((hooks as unknown as { retrying: number }).retrying).toBeLessThanOrEqual(2_010);
+    }, 30_000);
 });

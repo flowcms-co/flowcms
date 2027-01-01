@@ -7,7 +7,8 @@
 #   • the NestJS API           on 127.0.0.1:$API_PORT
 #   • the Next.js studio        on 127.0.0.1:$STUDIO_PORT
 #   • Caddy (reverse proxy)     on 0.0.0.0:$PORT  (the platform routes here)
-# If ANY of the three exits, the container exits so the platform restarts it.
+# If the API exits it is started again here; if the studio or Caddy exits, the
+# container exits so the platform restarts it.
 ###############################################################################
 set -e
 
@@ -77,7 +78,22 @@ export TRUST_PROXY="${TRUST_PROXY:-loopback, uniquelocal, 100.64.0.0/10}"
 set +e   # past bootstrap — manage the three children manually
 
 log "Starting API on :${API_PORT}..."
-( cd /app && API_PORT="${API_PORT}" exec node apps/api/dist/main.js ) &
+# The API is started again here if it stops: a platform that only retries a few
+# times would otherwise leave the whole CMS down after a run of crashes.
+run_api() {
+  child=
+  trap '[ -n "$child" ] && kill "$child" 2>/dev/null && wait "$child"; exit 0' TERM INT
+  while true; do
+    ( cd /app && API_PORT="${API_PORT}" exec node apps/api/dist/main.js ) &
+    child=$!
+    wait "$child"
+    log "the API stopped (exit $?), starting it again in 5 seconds"
+    sleep 5 &
+    child=$!
+    wait "$child"
+  done
+}
+run_api &
 API_PID=$!
 
 log "Starting studio on :${STUDIO_PORT}..."

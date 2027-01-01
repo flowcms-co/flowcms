@@ -6,7 +6,9 @@ import { fieldsOf } from "../../content/entry-validation";
 import { entryPath } from "../../content/route-path";
 import { placeholdersIn, resolvePlaceholders } from "../../content/slug-pattern";
 import { SeoService } from "../seo.service";
-import { SITE_CAP, shares } from "../site-pages.service";
+import { SITE_CAP, pageRoom, shares } from "../site-pages.service";
+import { Gate } from "../../common/db-gate";
+import { oneAtATime } from "../../common/heavy-gate";
 import { openHeavy, type Heavy } from "../audit/audit-heavy";
 import { isNoindex } from "../link-targets";
 import { buildClustersAsync, suggestRules, toScorePage, workingData, type ClusterInput, type EntryRow, type RefRow, type RuleLike, type TypeRow } from "./similarity-input";
@@ -31,6 +33,10 @@ const WORKER_OVER = 500;
 const UNGROUPED_SAMPLE = 1_000;
 /** Badge clusters held at once. */
 const CACHE_MAX = 8;
+/** A badge load of more pages than this is held alone. */
+const CACHE_WHOLE = 5_000;
+/** Badge loads of a big type at once. */
+const badgeLoads = new Gate(4);
 const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
 /** Slash-tolerant impressions lookup for one page path. */
 export const impressionsOf = (imp: Map<string, number>, path: string) => {
@@ -198,11 +204,18 @@ export class SimilarityService {
 
     /** The type's entry count when it is too big to load whole, else 0. Kept 60 s. */
     private sizeMemo = new Map<string, { at: number; value: Promise<number> }>();
+    /** How many of the type's entries may be held at once (fewer when they are long). */
+    private rooms = new Map<string, number>();
     private bigSize(workspaceId: string, typeId: string, rule: RuleLike): Promise<number> {
         const k = `${workspaceId}:${typeId}:${rule.includeDrafts}`;
         const hit = this.sizeMemo.get(k);
         if (hit && Date.now() - hit.at < 60_000) return hit.value;
-        const value = Promise.resolve(this.prisma.contentEntry.count?.({ where: this.typeWhere(workspaceId, typeId, rule) })).then((n) => ((n ?? 0) > SITE_CAP ? n! : 0));
+        const value = Promise.resolve(this.prisma.contentEntry.count?.({ where: this.typeWhere(workspaceId, typeId, rule) })).then(async (n) => {
+            if (!n) return 0;
+            const room = await pageRoom(this.prisma, workspaceId, [{ typeId, size: n }]);
+            this.rooms.set(k, room);
+            return n > room ? n : 0;
+        });
         this.sizeMemo.set(k, { at: Date.now(), value });
         value.catch(() => this.sizeMemo.delete(k));
         return value;
@@ -276,21 +289,28 @@ export class SimilarityService {
             if (this.cache.size <= CACHE_MAX) break;
             this.cache.delete(key);
         }
-        row.value.then(() => { row.at = Date.now(); }, () => this.cache.delete(k));
+        row.value.then(
+            (L) => {
+                row.at = Date.now();
+                // Nor two whole types together: the older ones go when this one is large.
+                if (L.entries.size > CACHE_WHOLE) for (const key of this.cache.keys()) if (key !== k) this.cache.delete(key);
+            },
+            () => this.cache.delete(k),
+        );
         return row.value;
     }
 
     /** Pages of the rule's type, clustered. */
     private clustered(workspaceId: string, rule: RuleLike) {
-        return this.cached(`${workspaceId}:${rule.key}`, async () => {
+        return this.cached(`${workspaceId}:${rule.key}`, () => oneAtATime(async () => {
             const { entries, refs } = await this.load(workspaceId, rule);
             return { clusters: await buildClustersAsync(entries, refs, rule, yieldLoop), entries: new Map(entries.map((e) => [e.id, e])), refs };
-        });
+        }));
     }
 
     /** A big type: only the page's own cluster, as far as the badge compares it (the first SIBLING_CAP others by id). */
     private ownCluster(workspaceId: string, type: TypeFull, rule: RuleLike, entryId: string) {
-        return this.cached(`${workspaceId}:${rule.key}:${entryId}`, async () => {
+        return this.cached(`${workspaceId}:${rule.key}:${entryId}`, () => badgeLoads.run(async () => {
             const self = await this.load(workspaceId, rule, { ids: [entryId] });
             const entries = new Map(self.entries.map((e) => [e.id, e]));
             const refs = self.refs;
@@ -319,7 +339,7 @@ export class SimilarityService {
                 after = ids[ids.length - 1];
             }
             return { clusters: await own(), entries, refs, total };
-        });
+        }));
     }
 
     /** What a scan scores for one rule, a part at a time: the whole type, or for a big one its clusters
@@ -329,7 +349,7 @@ export class SimilarityService {
         const all = where ? await this.prisma.entryRelation.groupBy({ by: ["toId"], where, _count: { _all: true } }) : [];
         // No relation rows to follow (no reference group field, or the index was never built): the first pages of the type.
         if (!where || !all.length) {
-            const { entries, refs } = await this.load(workspaceId, rule, big ? { first: SITE_CAP } : {});
+            const { entries, refs } = await this.load(workspaceId, rule, big && type ? { first: this.rooms.get(`${workspaceId}:${type.id}:${rule.includeDrafts}`) ?? SITE_CAP } : {});
             const clusters = await buildClustersAsync(entries, refs, rule, yieldLoop);
             yield { entries, clusters: big ? clusters.map((c) => ({ ...c, pages: c.pages.slice(0, CLUSTER_CAP) })) : clusters };
             return;
@@ -395,9 +415,10 @@ export class SimilarityService {
         let done = 0;
         let clusters = 0;
         let partial = "";
-        let heavy: Heavy | null = null;
+        const worker = { heavy: null as Heavy | null };
         try {
-            for (const rule of rules) {
+            // A rule at a time takes a turn, so a scan of many does not keep the rest waiting.
+            for (const rule of rules) await oneAtATime(async () => {
                 const type = types.find((t) => t.apiId === rule.contentTypeApiId);
                 const big = type ? await this.bigSize(workspaceId, type.id, rule) : 0;
                 const bands = mergeBands(rule.bands as Partial<Bands> | null);
@@ -408,7 +429,7 @@ export class SimilarityService {
                     loaded += part.entries.length;
                     const byId = new Map(part.entries.map((e) => [e.id, e]));
                     for (const c of part.clusters) {
-                        const { perPage, ...s } = c.pages.length > WORKER_OVER ? await (heavy ??= openHeavy()).call("scoreFull", { pages: c.pages, bands }) : await scoreCluster(c.pages, { bands, yield: yieldLoop });
+                        const { perPage, ...s } = c.pages.length > WORKER_OVER ? await (worker.heavy ??= openHeavy()).call("scoreFull", { pages: c.pages, bands }) : await scoreCluster(c.pages, { bands, yield: yieldLoop });
                         await yieldLoop();
                         const uniqueWordsFull = perPage.length ? perPage.reduce((a, p) => a + p.uniqueFull * p.words, 0) / perPage.length : 0;
                         const value = valueSource === "impressions" ? c.pages.reduce((a, p) => a + impressionsOf(impressions, p.path ?? ""), 0) : c.size ?? c.pages.length;
@@ -425,9 +446,9 @@ export class SimilarityService {
                 if (big) partial += `, ${rule.key}: checked ${checked} of ${big} pages`;
                 await this.store(workspaceId, rule.key, { ruleKey: rule.key, includeDrafts: rule.includeDrafts, pages: big || loaded, ...(big ? { checked } : {}), clusters: scored });
                 await helpers?.progress(++done);
-            }
+            });
         } finally {
-            heavy?.close();
+            worker.heavy?.close();
         }
         return { summary: `Scored ${clusters} cluster${clusters === 1 ? "" : "s"} across ${rules.length} rule${rules.length === 1 ? "" : "s"}${partial}` };
     }

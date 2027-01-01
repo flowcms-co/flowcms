@@ -1,3 +1,5 @@
+import { getHeapStatistics } from "node:v8";
+import { oneAtATime } from "../common/heavy-gate";
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { entryPath, isPageType } from "../content/route-path";
@@ -54,6 +56,23 @@ export function rankPages<T extends { id: string; path: string; publishedAt: Dat
 /** Most pages a whole-site calculation (link finder, audit, issue set) reads. A bigger site is checked
  *  on this many and the result says so: they would not fit in memory together. */
 export const SITE_CAP = 20_000;
+/** Fewest pages checked however long they are. */
+const ROOM_MIN = 500;
+/** How many pages of these types fit in a sixteenth of the memory this process may use, judged by the
+ *  length of some of their bodies: 20,000 short pages, fewer long ones. */
+export async function pageRoom(prisma: Pick<PrismaService, "$queryRaw">, workspaceId: string, counts: { typeId: string; size: number }[]): Promise<number> {
+    const total = counts.reduce((t, c) => t + c.size, 0);
+    if (total <= ROOM_MIN || !prisma.$queryRaw) return SITE_CAP;
+    let length = 0;
+    for (const c of counts) {
+        const [row] = await prisma.$queryRaw<{ n: number | null }[]>`
+            SELECT avg(length("data"::text) + COALESCE(length("draftData"::text), 0))::float8 AS "n"
+            FROM (SELECT "data", "draftData" FROM "ContentEntry" WHERE "workspaceId" = ${workspaceId} AND "contentTypeId" = ${c.typeId} ORDER BY "id" DESC LIMIT 100) x`;
+        length += (row?.n ?? 0) * c.size;
+    }
+    const room = getHeapStatistics().heap_size_limit / 16 / Math.max(1, length / total);
+    return Math.max(ROOM_MIN, Math.min(SITE_CAP, Math.floor(room)));
+}
 /** `total` is set only when the site is bigger than SITE_CAP: how many published pages it really has. */
 export type SitePages = SitePage[] & { total?: number };
 
@@ -191,10 +210,12 @@ export class SitePagesService {
     private async capped(workspaceId: string, typeIds: string[]): Promise<{ ids: string[]; total: number } | null> {
         const where = { workspaceId, status: "PUBLISHED" as const, contentTypeId: { in: typeIds } };
         const total = (await this.prisma.contentEntry.count?.({ where })) ?? 0;
-        if (total <= SITE_CAP) return null;
-        const counts = await this.prisma.contentEntry.groupBy({ by: ["contentTypeId"], where, _count: { _all: true } });
+        if (total <= ROOM_MIN) return null;
+        const counts = (await this.prisma.contentEntry.groupBy({ by: ["contentTypeId"], where, _count: { _all: true } })).map((c) => ({ typeId: c.contentTypeId, size: c._count._all }));
+        const room = await pageRoom(this.prisma, workspaceId, counts);
+        if (total <= room) return null;
         const ids: string[] = [];
-        for (const [contentTypeId, take] of shares(counts.map((c) => ({ key: c.contentTypeId, size: c._count._all })), SITE_CAP)) {
+        for (const [contentTypeId, take] of shares(counts.map((c) => ({ key: c.typeId, size: c.size })), room)) {
             const rows = await this.prisma.contentEntry.findMany({ where: { ...where, contentTypeId }, select: { id: true }, orderBy: [{ publishedAt: { sort: "desc", nulls: "last" } }, { id: "asc" }], take });
             for (const r of rows) ids.push(r.id);
         }
@@ -204,8 +225,15 @@ export class SitePagesService {
     /** Every published page with its real path, in a stable order. `ids` narrows it.
      *  Without `ids`, at most SITE_CAP pages (`total` then says how many there are).
      *  `working`: `data` is the editor's working copy (draft over live) instead of the live data.
-     *  `lean`: paths and types only, `data` left empty. */
-    async pages(workspaceId: string, ids?: string[], working = false, lean = false): Promise<SitePages> {
+     *  `lean`: paths and types only, `data` left empty.
+     *  A whole-site read takes its turn (oneAtATime); a caller that holds on to the pages
+     *  for a while does its work in the same turn. */
+    pages(workspaceId: string, ids?: string[], working = false, lean = false): Promise<SitePages> {
+        const read = () => this.readPages(workspaceId, ids, working, lean);
+        return ids ? read() : oneAtATime(read);
+    }
+
+    private async readPages(workspaceId: string, ids: string[] | undefined, working: boolean, lean: boolean): Promise<SitePages> {
         const types = await this.pageTypes(workspaceId);
         if (!types.length) return [];
         const typeById = new Map(types.map((t) => [t.id, t]));

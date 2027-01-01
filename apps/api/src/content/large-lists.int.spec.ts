@@ -162,6 +162,31 @@ describe.skipIf(!RUN)("large lists (integration)", () => {
         expect([first, second]).toEqual([{ available: false, suggestion: `${slug}-28` }, { available: false, suggestion: `${slug}-31` }]);
     });
 
+    it("public API: links back to thousands of entries come without their bodies, and far too many are refused", async () => {
+        const owner = await prisma.contentType.create({ data: { workspaceId: ws, name: "Hub", apiId: `hub${uniq()}`, pluralApiId: "x", schema: { fields: [{ name: "pages", type: "Reference", multiple: true, mappedByField: "hub", referencedTypeId: types[0] }] } } });
+        const hub = await prisma.contentEntry.create({ data: { workspaceId: ws, contentTypeId: owner.id, status: "PUBLISHED", slug: "hub", data: { title: "Hub" } } });
+        const link = (n: number, from = 0) =>
+            prisma.$executeRaw`
+                WITH e AS (INSERT INTO "ContentEntry" ("id", "workspaceId", "contentTypeId", "status", "slug", "data", "updatedAt")
+                    SELECT 'back' || g, ${ws}, ${types[0]}, 'PUBLISHED', 'back-' || g, '{"title":"Back","body":"text"}', now() FROM generate_series(${from}::int, ${from + n - 1}::int) g RETURNING "id")
+                INSERT INTO "EntryRelation" ("id", "workspaceId", "fromId", "fromField", "fromTypeId", "toId") SELECT 'rel' || "id", ${ws}, "id", 'hub', ${types[0]}, ${hub.id} FROM e`;
+        const pages = async () => ((await pub.listForType(owner, {})).data[0] as { pages: Record<string, unknown>[] }).pages;
+        try {
+            await link(2_000);
+            expect(await pages()).toHaveLength(2_000);
+            expect((await pages())[0].body).toBe("text");
+            await link(1, 2_000);
+            const many = await pages();
+            expect(many).toHaveLength(2_001);
+            expect(many[0].slug).toMatch(/^back-/);
+            expect(many[0].body).toBeUndefined();
+            await link(48_000, 2_001);
+            await expect(pages()).rejects.toThrow(/links more than 50,000/);
+        } finally {
+            await prisma.contentEntry.deleteMany({ where: { workspaceId: ws, id: { startsWith: "back" } } });
+        }
+    }, 60_000);
+
     it("public API: walks a collection with a cursor, and finds entries by what they point at", async () => {
         const ct = await prisma.contentType.findUniqueOrThrow({ where: { id: types[0] } });
         const live = all.filter((e) => e.contentTypeId === ct.id && e.status === "PUBLISHED").map((e) => e.id).sort();

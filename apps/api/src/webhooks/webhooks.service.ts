@@ -60,6 +60,8 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
     private readonly outbox = new TaskQueue(IN_PROCESS_CONCURRENCY, BACKLOG);
     /** Failures in a row per webhook, and when to try a failing one again. */
     private readonly failing = new Map<string, { times: number; until: number }>();
+    /** Failed deliveries waiting to be tried again, each holding its whole entry. */
+    private retrying = 0;
     private pruner: ReturnType<typeof setInterval> | null = null;
 
     constructor(
@@ -274,9 +276,14 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
             if (res.success) return void this.failing.delete(webhook.id);
             const times = (bad?.times ?? 0) + 1;
             this.failing.set(webhook.id, { times, until: times >= FAILING_AFTER ? Date.now() + FAILING_PAUSE_MS : 0 });
-            if (attempt < MAX_ATTEMPTS) {
+            // Past BACKLOG waiting retries a failure is final: it is on record and can be resent.
+            if (attempt < MAX_ATTEMPTS && this.retrying < BACKLOG) {
                 const delay = Math.min(BASE_BACKOFF_MS * 2 ** (attempt - 1), IN_PROCESS_CAP_MS);
-                setTimeout(() => this.deliverWithRetry(webhook, event, payload, attempt + 1), delay).unref?.();
+                this.retrying++;
+                setTimeout(() => {
+                    this.retrying--;
+                    this.deliverWithRetry(webhook, event, payload, attempt + 1);
+                }, delay).unref?.();
             }
         });
     }

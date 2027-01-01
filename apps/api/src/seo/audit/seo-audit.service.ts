@@ -33,6 +33,7 @@ import { mapLimit, psiReason } from "../seo-math";
 import { buildIssues, type Coverage, type IssuePage, type PageRow, type SiteFinding } from "./audit-issues";
 import { SeoService } from "../seo.service";
 import { AssetsService } from "../../assets/assets.service";
+import { oneAtATime } from "../../common/heavy-gate";
 import { SimilarityService, type AuditCluster } from "../similarity/similarity.service";
 import { openHeavy, type Heavy } from "./audit-heavy";
 import { stringifyChunked } from "../../common/chunked-json";
@@ -375,7 +376,11 @@ export class SeoAuditService {
 
     /** Before a run: how many pages it will fetch and roughly how long that takes
      *  at the current rate (it speeds up if the site allows, slows if it objects). */
-    async plan(workspaceId: string, mode: RunMode = "changed") {
+    plan(workspaceId: string, mode: RunMode = "changed") {
+        return oneAtATime(() => this.estimate(workspaceId, mode));
+    }
+
+    private async estimate(workspaceId: string, mode: RunMode) {
         const { pages, total, site, actions } = await this.planFor(workspaceId, mode);
         const count = (a: Action) => [...actions.values()].filter((x) => x === a).length;
         const rate = await this.sitePages.crawlRate(workspaceId);
@@ -820,7 +825,12 @@ export class SeoAuditService {
     }
 
     private async composeIssueSet(workspaceId: string, heavy: Heavy) {
-        const slice = slicer();
+        // Gathered before taking a turn: the link finder in it takes its own.
+        const inputs = await this.issueInputs(workspaceId);
+        return oneAtATime(() => this.issueSetFrom(workspaceId, heavy, inputs));
+    }
+
+    private async issueInputs(workspaceId: string) {
         const [score, crawl, vitals, cannib, links, summary, ws] = await Promise.all([
             this.seo.score(workspaceId).catch(() => ({ score: null as number | null })),
             this.seo.crawl(workspaceId).catch(() => ({ hasData: false }) as Awaited<ReturnType<SeoService["crawl"]>>),
@@ -830,7 +840,11 @@ export class SeoAuditService {
             this.seo.summary(workspaceId).catch(() => ({ hasData: false }) as Awaited<ReturnType<SeoService["summary"]>>),
             this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { jsonLdOrg: true, ignoredFindings: true } }),
         ]);
+        return { score, crawl, vitals, cannib, links, summary, ws };
+    }
 
+    private async issueSetFrom(workspaceId: string, heavy: Heavy, { score, crawl, vitals, cannib, links, summary, ws }: Awaited<ReturnType<SeoAuditService["issueInputs"]>>) {
+        const slice = slicer();
         // --- published pages, at their real paths, and what marks a page as one that
         // should be found in search (sitemap, navigation, search impressions) ---
         const published = await this.sitePages.pages(workspaceId);

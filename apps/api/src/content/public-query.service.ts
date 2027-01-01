@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { ContentEntry, ContentType, Prisma } from "@flowcms/db";
 import { PrismaService } from "../prisma/prisma.service";
 import { entryToCanonicalContent, buildJsonLd } from "./canonical-content";
@@ -79,6 +79,10 @@ const SORTABLE = new Set(["publishedAt", "createdAt", "updatedAt", "slug", "id"]
 const COLUMNS = new Set(["id", "slug", "locale", "publishedAt", "createdAt", "updatedAt"]);
 /** Entries per call when walking a collection with `cursor` and `fields`. */
 const WALK_MAX = 1000;
+/** Entries linked back to (a service's city pages) in one answer: past the first number they come
+ *  as id and slug, past the second the request is refused. Their bodies would not fit in memory. */
+const LINKS_FULL = 2_000;
+const LINKS_MAX = 50_000;
 /** An entry id, as scale_indexes' flowcms_entry_uses() finds them in a body. */
 const ENTRY_ID = /^c[a-z0-9]{20,60}$/;
 
@@ -336,14 +340,17 @@ export class PublicQueryService {
                 const rels = await this.prisma.entryRelation.findMany({
                     where: { workspaceId: ct.workspaceId, toId: { in: entryIds }, fromTypeId: f.referencedTypeId, fromField: f.mappedByField },
                     orderBy: { order: "asc" },
+                    select: { toId: true, fromId: true },
+                    take: LINKS_MAX + 1,
                 });
+                if (rels.length > LINKS_MAX) throw new BadRequestException(`"${f.name}" links more than ${LINKS_MAX.toLocaleString("en-US")} entries here. Ask for fewer entries, leave the field out with fields=, or list the linked entries with filters[${f.mappedByField}]=<id>.`);
                 const byTo = new Map<string, string[]>();
                 for (const r of rels) {
                     const arr = byTo.get(r.toId) ?? [];
                     arr.push(r.fromId);
                     byTo.set(r.toId, arr);
                 }
-                const byId = await this.shapedByIds(ct.workspaceId, [...new Set(rels.map((r) => r.fromId))], opts.preview, !proj.populated(f.name));
+                const byId = await this.shapedByIds(ct.workspaceId, [...new Set(rels.map((r) => r.fromId))], opts.preview, !proj.populated(f.name) || rels.length > LINKS_FULL);
                 for (const item of items) {
                     const linked = (byTo.get(item.id as string) ?? [])
                         .map((id) => byId.get(id))

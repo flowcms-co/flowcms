@@ -11,7 +11,7 @@ export function poolSize(url = process.env.DATABASE_URL ?? ""): number {
     return m ? Number(m[1]) : cpus().length * 2 + 1; // Prisma's default
 }
 
-class Gate {
+export class Gate {
     private active = 0;
     private readonly queue: (() => void)[] = [];
     constructor(private readonly max: number) {}
