@@ -29,6 +29,8 @@ export type LinksResult = Awaited<ReturnType<typeof findLinkOpportunities>>;
 type Jobs = {
     titlesAndDups: [HeavyInput, HeavyOutput];
     score: [ScoreInput, ScoreOutput];
+    /** Every figure of one cluster, for the similarity scan. */
+    scoreFull: [ScoreInput, ClusterScore];
     /** Titles, bodies or cluster ids for titlesAndDups, in parts. */
     heavyPart: [Partial<HeavyInput>, number];
     /** Pages for the link finder, sent in chunks so no single message is a long clone. */
@@ -59,6 +61,9 @@ export const compute = {
     async score({ pages, bands }: ScoreInput): Promise<ScoreOutput> {
         const s = await scoreCluster(pages, { bands });
         return { band: s.band, meanPairwise: s.meanPairwise, uniqueWords8: s.uniqueWords8 };
+    },
+    scoreFull({ pages, bands }: ScoreInput): Promise<ClusterScore> {
+        return scoreCluster(pages, { bands });
     },
     linksPages({ pages }: { pages: LinkPage[] }, state: HeavyState): number {
         for (const p of pages) state.linkPages.push(p);
