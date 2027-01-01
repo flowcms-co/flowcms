@@ -82,7 +82,7 @@ export class ContentEntriesService {
     ) {}
 
     /** The type's content rules, or null when not licensed (nothing is checked, tidied or blocked). */
-    private rulesOf(schema: unknown) {
+    rulesOf(schema: unknown) {
         return activeRules(this.contentRules, schema);
     }
 
@@ -694,7 +694,7 @@ export class ContentEntriesService {
      *  title becomes a deliberate override once it's non-empty and differs from the
      *  title it was saved alongside; from then on, title edits don't overwrite it. An
      *  empty meta title always falls back to the title. Mutates `next`. */
-    private syncMetaTitle(next: Record<string, unknown>, prev?: Record<string, unknown>) {
+    syncMetaTitle(next: Record<string, unknown>, prev?: Record<string, unknown>) {
         const s = (v: unknown) => (typeof v === "string" ? v : "");
         const newTitle = s(next.title);
         const nextMeta = s(next.metaTitle).trim();

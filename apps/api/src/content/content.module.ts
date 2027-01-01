@@ -23,6 +23,8 @@ import { SelectorMapsService } from "./selector-maps.service";
 import { ApiTokenGuard } from "./api-token.guard";
 import { AgentTokenGuard } from "./agent-token.guard";
 import { ContentJobHandlers } from "./content-job.handlers";
+import { BulkController } from "./bulk.controller";
+import { BulkService } from "./bulk.service";
 import { AgentMediaController } from "./agent-media.controller";
 import { AgentModelController } from "./agent-model.controller";
 import { TrashController } from "./trash.controller";
@@ -44,6 +46,7 @@ import { BackupsModule } from "../backups/backups.module";
         AgentMediaController,
         AgentModelController,
         AgentController,
+        BulkController,
         TrashController,
         StrapiController,
         SelectorMapsController,
@@ -60,6 +63,7 @@ import { BackupsModule } from "../backups/backups.module";
         ApiTokenGuard,
         AgentTokenGuard,
         ContentJobHandlers,
+        BulkService,
     ],
     exports: [ContentTypesService, ContentEntriesService, ContentListService],
 })

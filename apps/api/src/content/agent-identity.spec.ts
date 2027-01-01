@@ -24,7 +24,7 @@ function auditService() {
     const dispatch = vi.fn(async (..._a: unknown[]) => undefined);
     const send = vi.fn(async (..._a: unknown[]) => ({}));
     const prisma = {
-        auditLog: { findMany: async () => [tokenReview], count: async () => 1, create: async () => tokenReview },
+        auditLog: { findMany: async () => [tokenReview], count: async () => 1, create: async ({ data }: { data: { action: string } }) => ({ ...tokenReview, action: data.action }) },
         workspace: { findUnique: async () => ({ alertsEnabled: true, alertEmails: ["a@x.test"], name: "W" }) },
         membership: { findMany: async () => [], findFirst: async () => null },
         apiToken: { findMany: async () => [{ id: "t1", name: "City pages script", revokedAt: at }] },
@@ -54,10 +54,18 @@ describe("agent identity in what the API returns", () => {
     });
 
     it("alert webhook and email", async () => {
-        const { audit, dispatch, send } = auditService();
+        const { audit, dispatch } = auditService();
         await audit.log({ workspaceId: "w", action: "content.publish", resource: "ContentEntry" });
         expect(dispatch.mock.calls[0][2]).toMatchObject({ actor: SHOWN, actorKind: "agent", tokenId: "t1", metadata: { deletedBy: SHOWN } });
-        expect((send.mock.calls[0][1] as { html: string }).html).toContain(`By ${SHOWN} at`);
+    });
+
+    it("no publish mail for a token; a delete is still mailed", async () => {
+        const publish = auditService();
+        await publish.audit.log({ workspaceId: "w", action: "content.publish", resource: "ContentEntry" });
+        expect(publish.send).not.toHaveBeenCalled();
+        const del = auditService();
+        await del.audit.log({ workspaceId: "w", action: "content.delete", resource: "ContentEntry" });
+        expect((del.send.mock.calls[0][1] as { html: string }).html).toContain(`By ${SHOWN} at`);
     });
 
     it("CSV export: the new columns come last", async () => {

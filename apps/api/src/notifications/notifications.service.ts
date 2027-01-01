@@ -1,3 +1,4 @@
+import { currentActor } from "../common/request-context";
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { escapeHtml } from "@flowcms/shared";
 import { PrismaService } from "../prisma/prisma.service";
@@ -45,7 +46,7 @@ export class NotificationsService {
 
     /** Create one notification + fire a best-effort email alert (no-op without SMTP). */
     async create(workspaceId: string, userId: string, n: NotificationInput, opts: { email?: boolean; alwaysEmail?: boolean } = {}) {
-        const created = await this.prisma.notification.create({ data: { workspaceId, userId, ...n } });
+        const created = await this.store(workspaceId, userId, n);
         void this.pushRealtime(workspaceId, userId, created);
         if (opts.email !== false) void this.emailAlert(workspaceId, userId, n, opts.alwaysEmail).catch(() => {});
         return created;
@@ -55,7 +56,9 @@ export class NotificationsService {
     async createMany(workspaceId: string, userIds: (string | null | undefined)[], n: NotificationInput, opts: { email?: boolean } = {}) {
         const ids = [...new Set(userIds.filter(Boolean) as string[])];
         if (ids.length === 0) return { count: 0 };
-        await this.prisma.notification.createMany({ data: ids.map((userId) => ({ workspaceId, userId, ...n })) });
+        // A script's notices are batched one by one (see store); a person's go in together.
+        if (currentActor().tokenId) for (const userId of ids) await this.store(workspaceId, userId, n);
+        else await this.prisma.notification.createMany({ data: ids.map((userId) => ({ workspaceId, userId, ...n })) });
         for (const userId of ids) {
             void this.pushRealtime(workspaceId, userId);
             if (opts.email !== false) void this.emailAlert(workspaceId, userId, n).catch(() => {});
@@ -63,7 +66,23 @@ export class NotificationsService {
         return { count: ids.length };
     }
 
+    /** Save a notice. What an API token causes is marked (it is never mailed, digests included), and
+     *  repeats of one kind within the hour become one unread notice with a count, so a script that
+     *  goes through thousands of pages does not flood the bell. */
+    private async store(workspaceId: string, userId: string, n: NotificationInput) {
+        if (!currentActor().tokenId) return this.prisma.notification.create({ data: { workspaceId, userId, ...n } });
+        const open = await this.prisma.notification.findFirst({
+            where: { workspaceId, userId, type: n.type, viaToken: true, read: false, createdAt: { gt: new Date(Date.now() - 3_600_000) } },
+            orderBy: { createdAt: "desc" },
+        });
+        if (!open) return this.prisma.notification.create({ data: { workspaceId, userId, ...n, viaToken: true } });
+        const more = Number(/\(and (\d+) more\)$/.exec(open.body ?? "")?.[1] ?? 0) + 1;
+        return this.prisma.notification.update({ where: { id: open.id }, data: { ...n, body: `${n.body ?? n.title} (and ${more} more)`, createdAt: new Date() } });
+    }
+
     private async emailAlert(workspaceId: string, userId: string, n: NotificationInput, always = false) {
+        // Nothing done with an API token or agent token sends mail: the bell and the activity log have it.
+        if (currentActor().tokenId) return;
         const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { email: true, name: true, notificationPrefs: true } });
         if (!user?.email) return;
         const prefs = (user.notificationPrefs ?? {}) as Record<string, unknown>;
@@ -144,7 +163,7 @@ export class NotificationsService {
     private async buildDigest(workspaceId: string, userId: string, since: Date | null) {
         const from = since ?? new Date(Date.now() - 7 * 86400_000);
         const items = await this.prisma.notification.findMany({
-            where: { workspaceId, userId, createdAt: { gt: from } },
+            where: { workspaceId, userId, createdAt: { gt: from }, viaToken: false },
             orderBy: { createdAt: "desc" },
             take: 25,
         });

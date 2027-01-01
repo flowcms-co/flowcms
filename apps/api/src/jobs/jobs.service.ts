@@ -141,9 +141,13 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
     }
 
     /** Feature modules call this in their onModuleInit to register a handler by type. */
-    register(type: string, handler: JobHandler) {
+    register(type: string, handler: JobHandler, opts: { email?: boolean } = {}) {
         this.handlers.set(type, handler);
+        if (opts.email === false) this.unmailed.add(type);
     }
+
+    /** Job types that only ever notify in the app. */
+    private readonly unmailed = new Set<string>();
 
     /** Create a job + schedule it. Returns the persisted row (status QUEUED). */
     async enqueue(workspaceId: string, userId: string, type: string, label: string, payload: Prisma.InputJsonValue, total = 0, opts: { low?: boolean } = {}) {
@@ -298,7 +302,7 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
                     ? `${job.failed} failed:${failList}`
                     : (extra.error ?? "The task failed."),
             // A failure is emailed even with "Done" emails switched off.
-        }, { alwaysEmail: !ok }).catch(() => undefined);
+        }, { alwaysEmail: !ok, ...(this.unmailed.has(job.type) ? { email: false } : {}) }).catch(() => undefined);
     }
 
     private emit(workspaceId: string, userId: string, event: string, payload: unknown) {

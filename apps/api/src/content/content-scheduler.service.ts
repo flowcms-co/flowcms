@@ -115,7 +115,7 @@ export class ContentSchedulerService implements OnModuleInit, OnModuleDestroy {
                 this.prisma.auditLog.findFirst({
                     where: { workspaceId: e.workspaceId, resourceId: e.id, action: { in: ["content.schedule", "content.reschedule"] } },
                     orderBy: { createdAt: "desc" },
-                    select: { actorName: true, userId: true },
+                    select: { actorName: true, userId: true, tokenId: true },
                 }),
             )
             .catch(() => null);
@@ -132,6 +132,8 @@ export class ContentSchedulerService implements OnModuleInit, OnModuleDestroy {
                     workspaceId: e.workspaceId,
                     userId: null,
                     actorName: "Scheduled publish",
+                    // A token's schedule stays a token's publish: no publish mail for it.
+                    ...(scheduler?.tokenId ? { actorRole: "API token" } : {}),
                     action: "content.publish",
                     resource: "ContentEntry",
                     resourceId: e.id,

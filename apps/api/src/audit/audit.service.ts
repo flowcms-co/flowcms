@@ -57,6 +57,9 @@ const ALERT_ACTIONS = new Set([
     "workspace.restore",
 ]);
 
+/** Alert actions that are not mailed when an API token did them. */
+const TOKEN_UNMAILED = new Set(["content.publish", "content.unpublish", "content.slug_change", "content.restore"]);
+
 const DAY_MS = 86_400_000;
 export const MIN_RETENTION_DAYS = 365;
 
@@ -268,9 +271,9 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
     }
 
     /** Email the workspace's alert list and fire the activity.alert webhook. */
-    private async alert(row: { workspaceId: string; action: string; title: string | null; slug: string | null; userId: string | null; tokenId: string | null; actorName: string | null; ip: string | null; createdAt: Date; resourceId: string | null; metadata: Prisma.JsonValue }) {
+    private async alert(row: { workspaceId: string; action: string; resource: string; title: string | null; slug: string | null; userId: string | null; tokenId: string | null; actorName: string | null; ip: string | null; createdAt: Date; resourceId: string | null; metadata: Prisma.JsonValue }) {
         // A draft entry has no public page: its publish/unpublish isn't worth waking anyone.
-        if ((row.action === "content.publish" || row.action === "content.unpublish") && !row.slug) return;
+        if ((row.action === "content.publish" || row.action === "content.unpublish") && !row.slug && row.resource !== "BulkImport") return;
         const ws = await this.prisma.workspace.findUnique({ where: { id: row.workspaceId }, select: { alertsEnabled: true, alertEmails: true, name: true } });
         if (!ws?.alertsEnabled) return;
         const what = `${row.action}${row.title ? `: ${row.title}` : ""}`;
@@ -292,6 +295,9 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
             `<p>By ${escapeHtml(who?.name ?? "the system")}${row.ip ? ` from ${escapeHtml(row.ip)}` : ""} at ${row.createdAt.toISOString()}.</p>` +
             (row.slug ? `<p>Slug: ${escapeHtml(row.slug)}</p>` : "") +
             `<p>Settings › Activity has the full record.</p>`;
+        // No publish or review mail for what an API token did; the activity.alert webhook above still goes.
+        // Security alerts (a delete, a role or key change) are mailed whoever did it.
+        if (row.resource === "BulkImport" || (row.tokenId && TOKEN_UNMAILED.has(row.action))) return;
         for (const to of ws.alertEmails ?? []) {
             void this.mail.send(row.workspaceId, { to, subject: `[${ws.name}] ${what}`, html }).catch(() => undefined);
         }

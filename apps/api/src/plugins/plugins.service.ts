@@ -42,19 +42,26 @@ export class PluginsService {
 
     /** Run all enabled `beforeSave` hooks, merging their returned keys into data. */
     async runBeforeSave(workspaceId: string, ctx: HookCtx): Promise<Record<string, unknown>> {
+        return (await this.beforeSaveFor(workspaceId))(ctx);
+    }
+
+    /** The same hooks, looked up once, for a caller that saves many entries. */
+    async beforeSaveFor(workspaceId: string): Promise<(ctx: HookCtx) => Record<string, unknown>> {
         const rows = await this.prisma.plugin.findMany({ where: { workspaceId, enabled: true } });
-        if (!rows.length) return ctx.data;
-        let data = { ...ctx.data };
-        for (const row of rows) {
-            const p = builtinByKey(row.key);
-            if (!p?.beforeSave) continue;
-            try {
-                const merged = p.beforeSave({ ...ctx, data }, { ...defaultConfig(p), ...((row.config as Record<string, unknown>) ?? {}) });
-                if (merged && typeof merged === "object") data = { ...data, ...merged };
-            } catch (e) {
-                this.logger.warn(`plugin "${row.key}" beforeSave failed: ${e instanceof Error ? e.message : e}`);
+        return (ctx: HookCtx) => {
+            if (!rows.length) return ctx.data;
+            let data = { ...ctx.data };
+            for (const row of rows) {
+                const p = builtinByKey(row.key);
+                if (!p?.beforeSave) continue;
+                try {
+                    const merged = p.beforeSave({ ...ctx, data }, { ...defaultConfig(p), ...((row.config as Record<string, unknown>) ?? {}) });
+                    if (merged && typeof merged === "object") data = { ...data, ...merged };
+                } catch (e) {
+                    this.logger.warn(`plugin "${row.key}" beforeSave failed: ${e instanceof Error ? e.message : e}`);
+                }
             }
-        }
-        return data;
+            return data;
+        };
     }
 }

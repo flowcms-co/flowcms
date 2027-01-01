@@ -593,6 +593,7 @@ model EmailTemplate {
 // ──────────────────────── Collaboration & signals ───────────────────────────
 
 model Notification {
+  viaToken    Boolean  @default(false) // caused by an API token: never mailed, digests included
   id          String    @id @default(cuid())
   workspaceId String
   workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
@@ -1002,4 +1003,45 @@ model SimilarityReport {
   result      Json
 
   @@index([workspaceId, ruleKey, createdAt])
+}
+
+/// One API bulk upload or publish (see content/bulk.service.ts). The items are
+/// staged first, then worked through in batches; each batch commits its entries
+/// and its items' outcomes together, so a stopped run carries on where it was.
+model BulkImport {
+  id            String       @id @default(cuid())
+  workspaceId   String
+  tokenId       String
+  contentTypeId String
+  action        String // "upsert" | "publish"
+  approve       Boolean      @default(false) // publish: record the token creator's approval first
+  locale        String       @default("en")
+  status        String       @default("UPLOADING") // UPLOADING | RUNNING | DONE | FAILED
+  jobId         String?
+  error         String?
+  createdAt     DateTime     @default(now())
+  finishedAt    DateTime?
+  items         BulkItem[]
+
+  @@index([workspaceId, createdAt])
+}
+
+model BulkItem {
+  seq           BigInt     @id @default(autoincrement())
+  importId      String
+  import        BulkImport @relation(fields: [importId], references: [id], onDelete: Cascade)
+  ref           String // "s:<slug>" or "i:<entry id>"
+  payload       Json? // cleared once the item is done
+  outcome       String? // created | updated | published | unchanged | skipped | failed
+  error         String?
+  entryId       String?
+  slug          String?
+  prevStatus    String?
+  versionBefore Int?
+  versionAfter  Int?
+  hash          String? // md5 of the entry's working copy right after this item
+
+  @@unique([importId, ref])
+  @@index([importId, outcome, seq])
+  @@index([importId, seq])
 }

@@ -143,6 +143,8 @@ export class PublishMailService implements OnModuleInit, OnModuleDestroy {
             createdAt: { gt: since, lte: cutoff },
             // "Restore and publish" is logged as a restore, not as a publish.
             OR: [{ action: "content.publish" }, { action: "content.restore", metadata: { path: ["mode"], equals: "publish" } }],
+            // Never what an API token published (or scheduled): only what people did.
+            AND: [{ OR: [{ actorRole: null }, { actorRole: { not: "API token" } }] }],
         };
         const oldest = await this.prisma.auditLog.findFirst({ where, orderBy: { createdAt: "asc" }, select: { createdAt: true } });
         if (!oldest) return false;
