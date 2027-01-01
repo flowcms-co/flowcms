@@ -40,11 +40,14 @@ log "Database is ready."
 # .env file.
 log "Applying migrations..."
 if ! node node_modules/.bin/prisma migrate deploy --schema="$SCHEMA"; then
-  # A start cut off while the scale_indexes migration ran leaves it marked as failed,
-  # and no version boots until that is cleared. It only builds indexes and is safe to
-  # repeat. Any other failure stops here, as before.
-  node node_modules/.bin/prisma migrate resolve --rolled-back 20270102000000_scale_indexes --schema="$SCHEMA" \
-    || { log "FATAL: migrations failed"; exit 1; }
+  # A start cut off while one of these migrations ran leaves it marked as failed,
+  # and no version boots until that is cleared. Both are safe to repeat. Any other
+  # failure stops here, as before.
+  cleared=""
+  for migration in 20270102000000_scale_indexes 20270103000000_bulk_import; do
+    node node_modules/.bin/prisma migrate resolve --rolled-back "$migration" --schema="$SCHEMA" && cleared=1
+  done
+  [ -n "$cleared" ] || { log "FATAL: migrations failed"; exit 1; }
   log "Repeating an interrupted migration..."
   node node_modules/.bin/prisma migrate deploy --schema="$SCHEMA"
 fi

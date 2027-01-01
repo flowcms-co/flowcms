@@ -1281,6 +1281,11 @@ export class ContentEntriesService {
         }
 
         const data: Prisma.ContentEntryUpdateInput = {};
+        // A page that isn't live has no pending draft: one left behind would be published over this edit.
+        if (existing.status !== "PUBLISHED" && existing.draftData != null && (dto.data !== undefined || dto.title !== undefined)) {
+            data.draftData = Prisma.DbNull;
+            data.draftApproved = false;
+        }
         if (dto.slug !== undefined) data.slug = dto.slug;
         if (dto.status !== undefined) data.status = dto.status;
         if (dto.scheduledAt !== undefined) data.scheduledAt = dto.scheduledAt ? scheduledAt! : null;
@@ -1294,7 +1299,7 @@ export class ContentEntriesService {
         // Same rule for entries edited in place: content sent back unchanged, with no
         // slug, status or schedule change alongside, writes nothing.
         const structural = (dto.slug !== undefined && dto.slug !== existing.slug) || (dto.status !== undefined && dto.status !== existing.status) || dto.scheduledAt !== undefined;
-        if (dataChanged && !structural && !this.changed(existing.data, merged)) return this.unchanged(workspaceId, id);
+        if (dataChanged && !structural && data.draftData === undefined && !this.changed(existing.data, merged)) return this.unchanged(workspaceId, id);
 
         const targetStatus = (dto.status ?? existing.status) as ContentStatus;
         const targetSlug = dto.slug !== undefined ? dto.slug : existing.slug;
@@ -1307,7 +1312,7 @@ export class ContentEntriesService {
             dto.status !== undefined && dto.status !== existing.status && REQUIRE_COMPLETE.has(dto.status as ContentStatus);
         const tidy = dataChanged ? await this.tidied(workspaceId, existing.contentType.schema, merged) : { data: merged, note: null };
         merged = tidy.data;
-        if (tidy.note && !structural && !this.changed(existing.data, merged)) return this.unchanged(workspaceId, id);
+        if (tidy.note && !structural && data.draftData === undefined && !this.changed(existing.data, merged)) return this.unchanged(workspaceId, id);
         validateEntryData(fieldsOf(existing.contentType.schema), merged, {
             enforceRequired: enteringComplete,
             slug: targetSlug,

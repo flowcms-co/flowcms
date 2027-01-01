@@ -66,7 +66,7 @@ describe.skipIf(!RUN)("API tokens: bulk jobs, and no mail (integration)", () => 
         return body;
     };
     /** Create, upload, start and wait. */
-    const job = async (input: { action: "upsert" | "publish"; fromJob?: string; approve?: boolean }, lines: object[] = [], as: BulkToken = token) => {
+    const job = async (input: { action: "upsert" | "publish"; fromJob?: string; approve?: boolean; includeOthers?: boolean }, lines: object[] = [], as: BulkToken = token) => {
         const { id } = await bulk.create(as, { type: "page", ...input });
         const up = lines.length ? await bulk.upload(as, id, request(lines)) : null;
         await bulk.start(as, id);
@@ -262,5 +262,144 @@ describe.skipIf(!RUN)("API tokens: bulk jobs, and no mail (integration)", () => 
         expect(made.status.status).toBe("DONE");
         expect(made.status.counts).toMatchObject({ created: 1_700, failed: 1 });
         expect(await prisma.contentEntry.count({ where: { workspaceId, slug: { startsWith: "many-" } } })).toBe(1_700);
+    });
+
+    const ofType = async (slug: string) => prisma.contentEntry.findFirstOrThrow({ where: { workspaceId, contentTypeId: typeId, slug } });
+    const person = (id: string, body: string) => entries.update(workspaceId, id, { data: { body } } as never, userId);
+    /** The same job row the runner works from, for calling a batch directly. */
+    const staged = async (lines: object[]) => {
+        const { id } = await bulk.create(token, { type: "page", action: "publish" });
+        await bulk.upload(token, id, request(lines));
+        const row = await prisma.bulkImport.findUniqueOrThrow({ where: { id } });
+        const seqs = (await prisma.bulkItem.findMany({ where: { importId: id }, orderBy: { seq: "asc" } })).map((i) => i.seq);
+        const run = () => asToken(() => (bulk as unknown as { batch: (j: unknown, t: unknown, s: bigint[]) => Promise<unknown[]> }).batch(row, token, seqs));
+        return { id, run };
+    };
+
+    it("fromJob never publishes someone else's draft or pending edit unless asked", async () => {
+        const human = await entries.create(workspaceId, userId, { contentTypeId: typeId, slug: "o-draft", title: "o-draft", data: { body: "theirs" } });
+        await job({ action: "upsert" }, [page("o-live"), page("o-mine"), page("o-down"), page("o-same")]);
+        await job({ action: "publish" }, [{ slug: "o-live" }, { slug: "o-down" }]);
+        const live = await ofType("o-live");
+        await person(live.id, "their pending words");
+        const up = await job({ action: "upsert" }, [{ slug: "o-draft", data: { extra: 1 } }, { slug: "o-live", title: "new title" }, page("o-mine", "mine"), page("o-down", "again"), page("o-same")]);
+        // Taken down by a person after the upload.
+        await entries.unpublish(workspaceId, (await ofType("o-down")).id, userId);
+        const out = await job({ action: "publish", fromJob: up.id });
+        expect(out.status.counts).toEqual({ published: 2, skipped: 3 });
+        expect(out.items.filter((i) => i.outcome === "skipped").map((i) => i.slug).sort()).toEqual(["o-down", "o-draft", "o-live"]);
+        expect((await prisma.contentEntry.findUniqueOrThrow({ where: { id: human.id } })).status).toBe("DRAFT");
+        expect(((await ofType("o-live")).data as { body: string }).body).toBe("Hello");
+
+        // Sent again, unchanged: still theirs.
+        const again = await job({ action: "upsert" }, [{ slug: "o-draft", data: { extra: 1 } }]);
+        expect((await job({ action: "publish", fromJob: again.id })).status.counts).toEqual({ skipped: 1 });
+        expect((await job({ action: "publish", fromJob: again.id, includeOthers: true })).status.counts).toEqual({ published: 1 });
+    });
+
+    it("drops a draft left on a page that isn't live when writing its data", async () => {
+        await job({ action: "upsert" }, [page("st-bulk"), page("st-single")]);
+        for (const slug of ["st-bulk", "st-single"]) await prisma.contentEntry.update({ where: { id: (await ofType(slug)).id }, data: { draftData: { title: slug, body: "old leftover" }, draftApproved: true } });
+        await job({ action: "upsert" }, [page("st-bulk")]); // same as `data`: still clears it
+        await entries.update(workspaceId, (await ofType("st-single")).id, { data: { body: "Hello" } } as never, userId);
+        for (const slug of ["st-bulk", "st-single"]) {
+            expect(await ofType(slug)).toMatchObject({ draftData: null, draftApproved: false });
+            await job({ action: "publish" }, [{ slug }]);
+            expect(((await ofType(slug)).data as { body: string }).body).toBe("Hello");
+        }
+    });
+
+    it("two runs of one job write each entry once", async () => {
+        const slugs = Array.from({ length: 60 }, (_, i) => `twice-${i}`);
+        await job({ action: "upsert" }, slugs.map((s) => page(s)));
+        const { id, run } = await staged(slugs.map((slug) => ({ slug })));
+        await Promise.all([run(), run(), run()]);
+        expect((await bulk.status(token, id)).counts).toEqual({ published: 60 });
+        expect(await prisma.contentVersion.count({ where: { entry: { workspaceId, slug: { startsWith: "twice-" } } } })).toBe(120);
+        expect(await prisma.auditLog.count({ where: { workspaceId, action: "content.publish", slug: { startsWith: "twice-" } } })).toBe(60);
+    });
+
+    it("does not undo an unpublish that lands while a batch is running", async () => {
+        await job({ action: "upsert" }, [page("down")]);
+        await job({ action: "publish" }, [{ slug: "down" }]);
+        const e = await ofType("down");
+        await person(e.id, "pending");
+        const { id, run } = await staged([{ slug: "down" }]);
+        let batch!: Promise<unknown>;
+        await prisma.$transaction(async (tx) => {
+            await tx.contentEntry.update({ where: { id: e.id }, data: { status: "DRAFT", publishedAt: null } });
+            batch = run();
+            await new Promise((r) => setTimeout(r, 400));
+        });
+        await batch;
+        expect((await ofType("down")).status).toBe("DRAFT");
+        expect((await bulk.status(token, id)).counts).toEqual({ skipped: 1 });
+    });
+
+    it("refuses a new page with no title, a wrong slug beside an id, and an unknown locale", async () => {
+        await job({ action: "upsert" }, [page("named")]);
+        const e = await ofType("named");
+        const r = await job({ action: "upsert" }, [{ slug: "no-title", data: { body: "x" } }, { slug: "from-data", data: { body: "x", title: "From data" } }, { id: e.id, slug: "other", data: { body: "y" } }]);
+        expect(r.status.counts).toEqual({ created: 1, failed: 2 });
+        expect(r.items[0].error).toMatch(/title/);
+        await expect(bulk.create(token, { type: "page", action: "upsert", locale: "zz" })).rejects.toThrow(/locale/);
+    });
+
+    it("leaves items waiting on a database hiccup, and tells the webhook once", async () => {
+        const spy = vi.spyOn(plugins, "beforeSaveFor").mockRejectedValue(Object.assign(new Error("Can't reach database server"), { code: "P1001" }));
+        const { id } = await job({ action: "upsert" }, [page("retry")]);
+        expect((await bulk.status(token, id)).counts).toEqual({ pending: 1 });
+        spy.mockRestore();
+        await bulk.start(token, id);
+        for (let n = 0; n < 200 && (await bulk.status(token, id)).status !== "DONE"; n++) await new Promise((r) => setTimeout(r, 50));
+        expect((await bulk.status(token, id)).counts).toEqual({ created: 1 });
+        await bulk.upload(token, id, request([page("retry-2")]));
+        dispatch.mockClear();
+        await bulk.start(token, id);
+        await settle();
+        const sent = dispatch.mock.calls.map((c) => (c as unknown[])[2] as { count: number });
+        expect(sent.map((p) => p.count)).toEqual([1]);
+    });
+
+    it("builds city page slugs as the single-entry routes do", async () => {
+        const make = async (apiId: string, name: string) =>
+            (await prisma.contentType.create({ data: { workspaceId, name, apiId, pluralApiId: `${apiId}s`, kind: "COLLECTION", schema: { fields: [{ name: "title", type: "Text" }] } } })).id;
+        const [serviceType, cityType] = [await make("service", "Service"), await make("city", "City")];
+        const ref = async (contentTypeId: string, slug: string) => (await entries.create(workspaceId, userId, { contentTypeId, slug, title: slug, data: {} })).id;
+        const plumbing = await ref(serviceType, "plumbing");
+        const [austin, dallas, waco] = [await ref(cityType, "austin-tx"), await ref(cityType, "dallas-tx"), await ref(cityType, "waco-tx")];
+        const schema = {
+            slugPattern: "{service.slug}-{city.slug}",
+            fields: [{ name: "title", type: "Text" }, { name: "body", type: "LongText" }, { name: "service", type: "Reference", referencedTypeId: serviceType }, { name: "city", type: "Reference", referencedTypeId: cityType }],
+        };
+        const cityPage = (await prisma.contentType.create({ data: { workspaceId, name: "City page", apiId: "citypage", pluralApiId: "citypages", kind: "COLLECTION", schema } })).id;
+        const pageType = typeId;
+        typeId = cityPage;
+        const line = (city: string, body = "Hello") => ({ title: "Plumbing", data: { body, service: plumbing, city } });
+        const slugs = async () => (await prisma.contentEntry.findMany({ where: { workspaceId, contentTypeId: cityPage }, orderBy: { slug: "asc" } })).map((e) => e.slug);
+
+        const single = await entries.create(workspaceId, userId, { contentTypeId: cityPage, slug: "typed-is-ignored", title: "Plumbing", data: { body: "Hello", service: plumbing, city: austin } });
+        const made = await job({ action: "upsert" }, [line(dallas), { slug: "plumbing-waco-tx", ...line(waco) }, { slug: "wrong", ...line(austin, "x") }, { title: "No city", data: { service: plumbing } }]);
+        expect(single.slug).toBe("plumbing-austin-tx");
+        expect(made.status.counts).toEqual({ created: 2, failed: 2 });
+        expect(await slugs()).toEqual(["plumbing-austin-tx", "plumbing-dallas-tx", "plumbing-waco-tx"]);
+
+        // The same lines again make nothing new, and an existing page is found by what it is built from.
+        const again = await job({ action: "upsert" }, [line(dallas), line(austin), line(dallas, "Changed")]);
+        expect(again.status.counts).toEqual({ unchanged: 2, skipped: 1 });
+        expect(await slugs()).toHaveLength(3);
+
+        const published = await job({ action: "publish" }, [{ slug: "plumbing-dallas-tx" }, { id: single.id }]);
+        expect(published.status.counts).toEqual({ published: 2 });
+
+        const twins = await job({ action: "upsert" }, [line(await ref(cityType, "tyler-tx")), { title: "Plumbing", data: { ...line("").data, city: (await prisma.contentEntry.findFirstOrThrow({ where: { workspaceId, slug: "tyler-tx" } })).id, body: "twin" } }]);
+        expect(twins.status.counts).toEqual({ created: 1, skipped: 1 });
+
+        // A changed part moves the page, past a taken slug, exactly as PATCH does.
+        const moved = await job({ action: "upsert" }, [{ slug: "plumbing-waco-tx", data: { city: dallas } }]);
+        expect(moved.items[0]).toMatchObject({ outcome: "updated", slug: "plumbing-dallas-tx-01" });
+        const patched = await entries.update(workspaceId, single.id, { data: { city: dallas } } as never, userId);
+        expect(patched.slug).toBe("plumbing-dallas-tx-02");
+        typeId = pageType;
     });
 });

@@ -14,13 +14,15 @@ class BulkJobDto {
     @IsOptional() @IsString() @MaxLength(20) locale?: string;
     /** Publish what an earlier upload job wrote, with nothing to send. */
     @IsOptional() @IsString() fromJob?: string;
+    /** With fromJob: also publish entries holding someone else's draft or pending edit. */
+    @IsOptional() @IsBoolean() includeOthers?: boolean;
     /** Publish: mark each entry Approved and publish it, with no review request. */
     @IsOptional() @IsBoolean() approve?: boolean;
 }
 
 /**
  * Bulk upload and publish for AGENT and ADMIN tokens (see bulk.service.ts):
- * 1. POST agent-bulk/jobs           { type, action: "upsert" | "publish", fromJob?, approve? }
+ * 1. POST agent-bulk/jobs           { type, action: "upsert" | "publish", fromJob?, includeOthers?, approve? }
  * 2. POST agent-bulk/jobs/:id/items NDJSON (gzip allowed), as many parts as needed.
  *    upsert lines: { slug | id, title?, data?, ifHash? }; publish lines: { slug | id, ifHash? }
  * 3. POST agent-bulk/jobs/:id/start (again to carry on a stopped job)

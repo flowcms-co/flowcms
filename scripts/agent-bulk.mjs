@@ -2,7 +2,7 @@
 // Bulk upload and publish through the agent API.
 //
 //   node scripts/agent-bulk.mjs upsert  <type> <items.ndjson>
-//   node scripts/agent-bulk.mjs publish <type> --from-job <id> [--approve]
+//   node scripts/agent-bulk.mjs publish <type> --from-job <id> [--approve] [--include-others]
 //   node scripts/agent-bulk.mjs publish <type> <items.ndjson> [--approve]
 //   node scripts/agent-bulk.mjs resume  <job id>
 //   node scripts/agent-bulk.mjs verify  <job id>
@@ -84,23 +84,22 @@ async function finish(id) {
 }
 
 const argv = process.argv.slice(2);
-const flag = (name) => {
-    const at = argv.indexOf(name);
-    return at < 0 ? undefined : argv.splice(at, name === "--approve" ? 1 : 2)[name === "--approve" ? 0 : 1];
-};
-const approve = !!flag("--approve");
-const fromJob = flag("--from-job");
+const bool = (name) => argv.includes(name) && !!argv.splice(argv.indexOf(name), 1);
+const value = (name) => (argv.includes(name) ? argv.splice(argv.indexOf(name), 2)[1] : undefined);
+const approve = bool("--approve");
+const includeOthers = bool("--include-others");
+const fromJob = value("--from-job");
 const [command, a, b] = argv;
 if (!token || !process.env.FLOWCMS_URL) throw new Error("Set FLOWCMS_URL and FLOWCMS_AGENT_TOKEN.");
 
 if (command === "verify") console.log(await call("GET", `/${a}/verify`));
 else if (command === "resume") await finish(a);
 else if ((command === "upsert" && b) || (command === "publish" && (b || fromJob))) {
-    const job = await call("POST", "", JSON.stringify({ type: a, action: command, ...(fromJob ? { fromJob } : {}), ...(approve ? { approve } : {}) }));
+    const job = await call("POST", "", JSON.stringify({ type: a, action: command, ...(fromJob ? { fromJob, includeOthers } : {}), ...(approve ? { approve } : {}) }));
     console.log(`job ${job.id}`);
     if (b) await upload(job.id, b);
     await finish(job.id);
 } else {
-    console.error("usage: agent-bulk.mjs upsert <type> <file> | publish <type> (<file> | --from-job <id>) [--approve] | resume <job> | verify <job>");
+    console.error("usage: agent-bulk.mjs upsert <type> <file> | publish <type> (<file> | --from-job <id>) [--approve] [--include-others] | resume <job> | verify <job>");
     process.exit(2);
 }

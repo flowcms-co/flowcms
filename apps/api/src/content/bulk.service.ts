@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, OnModuleInit, Optional } from "@nestjs/common";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Readable } from "node:stream";
 import { createGunzip } from "node:zlib";
 import type { Request } from "express";
@@ -24,8 +24,9 @@ import { APPROVAL_PORT, type ApprovalPort } from "./approval.port";
 import { fieldsOf, validateEntryData } from "./entry-validation";
 import { keepStoredShape } from "./component-shape";
 import { refIds } from "./relation-sync.service";
-import { assertValidSlug } from "./slug-rules";
+import { assertLocale, assertValidSlug } from "./slug-rules";
 import { draftDiff } from "./draft-diff";
+import { placeholdersIn, resolvePlaceholders, slugFromPattern } from "./slug-pattern";
 import { tokenScopeAllows } from "./agent-scope";
 
 export type BulkToken = { id: string; name: string; workspaceId: string; scopes?: unknown; createdById?: string | null };
@@ -35,12 +36,13 @@ type BulkJob = { id: string; workspaceId: string; tokenId: string; contentTypeId
 const JOB = "content.agentBulk";
 /** Entries worked on in one transaction. Each takes at most two advisory locks, and
  *  Postgres has room for a few thousand at once. */
-const BATCH = 500;
-/** ...and this much stored or sent JSON, so a batch of large pages stays small in memory. */
-const BATCH_BYTES = 8 * 1024 * 1024;
+const BATCH = 250;
+/** ...and this much stored or sent JSON (as text, its size once read), because a batch is
+ *  held several times over: rows, versions, activity and the statements that write them. */
+const BATCH_BYTES = 4 * 1024 * 1024;
 /** Batches worked at once (each on its own connection), and their data all together. */
-const PARALLEL = Math.max(1, Number(process.env.BULK_PARALLEL) || 4);
-const WINDOW_BYTES = 16 * 1024 * 1024;
+const PARALLEL = Math.max(1, Number(process.env.BULK_PARALLEL) || 2);
+const WINDOW_BYTES = 8 * 1024 * 1024;
 const STAGE_ROWS = 1_000;
 const MAX_LINE = 10 * 1024 * 1024; // the limit of a single-entry request
 const MAX_REQUEST = 4 * 1024 * 1024 * 1024; // unpacked
@@ -50,9 +52,10 @@ const WEBHOOK_LIST = 5_000;
 const KEEP_DAYS = 14;
 const VERSION_RETENTION = 50;
 
-type Line = { id?: string; slug?: string; title?: string; data?: Record<string, unknown>; ifHash?: string };
+/** `mine` is set by `fromJob` only: publish it only if no one else's unpublished work is on the entry. */
+type Line = { id?: string; slug?: string; title?: string; data?: Record<string, unknown>; ifHash?: string; mine?: boolean };
 type Item = { seq: bigint; ref: string; payload: Line };
-type Row = { id: string; slug: string | null; status: ContentStatus; data: Record<string, unknown>; draftData: Record<string, unknown> | null; hash: string; vnum: number };
+type Row = { id: string; slug: string | null; status: ContentStatus; data: Record<string, unknown>; draftData: Record<string, unknown> | null; hash: string; vnum: number; others: boolean };
 type Done = {
     seq: string;
     outcome: "created" | "updated" | "published" | "unchanged" | "skipped" | "failed";
@@ -80,8 +83,14 @@ const newId = () => `c${randomUUID().replace(/-/g, "")}`;
 const json = (v: unknown) => JSON.stringify(v);
 const titleOf = (data: Record<string, unknown>) => (typeof data.title === "string" ? data.title : "Untitled");
 
-/** One line of an upload, checked. Returns the key that names its entry. */
-export function parseLine(text: string, action: BulkAction): { ref: string; line: Line } {
+const patternOf = (schema: unknown) => {
+    const p = (schema as { slugPattern?: unknown } | null)?.slugPattern;
+    return typeof p === "string" ? p.trim() : "";
+};
+
+/** One line of an upload, checked. Returns the key that names its entry. On a type that builds
+ *  its slugs (`patterned`), a line to create needs neither: the slug comes from its data. */
+export function parseLine(text: string, action: BulkAction, patterned = false): { ref: string; line: Line } {
     let line: Line;
     try {
         line = stripNul(JSON.parse(text)) as Line;
@@ -94,7 +103,10 @@ export function parseLine(text: string, action: BulkAction): { ref: string; line
     if (extra) throw new Error(`unknown key "${extra}"`);
     for (const k of ["id", "slug", "title", "ifHash"] as const) if (line[k] !== undefined && typeof line[k] !== "string") throw new Error(`"${k}" must be text`);
     if (line.data !== undefined && (typeof line.data !== "object" || line.data === null || Array.isArray(line.data))) throw new Error(`"data" must be an object`);
-    if (!line.id && !line.slug) throw new Error(`each line needs a "slug" or an "id"`);
+    if (!line.id && !line.slug) {
+        if (action !== "upsert" || !patterned) throw new Error(`each line needs a "slug" or an "id"`);
+        return { ref: `h:${createHash("sha256").update(canonical(line)).digest("hex")}`, line };
+    }
     return { ref: line.id ? `i:${line.id}` : `s:${line.slug}`, line };
 }
 
@@ -122,6 +134,13 @@ async function* lines(source: Readable): AsyncGenerator<string> {
     if (rest.length) yield Buffer.concat(rest).toString("utf8");
 }
 
+/** The database being away, busy or in a deadlock: nothing is wrong with the item, so it is not
+ *  marked failed and starting the job again picks it up. */
+export function isTransient(e: unknown): boolean {
+    const { code, message = "" } = (e ?? {}) as { code?: string; message?: string };
+    return /^(P1001|P1002|P1008|P1017|P2024|P2028|P2034)$/.test(code ?? "") || /deadlock detected|could not serialize|40P01|40001|57P0\d|53\d00|terminating connection|Connection (terminated|refused|closed)|Can't reach database|Transaction already closed|ECONNRESET|lock timeout|statement timeout/i.test(message);
+}
+
 /** Why an item failed, naming the field when validation stopped it. */
 function reason(e: unknown): string {
     const r = (e as { getResponse?: () => unknown }).getResponse?.() as { errors?: Record<string, string>; issues?: { text: string }[] } | undefined;
@@ -134,9 +153,10 @@ function reason(e: unknown): string {
 /** The rows one batch writes, collected and then sent in one statement per table. */
 class Writes {
     creates: { id: string; slug: string; data: unknown }[] = [];
-    changes: { id: string; data?: unknown; draft?: unknown }[] = [];
+    changes: { id: string; data?: unknown; draft?: unknown; slug?: string }[] = [];
     publishes: string[] = [];
-    versions: { id: string; entryId: string; data: unknown; status: string; n: number; label: string; note: string }[] = [];
+    versions: { id: string; entryId: string; data: unknown; status: string; n: number; label: string; note: string; actor: string | null }[] = [];
+    constructor(private readonly actor: string) {}
     activity: { id: string; entryId: string; action: string; title: string; slug: string | null; before: number | null; after: number; metadata: unknown }[] = [];
     relinked: string[] = [];
     relations: { id: string; fromId: string; fromField: string; toId: string; ord: number }[] = [];
@@ -147,9 +167,9 @@ class Writes {
         let before = r.vnum;
         if (!before) {
             before = 1;
-            this.versions.push({ id: newId(), entryId: r.id, data: r.draftData ?? r.data, status: r.status, n: 1, label: r.status === "PUBLISHED" && !r.draftData ? "published" : "draft", note: "before bulk job" });
+            this.versions.push({ id: newId(), entryId: r.id, data: r.draftData ?? r.data, status: r.status, n: 1, label: r.status === "PUBLISHED" && !r.draftData ? "published" : "draft", note: "before bulk job", actor: null });
         }
-        this.versions.push({ id: newId(), entryId: r.id, data, status, n: before + 1, label, note });
+        this.versions.push({ id: newId(), entryId: r.id, data, status, n: before + 1, label, note, actor: this.actor });
         return { before, after: before + 1 };
     }
 
@@ -210,12 +230,11 @@ export class BulkService implements OnModuleInit {
         return found;
     }
 
-    async create(token: BulkToken, input: { type: string; action: BulkAction; locale?: string; fromJob?: string; approve?: boolean }) {
+    async create(token: BulkToken, input: { type: string; action: BulkAction; locale?: string; fromJob?: string; approve?: boolean; includeOthers?: boolean }) {
         const approve = input.action === "publish" && !!input.approve;
         this.requireFor(token, input.action, approve);
         const type = await this.query.resolveType(token.workspaceId, input.type);
-        const row = await this.prisma.contentType.findFirstOrThrow({ where: { id: type.id }, select: { schema: true } });
-        if ((row.schema as { slugPattern?: string } | null)?.slugPattern) throw new BadRequestException("This type builds its slugs from a pattern: use the single-entry routes.");
+        if (input.locale) assertLocale(input.locale, (await this.prisma.workspace.findUnique({ where: { id: token.workspaceId }, select: { locales: true } }))?.locales);
         const source = input.fromJob ? await this.find(token, input.fromJob) : null;
         if (source && (input.action !== "publish" || source.contentTypeId !== type.id || source.status === "RUNNING")) {
             throw new BadRequestException("`fromJob` publishes what a finished upload of the same type wrote.");
@@ -224,11 +243,12 @@ export class BulkService implements OnModuleInit {
         const job = await this.prisma.bulkImport.create({
             data: { workspaceId: token.workspaceId, tokenId: token.id, contentTypeId: type.id, action: input.action, approve, locale: input.locale ?? "en" },
         });
-        // Entries listed by id, each only as the upload left it: one edited since is skipped.
+        // Entries listed by id, each only as the upload left it: one edited since is skipped, and
+        // so is one holding unpublished work of someone else's unless `includeOthers`.
         const items = source
             ? await this.prisma.$executeRaw`
                 INSERT INTO "BulkItem" ("importId", "ref", "payload")
-                SELECT ${job.id}, 'i:' || "entryId", jsonb_build_object('id', "entryId", 'ifHash', "hash") FROM "BulkItem"
+                SELECT ${job.id}, 'i:' || "entryId", jsonb_build_object('id', "entryId", 'ifHash', "hash", 'mine', ${!input.includeOthers}::boolean) FROM "BulkItem"
                 WHERE "importId" = ${source.id} AND "outcome" IN ('created', 'updated', 'unchanged') ORDER BY "seq"
                 ON CONFLICT DO NOTHING`
             : 0;
@@ -249,6 +269,7 @@ export class BulkService implements OnModuleInit {
             source = req.pipe(unzip);
         }
         const before = await this.prisma.bulkItem.count({ where: { importId: id } });
+        const patterned = !!patternOf((await this.prisma.contentType.findFirstOrThrow({ where: { id: job.contentTypeId }, select: { schema: true } })).schema);
         const batch = new Map<string, Line>();
         const errors: { line: number; error: string }[] = [];
         let n = 0;
@@ -273,7 +294,7 @@ export class BulkService implements OnModuleInit {
                 if (!text.trim()) continue;
                 if (before + received >= MAX_ITEMS) throw new BadRequestException(`A job takes at most ${MAX_ITEMS} items.`);
                 try {
-                    const { ref, line } = parseLine(text, job.action as BulkAction);
+                    const { ref, line } = parseLine(text, job.action as BulkAction, patterned);
                     batch.set(ref, line);
                     received++;
                     bytes += text.length;
@@ -392,7 +413,7 @@ export class BulkService implements OnModuleInit {
             // A few batches side by side: the database does most of the work, and can do
             // several at once. The window as a whole is capped by rows and bytes.
             const sizes = await this.prisma.$queryRaw<{ seq: bigint; bytes: number }[]>`
-                SELECT i."seq", (COALESCE(octet_length(i."payload"::text), 0) + COALESCE(pg_column_size(e."data"), 0) + COALESCE(pg_column_size(e."draftData"), 0))::int AS "bytes"
+                SELECT i."seq", (COALESCE(octet_length(i."payload"::text), 0) + COALESCE(octet_length(e."data"::text), 0) + COALESCE(octet_length(e."draftData"::text), 0))::int AS "bytes"
                 FROM (SELECT * FROM "BulkItem" WHERE "importId" = ${job.id} AND "outcome" IS NULL AND "seq" > ${after} ORDER BY "seq" LIMIT ${BATCH * PARALLEL}) i
                 LEFT JOIN LATERAL (
                     SELECT "data", "draftData" FROM "ContentEntry" WHERE "id" = i."payload"->>'id'
@@ -420,10 +441,7 @@ export class BulkService implements OnModuleInit {
             }
             const results = await oneAtATime(async () => {
                 const all = await Promise.allSettled(
-                    groups.map(async (seqs) => {
-                        const items = (await this.prisma.bulkItem.findMany({ where: { seq: { in: seqs } }, orderBy: { seq: "asc" }, select: { seq: true, ref: true, payload: true } })) as unknown as Item[];
-                        return this.safely(job, token, items);
-                    }),
+                    groups.map((seqs) => this.safely(job, token, seqs)),
                 );
                 // Every batch has finished before a failure is passed on.
                 return all.flatMap((r) => {
@@ -444,26 +462,32 @@ export class BulkService implements OnModuleInit {
     }
 
     /** One batch in one transaction. If that fails, its items go one by one, so one bad item costs only itself. */
-    private async safely(job: BulkJob, token: BulkToken, items: Item[]): Promise<Done[]> {
+    private async safely(job: BulkJob, token: BulkToken, seqs: bigint[]): Promise<Done[]> {
         try {
-            return await this.batch(job, token, items);
+            return await this.batch(job, token, seqs);
         } catch (e) {
-            if (items.length > 1) {
+            if (seqs.length > 1) {
                 this.logger.warn(`Bulk batch failed, trying its items one by one: ${(e as Error).message.slice(0, 300)}`);
                 const out: Done[] = [];
-                for (const item of items) out.push(...(await this.safely(job, token, [item])));
+                for (const seq of seqs) out.push(...(await this.safely(job, token, [seq])));
                 return out;
             }
-            const done: Done = { seq: String(items[0].seq), outcome: "failed", error: (e as Error).message.slice(0, 500) };
+            // Left waiting: the job stops, and starting it again takes this item up.
+            if (isTransient(e)) throw e;
+            const done: Done = { seq: String(seqs[0]), outcome: "failed", error: (e as Error).message.slice(0, 500) };
             await this.mark(this.prisma, [done]);
             return [done];
         }
     }
 
-    private async batch(job: BulkJob, token: BulkToken, items: Item[]): Promise<Done[]> {
+    private async batch(job: BulkJob, token: BulkToken, seqs: bigint[]): Promise<Done[]> {
         const ws = job.workspaceId;
         const type = await this.prisma.contentType.findFirstOrThrow({ where: { id: job.contentTypeId, workspaceId: ws }, select: { id: true, apiId: true, schema: true } });
         const fields = fieldsOf(type.schema);
+        const pattern = patternOf(type.schema);
+        const patternKeys = placeholdersIn(pattern);
+        // The reference fields the slug reads ("service" of "{service.slug}-{city.slug}").
+        const slugRefs = [...new Set(patternKeys.filter((k) => k.includes(".")).map((k) => k.split(".")[0]))];
         const components = await this.entries.componentMap(ws);
         const rules = await this.entries.rulesOf(type.schema);
         const hooks = await this.plugins.beforeSaveFor(ws);
@@ -477,17 +501,53 @@ export class BulkService implements OnModuleInit {
         const blocked = (id: string, status: string) => {
             let hit = asked.get(status);
             if (!hit) {
-                hit = this.approvals ? this.approvals.assertCanPublish(ws, { id, status }, "PUBLISHED").then(() => null, (e: Error) => e.message) : Promise.resolve(null);
+                hit = this.approvals
+                    ? this.approvals.assertCanPublish(ws, { id, status }, "PUBLISHED").then(
+                          () => null,
+                          (e: Error) => {
+                              if (isTransient(e)) throw e;
+                              return e.message;
+                          },
+                      )
+                    : Promise.resolve(null);
                 asked.set(status, hit);
             }
             return hit;
         };
-        const slugs = items.flatMap((i) => (!i.payload.id && i.payload.slug ? [i.payload.slug] : []));
-        const ids = items.flatMap((i) => (i.payload.id ? [i.payload.id] : []));
-
         return lockedWrites.run(() =>
             this.prisma.$transaction(
                 async (tx) => {
+                    // Taken inside the transaction: a second run of the same job passes over what this one holds.
+                    const items = await tx.$queryRaw<Item[]>`
+                        SELECT "seq", "ref", "payload" FROM "BulkItem"
+                        WHERE "seq" IN (SELECT t::bigint FROM jsonb_array_elements_text(${json(seqs.map(String))}::jsonb) t) AND "outcome" IS NULL
+                        ORDER BY "seq" FOR UPDATE SKIP LOCKED`;
+                    if (!items.length) return [];
+                    // Entries the slugs are made of, looked up together.
+                    const linked = new Map<string, { slug: string | null; title: string } | null>();
+                    const want = [...new Set(items.flatMap((i) => slugRefs.flatMap((name) => refIds(i.payload.data?.[name]))))];
+                    if (want.length) for (const e of await tx.contentEntry.findMany({ where: { workspaceId: ws, id: { in: want } }, select: { id: true, slug: true, title: true } })) linked.set(e.id, { slug: e.slug, title: e.title ?? "Untitled" });
+                    /** The slug the type's pattern gives this data, as the single-entry routes build it; "" while a part is missing. */
+                    const built = async (data: Record<string, unknown>) =>
+                        slugFromPattern(
+                            pattern,
+                            await resolvePlaceholders(fields, data, patternKeys, async (id) => {
+                                if (!linked.has(id)) {
+                                    const e = await tx.contentEntry.findFirst({ where: { id, workspaceId: ws }, select: { slug: true, title: true } });
+                                    linked.set(id, e ? { slug: e.slug, title: e.title ?? "Untitled" } : null);
+                                }
+                                return linked.get(id)!;
+                            }),
+                        );
+                    const builtBySeq = new Map<bigint, string>();
+                    if (pattern && job.action === "upsert") {
+                        for (const i of items) {
+                            const p = i.payload;
+                            if (!p.id) builtBySeq.set(i.seq, await built({ ...p.data, ...(p.title !== undefined ? { title: p.title } : {}) }));
+                        }
+                    }
+                    const slugs = items.flatMap((i) => (i.payload.id ? [] : [i.payload.slug, builtBySeq.get(i.seq)].filter((s): s is string => !!s)));
+                    const ids = items.flatMap((i) => (i.payload.id ? [i.payload.id] : []));
                     // The same per-slug and per-entry locks the single-entry routes take, each set in one order.
                     const lock = async (keys: string[]) => {
                         if (keys.length) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(k)) FROM (SELECT k FROM jsonb_array_elements_text(${json(keys)}::jsonb) AS t(k) ORDER BY k) s`;
@@ -495,13 +555,21 @@ export class BulkService implements OnModuleInit {
                     if (job.action === "upsert") await lock(slugs.map((s) => `slug:${ws}:${type.id}:${job.locale}:${s.trim()}`));
                     const found = await tx.contentEntry.findMany({
                         where: { workspaceId: ws, contentTypeId: type.id, OR: [{ id: { in: ids } }, { slug: { in: slugs }, locale: job.locale }] },
-                        select: { id: true, slug: true, locale: true },
+                        select: { id: true, slug: true, locale: true, status: true },
                     });
                     await lock(found.map((f) => `entry:${f.id}`));
+                    const foundIds = json(found.map((f) => f.id));
+                    // The rows are locked first (an unpublish doesn't take the locks above) and read
+                    // afterwards, so what is read is what this batch writes over.
+                    await tx.$executeRaw`SELECT "id" FROM "ContentEntry" WHERE "id" IN (SELECT jsonb_array_elements_text(${foundIds}::jsonb)) ORDER BY "id" FOR UPDATE`;
                     const rows = await tx.$queryRaw<Row[]>`
                         SELECT e."id", e."slug", e."status"::text AS "status", e."data", e."draftData", md5(COALESCE(e."draftData", e."data")::text) AS "hash",
-                               COALESCE((SELECT max(v."versionNumber") FROM "ContentVersion" v WHERE v."entryId" = e."id"), 0)::int AS "vnum"
-                        FROM "ContentEntry" e WHERE e."id" IN (SELECT jsonb_array_elements_text(${json(found.map((f) => f.id))}::jsonb))`;
+                               COALESCE((SELECT max(v."versionNumber") FROM "ContentVersion" v WHERE v."entryId" = e."id"), 0)::int AS "vnum",
+                               -- Someone else's work since it last went live (or no history to tell by).
+                               (NOT EXISTS (SELECT 1 FROM "ContentVersion" v WHERE v."entryId" = e."id")
+                                OR EXISTS (SELECT 1 FROM "ContentVersion" v WHERE v."entryId" = e."id" AND v."actorName" IS DISTINCT FROM ${actor}
+                                           AND v."versionNumber" > COALESCE((SELECT max(p."versionNumber") FROM "ContentVersion" p WHERE p."entryId" = e."id" AND p."label" = 'published'), 0))) AS "others"
+                        FROM "ContentEntry" e WHERE e."id" IN (SELECT jsonb_array_elements_text(${foundIds}::jsonb))`;
                     const byId = new Map(rows.map((r) => [r.id, r]));
                     const bySlug = new Map<string, Row[]>();
                     for (const f of found) {
@@ -509,13 +577,32 @@ export class BulkService implements OnModuleInit {
                         if (r && f.slug && f.locale === job.locale) bySlug.set(f.slug, [...(bySlug.get(f.slug) ?? []), r]);
                     }
 
-                    const w = new Writes();
+                    // Slugs this batch has given out, beside the ones already stored.
+                    const claimed = new Set<string>();
+                    /** As the single-entry routes: `base`, or else base-01, base-02, ... past every page but this one. */
+                    const freeSlug = async (base: string, excludeId?: string) => {
+                        for (let n = 0, many = 1; ; n += many, many = n < 20 ? 20 : 1_000) {
+                            const names = Array.from({ length: many }, (_, i) => (n + i === 0 ? base : `${base}-${String(n + i).padStart(2, "0")}`));
+                            const taken = await tx.contentEntry.findMany({
+                                where: { workspaceId: ws, contentTypeId: type.id, locale: job.locale, slug: { in: names }, ...(excludeId ? { id: { not: excludeId } } : {}) },
+                                select: { slug: true },
+                            });
+                            const used = new Set(taken.map((t) => t.slug));
+                            const free = names.find((s) => !used.has(s) && !claimed.has(s));
+                            if (free) return free;
+                        }
+                    };
+                    const w = new Writes(actor);
+                    const wasLive = new Set(found.filter((f) => f.status === "PUBLISHED").map((f) => f.id));
                     const touched = new Set<string>();
                     for (const item of items) {
                         const p = item.payload;
                         const seq = String(item.seq);
                         try {
-                            const matches = p.id ? (byId.has(p.id) ? [byId.get(p.id)!] : []) : (bySlug.get(p.slug!) ?? []);
+                            // Without an id or slug, a line is the page its data builds the slug of.
+                            const own = builtBySeq.get(item.seq) ?? "";
+                            const name = p.slug ?? own;
+                            const matches = p.id ? (byId.has(p.id) ? [byId.get(p.id)!] : []) : (bySlug.get(name) ?? []);
                             if (matches.length > 1) throw new Error("several entries have this slug: name it by id");
                             const r = matches[0] as Row | undefined;
                             const at = r ? { seq, entryId: r.id, slug: r.slug, prevStatus: r.status } : { seq };
@@ -524,15 +611,26 @@ export class BulkService implements OnModuleInit {
                                 w.results.push({ ...at, outcome: "skipped", error: "named twice" });
                                 continue;
                             }
+                            if (r) touched.add(r.id);
                             if (r && p.ifHash && p.ifHash !== r.hash) {
                                 w.results.push({ ...at, outcome: "skipped", error: "changed since it was read (ifHash)" });
                                 continue;
                             }
 
+                            if (p.id && p.slug !== undefined && r && p.slug !== r.slug) throw new Error("the slug is not this entry's: a slug is changed with the single-entry route");
+
                             if (job.action === "publish") {
                                 if (!r) throw new Error("Entry not found.");
+                                if (r.status !== "PUBLISHED" && wasLive.has(r.id)) {
+                                    w.results.push({ ...at, outcome: "skipped", error: "unpublished while this job was running" });
+                                    continue;
+                                }
                                 if (r.status === "PUBLISHED" && !r.draftData) {
                                     w.results.push(same());
+                                    continue;
+                                }
+                                if (p.mine && r.others) {
+                                    w.results.push({ ...at, outcome: "skipped", error: "holds a draft or pending edit made by someone else (includeOthers publishes it)" });
                                     continue;
                                 }
                                 const live = r.draftData ?? r.data;
@@ -550,24 +648,38 @@ export class BulkService implements OnModuleInit {
                                 w.publishes.push(r.id);
                                 if (r.draftData) w.link(r.id, forward, live);
                                 w.activity.push({ id: newId(), entryId: r.id, action: "content.publish", title: titleOf(live), slug: r.slug, ...v, metadata: { from: r.status, to: "PUBLISHED", bulk: job.id, ...(r.draftData ? { draftPublished: true, changes: draftDiff(r.data, r.draftData) } : {}) } });
-                                touched.add(r.id);
                                 w.results.push({ ...at, outcome: "published", versionBefore: v.before, versionAfter: v.after });
                                 continue;
                             }
 
                             if (!r && p.id) throw new Error("Entry not found.");
                             if (r ? !canUpdate : !canCreate) throw new Error(`This token is not authorized for '${r ? PERMISSIONS.CONTENT_UPDATE : PERMISSIONS.CONTENT_CREATE}'.`);
-                            const slug = r ? r.slug : p.slug!;
+                            // A built slug ignores what is sent, as on the single-entry routes.
+                            let slug = r ? r.slug : p.slug!;
+                            if (pattern && !r) {
+                                if (!own) throw new Error("a value the slug is built from is missing");
+                                if (p.slug && p.slug !== own) throw new Error(`this type builds its slug: this page would be "${own}"`);
+                                if (claimed.has(own)) {
+                                    w.results.push({ seq, slug: own, outcome: "skipped", error: "named twice" });
+                                    continue;
+                                }
+                                slug = own;
+                            }
                             let incoming: Record<string, unknown> = { ...(p.data ?? {}) };
                             if (reverse.some((name) => name in incoming)) throw new Error("a linked-back list is set from the other type");
-                            if (typeof incoming.slug === "string" && incoming.slug !== slug) throw new Error("a slug is changed with the single-entry route");
+                            if (pattern) delete incoming.slug;
+                            else if (typeof incoming.slug === "string" && incoming.slug !== slug) throw new Error("a slug is changed with the single-entry route");
                             if (!r) assertValidSlug(slug!);
-                            const base = r ? (r.draftData ?? r.data) : {};
+                            // A page that isn't live is edited in `data`, as by PATCH; a draft left beside it is dropped.
+                            const stale = !!r && r.status !== "PUBLISHED" && !!r.draftData;
+                            const base = r ? (r.status === "PUBLISHED" ? (r.draftData ?? r.data) : r.data) : {};
+                            // A page found by its built slug alone must really be that page.
+                            if (pattern && r && !p.id && !p.slug && (await built(base)) !== own) throw new Error(`the slug "${own}" belongs to a page built from other values: name it by id`);
                             if (r) incoming = keepStoredShape(fields, base, incoming);
                             let next: Record<string, unknown> = { ...base, ...incoming };
                             if (p.title !== undefined) next.title = p.title;
-                            else if (!r) next.title = "Untitled";
-                            if (r && canonical(next) === canonical(base)) {
+                            else if (!r && !(typeof next.title === "string" && next.title.trim())) throw new Error("a new page needs a title");
+                            if (r && !stale && canonical(next) === canonical(base)) {
                                 w.results.push(same());
                                 continue;
                             }
@@ -575,27 +687,39 @@ export class BulkService implements OnModuleInit {
                             validateEntryData(fields, next, { enforceRequired: false, slug, components, rules });
                             next = hooks({ data: next, title: String(next.title ?? ""), status: r ? r.status : "DRAFT" });
                             this.entries.syncMetaTitle(next, r ? base : undefined);
+                            const made = pattern ? await built(next) : "";
                             if (!r) {
+                                if (pattern) {
+                                    // Tidying or a save hook may have changed a part of it.
+                                    if (!made) throw new Error("a value the slug is built from is missing");
+                                    slug = await freeSlug(made);
+                                    claimed.add(slug);
+                                }
                                 const id = newId();
                                 w.creates.push({ id, slug: slug!, data: next });
-                                w.versions.push({ id: newId(), entryId: id, data: next, status: "DRAFT", n: 1, label: "draft", note: "created" });
+                                w.versions.push({ id: newId(), entryId: id, data: next, status: "DRAFT", n: 1, label: "draft", note: "created", actor });
                                 w.activity.push({ id: newId(), entryId: id, action: "content.create", title: titleOf(next), slug: slug!, before: null, after: 1, metadata: { bulk: job.id } });
                                 w.link(id, forward, next);
                                 w.results.push({ seq, outcome: "created", entryId: id, slug, versionBefore: null, versionAfter: 1 });
                                 continue;
                             }
-                            if (canonical(next) === canonical(base)) {
+                            if (!stale && canonical(next) === canonical(base)) {
                                 w.results.push(same());
                                 continue;
                             }
                             const isLive = r.status === "PUBLISHED";
+                            // A changed part of the slug moves the page, as a single PATCH does.
+                            const moved = made ? await freeSlug(made, r.id) : r.slug;
+                            if (moved) claimed.add(moved);
                             const v = w.version(r, next, r.status, "draft", "bulk update");
-                            w.changes.push(isLive ? { id: r.id, draft: next } : { id: r.id, data: next });
+                            w.changes.push({ id: r.id, ...(isLive ? { draft: next } : { data: next }), ...(moved !== r.slug ? { slug: moved! } : {}) });
+                            if (moved !== r.slug) w.activity.push({ id: newId(), entryId: r.id, action: "content.slug_change", title: titleOf(next), slug: moved, ...v, metadata: { bulk: job.id, changes: [{ path: "slug", before: r.slug, after: moved }] } });
                             if (!isLive) w.link(r.id, forward, next);
-                            w.activity.push({ id: newId(), entryId: r.id, action: "content.edit", title: titleOf(next), slug: r.slug, ...v, metadata: { bulk: job.id, changes: draftDiff(base, next), ...(isLive ? { draft: true } : {}) } });
+                            w.activity.push({ id: newId(), entryId: r.id, action: "content.edit", title: titleOf(next), slug: moved, ...v, metadata: { bulk: job.id, changes: draftDiff(base, next), ...(isLive ? { draft: true } : {}) } });
                             touched.add(r.id);
-                            w.results.push({ ...at, outcome: "updated", versionBefore: v.before, versionAfter: v.after });
+                            w.results.push({ ...at, slug: moved, outcome: "updated", versionBefore: v.before, versionAfter: v.after });
                         } catch (e) {
+                            if (isTransient(e)) throw e;
                             w.results.push({ seq, outcome: "failed", error: reason(e), slug: p.slug, entryId: p.id });
                         }
                     }
@@ -610,11 +734,12 @@ export class BulkService implements OnModuleInit {
                     if (w.changes.length) {
                         await tx.$executeRaw`
                             UPDATE "ContentEntry" e SET
+                                "slug" = COALESCE(x."slug", e."slug"),
                                 "data" = COALESCE(x."data", e."data"),
-                                "draftData" = COALESCE(x."draft", e."draftData"),
-                                "draftApproved" = CASE WHEN x."draft" IS NULL THEN e."draftApproved" ELSE false END,
+                                "draftData" = x."draft",
+                                "draftApproved" = false,
                                 "updatedAt" = ${now}
-                            FROM jsonb_to_recordset(${json(w.changes)}::jsonb) AS x("id" text, "data" jsonb, "draft" jsonb)
+                            FROM jsonb_to_recordset(${json(w.changes)}::jsonb) AS x("id" text, "data" jsonb, "draft" jsonb, "slug" text)
                             WHERE e."id" = x."id"`;
                     }
                     if (w.publishes.length) {
@@ -629,8 +754,8 @@ export class BulkService implements OnModuleInit {
                     if (w.versions.length) {
                         await tx.$executeRaw`
                             INSERT INTO "ContentVersion" ("id", "entryId", "data", "status", "versionNumber", "actorName", "label", "note", "createdAt", "updatedAt")
-                            SELECT x."id", x."entryId", x."data", x."status"::"ContentStatus", x."n", ${actor}, x."label", x."note", ${now}, ${now}
-                            FROM jsonb_to_recordset(${json(w.versions)}::jsonb) AS x("id" text, "entryId" text, "data" jsonb, "status" text, "n" int, "label" text, "note" text)`;
+                            SELECT x."id", x."entryId", x."data", x."status"::"ContentStatus", x."n", x."actor", x."label", x."note", ${now}, ${now}
+                            FROM jsonb_to_recordset(${json(w.versions)}::jsonb) AS x("id" text, "entryId" text, "data" jsonb, "status" text, "n" int, "label" text, "note" text, "actor" text)`;
                         const old = w.versions.filter((v) => v.n > VERSION_RETENTION).map((v) => ({ id: v.entryId, cut: v.n - VERSION_RETENTION }));
                         if (old.length) await tx.$executeRaw`DELETE FROM "ContentVersion" v USING jsonb_to_recordset(${json(old)}::jsonb) AS x("id" text, "cut" int) WHERE v."entryId" = x."id" AND v."versionNumber" <= x."cut"`;
                     }
@@ -670,16 +795,16 @@ export class BulkService implements OnModuleInit {
                               ELSE (SELECT md5(COALESCE(e."draftData", e."data")::text) FROM "ContentEntry" e WHERE e."id" = x."entryId") END
             FROM jsonb_to_recordset(${json(results.map((r) => ({ ...r, error: r.error?.slice(0, 500) })))}::jsonb)
                 AS x("seq" bigint, "outcome" text, "error" text, "entryId" text, "slug" text, "prevStatus" text, "versionBefore" int, "versionAfter" int)
-            WHERE i."seq" = x."seq"`;
+            WHERE i."seq" = x."seq" AND i."outcome" IS NULL`;
     }
 
-    /** One webhook per event for the whole job, and one line in the activity log for a publish. */
+    /** One webhook per event for each run of the job, and one line in the activity log for a publish. */
     private async announce(job: BulkJob) {
         const type = await this.prisma.contentType.findFirstOrThrow({ where: { id: job.contentTypeId }, select: { apiId: true, pluralApiId: true, name: true } });
         const counts: Record<string, number> = {};
         const events: [string, WebhookEvent][] = [["created", "content.created"], ["updated", "content.updated"], ["published", "content.published"]];
         for (const [outcome, event] of events) {
-            const where = { importId: job.id, outcome };
+            const where = { importId: job.id, outcome, announced: false };
             const count = await this.prisma.bulkItem.count({ where });
             if (!count) continue;
             counts[outcome] = count;
@@ -694,6 +819,8 @@ export class BulkService implements OnModuleInit {
                 truncated: count > list.length,
                 entries: list.map((e) => ({ id: e.entryId, slug: e.slug })),
             });
+            // Told once: carrying the job on later tells only what is new.
+            await this.prisma.bulkItem.updateMany({ where, data: { announced: true } });
         }
         if (counts.published) {
             await this.audit.log({ workspaceId: job.workspaceId, action: "content.publish", resource: "BulkImport", resourceId: job.id, title: `${counts.published} ${type.name} pages published in bulk` });

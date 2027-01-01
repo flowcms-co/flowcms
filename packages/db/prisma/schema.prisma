@@ -1039,6 +1039,7 @@ model BulkItem {
   prevStatus    String?
   versionBefore Int?
   versionAfter  Int?
+  announced     Boolean    @default(false) // already listed in a webhook
   hash          String? // md5 of the entry's working copy right after this item
 
   @@unique([importId, ref])
