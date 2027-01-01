@@ -7,7 +7,7 @@ import NameDialog from "@/components/editor/NameDialog";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { confirm, notice } from "@/components/providers/ConfirmProvider";
 import { api, ApiError } from "@/lib/api";
-import { changeMessage, pagesWord, reloadSavedTemplates, useSavedTemplates, type SavedTemplate, type UsedOn } from "@/lib/elementTemplates";
+import { changeMessage, countOf, pagesWord, reloadSavedTemplates, useSavedTemplates, type SavedTemplate, type UsedOn } from "@/lib/elementTemplates";
 import { useTimeZone } from "@/components/providers/TimeZoneProvider";
 import { formatDateYear } from "@/lib/format";
 
@@ -28,15 +28,16 @@ const SavedTemplates = () => {
 
     const remove = async (t: SavedTemplate) => {
         let used: UsedOn[] = [];
+        let pages = 0;
         try {
-            used = (await api<{ usedOn: UsedOn[] }>(`/element-templates/${t.id}`)).usedOn;
+            ({ usedOn: used, pages } = await api<{ usedOn: UsedOn[]; pages: number }>(`/element-templates/${t.id}`));
         } catch (e) {
             return void fail("Could not check where it is used", e);
         }
-        const names = used.slice(0, 8).map((u) => `• ${u.title || u.slug}`).join("\n") + (used.length > 8 ? `\n• and ${used.length - 8} more` : "");
+        const names = used.slice(0, 8).map((u) => `• ${u.title || u.slug}`).join("\n") + (pages > 8 ? `\n• and ${pages >= 10_000 ? "thousands" : pages - 8} more` : "");
         const ok = await confirm({
             title: `Delete “${t.name}”?`,
-            message: used.length ? `It is used on ${pagesWord(used.length)}:\n${names}\n\nThey keep the values they had when last saved, but stop following this template.` : "No page uses it.",
+            message: pages ? `It is used on ${pagesWord(pages)}:\n${names}\n\nThey keep the values they had when last saved, but stop following this template.` : "No page uses it.",
             confirmLabel: "Delete template",
             tone: "danger",
         });
@@ -130,7 +131,7 @@ const SavedTemplates = () => {
                             <tr key={t.id} data-template-row={t.name} className="border-b border-grey-light last:border-b-0 dark:border-grey-light/15">
                                 <td className="px-4 py-2 font-semibold text-black dark:text-white">{t.name}</td>
                                 <td className="px-4 py-2 text-grey">{elementTemplate(t.element)?.name ?? t.element}</td>
-                                <td className="px-4 py-2 text-black dark:text-white">{t.pages}</td>
+                                <td className="px-4 py-2 text-black dark:text-white">{countOf(t.pages)}</td>
                                 <td className="px-4 py-2 text-grey">{formatDateYear(t.updatedAt, tz)}</td>
                                 <td className="whitespace-nowrap px-4 py-2 text-right">
                                     {canEdit && elementTemplate(t.element) && <button type="button" className={btn} onClick={() => setEditing(t)}>Edit</button>}

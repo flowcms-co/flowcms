@@ -45,7 +45,9 @@ export function useSavedTemplates(enabled: boolean): SavedTemplate[] | null {
     return enabled ? cache : null;
 }
 
-export const pagesWord = (n: number) => `${n} ${n === 1 ? "page" : "pages"}`;
+/** The server counts pages up to here. */
+export const countOf = (n: number) => (n >= 10_000 ? "10,000+" : n.toLocaleString());
+export const pagesWord = (n: number) => `${countOf(n)} ${n === 1 ? "page" : "pages"}`;
 
 /** The wording that names what a change to a template reaches. */
 export const changeMessage = (name: string, n: number) =>
