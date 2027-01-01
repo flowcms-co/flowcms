@@ -17,7 +17,7 @@ import {
 } from "./audit-engine";
 import { lookupCode } from "./seo-codes";
 import { entryToPageInput, type ParseContext } from "./parse-content";
-import { SitePagesService, absoluteUrl, rankPages, SITE_CAP, type SitePage } from "../site-pages.service";
+import { SitePagesService, absoluteUrl, rankPages, type SitePage } from "../site-pages.service";
 import { Stopped, isTransient, type Rate } from "../polite";
 import { ESCALATE_ROUNDS, RUN_BUDGET, SAMPLE_SIZE, estimateSeconds, fetchOrder, inferLive, planRun, pushTo, type Action, type Cand, type PlanRow, type RunMode, type Sampled } from "./audit-plan";
 import { verifyType } from "./audit-sample";
@@ -666,14 +666,23 @@ export class SeoAuditService {
     /** Rendered findings per page for the UI (codes -> readable): every audited
      *  page, in a stable order (worst first, then by id). Callers that show a list
      *  page through it; counts are always taken over the whole set. */
-    async list(workspaceId: string, page?: { limit: number; offset: number }) {
-        const rows = await this.prisma.pageAudit.findMany({
-            where: { workspaceId, task: PAGE, ...this.currentRows },
-            orderBy: [{ severity: "desc" }, { target: "asc" }],
-            // Without a page: at most SITE_CAP rows, worst first (a huge site's ledger does not fit whole).
-            take: page?.limit ?? SITE_CAP,
-            skip: page?.offset ?? 0,
-        });
+    /** `only`: just these pages' rows, for a capped site whose whole ledger does not fit in memory. */
+    async list(workspaceId: string, page?: { limit: number; offset: number }, only?: string[]) {
+        const read = (target?: string[]) =>
+            this.prisma.pageAudit.findMany({
+                where: { workspaceId, task: PAGE, ...this.currentRows, ...(target ? { target: { in: target } } : {}) },
+                orderBy: [{ severity: "desc" }, { target: "asc" }],
+                ...(page ? { take: page.limit, skip: page.offset } : {}),
+            });
+        let rows: Awaited<ReturnType<typeof read>> = [];
+        if (!only) rows = await read();
+        else {
+            for (let i = 0; i < only.length; i += 2000) {
+                rows.push(...(await read(only.slice(i, i + 2000))));
+                await tick();
+            }
+            rows = rows.sort((a, b) => b.severity - a.severity || (a.target < b.target ? -1 : 1));
+        }
         const titles = new Map<string, string>();
         const ids = rows.map((r) => r.entryId).filter((x): x is string => !!x);
         if (ids.length) {
@@ -812,8 +821,7 @@ export class SeoAuditService {
 
     private async composeIssueSet(workspaceId: string, heavy: Heavy) {
         const slice = slicer();
-        const [rows, score, crawl, vitals, cannib, links, summary, ws] = await Promise.all([
-            this.list(workspaceId),
+        const [score, crawl, vitals, cannib, links, summary, ws] = await Promise.all([
             this.seo.score(workspaceId).catch(() => ({ score: null as number | null })),
             this.seo.crawl(workspaceId).catch(() => ({ hasData: false }) as Awaited<ReturnType<SeoService["crawl"]>>),
             this.seo.vitals(workspaceId).catch(() => ({ hasData: false }) as Awaited<ReturnType<SeoService["vitals"]>>),
@@ -826,6 +834,8 @@ export class SeoAuditService {
         // --- published pages, at their real paths, and what marks a page as one that
         // should be found in search (sitemap, navigation, search impressions) ---
         const published = await this.sitePages.pages(workspaceId);
+        // The rows come after the pages: a capped site reads only those pages' rows.
+        const rows = await this.list(workspaceId, undefined, published.total ? published.map((p) => p.id) : undefined);
         const pageById = new Map(published.map((p) => [p.id, p]));
         const siteUrl = await this.sitePages.siteUrl(workspaceId);
         const impressions = await this.seo.impressionsByPath(workspaceId).catch(() => new Map<string, number>());
@@ -1102,6 +1112,7 @@ export class SeoAuditService {
         const coverage = {
             duplicates: { checked: dupSet.length, total: all, capped: dupSet.length < all, by: how },
             links: { checked: links.pages ?? 0, total: (links as { total?: number }).total ?? links.pages ?? 0, capped: (links.pages ?? 0) < ((links as { total?: number }).total ?? 0), by: how },
+            ...(published.total ? { pages: { checked: published.length, total: published.total, capped: true, by: how } } : {}),
         };
         // Clustered pages get one finding per cluster (green clusters none); the rest
         // keep the per-page check, against every page compared.

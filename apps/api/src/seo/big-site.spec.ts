@@ -44,6 +44,14 @@ describe("a site over the cap", () => {
         expect(r).toMatchObject({ orphans: [], pages: 2, total: 900, unchecked: 900 });
     });
 
+    it("reads only the selected pages' audit rows, worst first", async () => {
+        const row = (target: string, severity: number) => ({ target, entryId: null, url: `/${target}`, severity, l1Findings: [], live: null });
+        const ledger = [row("outside-worse", 3), row("clean", 0), row("bad", 2)];
+        const prisma: any = { pageAudit: { findMany: async ({ where }: any) => ledger.filter((r) => !where.target || where.target.in.includes(r.target)) } };
+        const audit = new SeoAuditService(prisma, null as any, null as any, null as any, null as any, null as any, null as any, null as any);
+        expect((await audit.list("w", undefined, ["clean", "bad"])).map((r) => r.url)).toEqual(["/bad", "/clean"]);
+    });
+
     it("keeps audit rows of pages outside the cap, and drops those of pages that are gone", async () => {
         const deleted: string[] = [];
         const prisma: any = {

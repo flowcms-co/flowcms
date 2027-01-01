@@ -9,7 +9,7 @@ import { SeoService } from "../seo.service";
 import { SITE_CAP, shares } from "../site-pages.service";
 import { openHeavy, type Heavy } from "../audit/audit-heavy";
 import { isNoindex } from "../link-targets";
-import { buildClusters, buildClustersAsync, suggestRules, toScorePage, workingData, type ClusterInput, type EntryRow, type RefRow, type RuleLike, type TypeRow } from "./similarity-input";
+import { buildClustersAsync, suggestRules, toScorePage, workingData, type ClusterInput, type EntryRow, type RefRow, type RuleLike, type TypeRow } from "./similarity-input";
 import { checkPage, gatePage, SIBLING_CAP } from "./similarity-page";
 import type { JobHelpers } from "../../jobs/jobs.service";
 
@@ -29,6 +29,8 @@ const CLUSTER_MIN = 20;
 const WORKER_OVER = 500;
 /** Pages read for a badge or scan of a big type whose rule has no reference group field. */
 const UNGROUPED_SAMPLE = 1_000;
+/** Badge clusters held at once. */
+const CACHE_MAX = 8;
 const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
 /** Slash-tolerant impressions lookup for one page path. */
 export const impressionsOf = (imp: Map<string, number>, path: string) => {
@@ -48,7 +50,7 @@ type AuditPage = { id: string; path: string; typeId: string; data: Record<string
 
 type TypeFull = TypeRow & { pluralApiId: string | null };
 /** Clusters held for the editor badge; `total` when only part of the page's own cluster is loaded. */
-type Loaded = { clusters: ClusterInput[]; entries: Map<string, EntryRow>; refs: Map<string, RefRow>; total?: number };
+type Loaded = { clusters: ClusterInput[]; entries: Map<string, EntryRow>; refs: Map<string, RefRow>; total?: number; sampled?: boolean };
 
 @Injectable()
 export class SimilarityService {
@@ -269,6 +271,11 @@ export class SimilarityService {
         for (const [key, v] of this.cache) if (Date.now() - v.at >= 30_000) this.cache.delete(key);
         const row = { at: Date.now(), value: make() };
         this.cache.set(k, row);
+        // A big type keeps one entry per edited page, so only the newest few are held.
+        for (const key of this.cache.keys()) {
+            if (this.cache.size <= CACHE_MAX) break;
+            this.cache.delete(key);
+        }
         row.value.then(() => { row.at = Date.now(); }, () => this.cache.delete(k));
         return row.value;
     }
@@ -277,7 +284,7 @@ export class SimilarityService {
     private clustered(workspaceId: string, rule: RuleLike) {
         return this.cached(`${workspaceId}:${rule.key}`, async () => {
             const { entries, refs } = await this.load(workspaceId, rule);
-            return { clusters: buildClusters(entries, refs, rule), entries: new Map(entries.map((e) => [e.id, e])), refs };
+            return { clusters: await buildClustersAsync(entries, refs, rule, yieldLoop), entries: new Map(entries.map((e) => [e.id, e])), refs };
         });
     }
 
@@ -291,7 +298,7 @@ export class SimilarityService {
                 for (const e of L.entries) entries.set(e.id, e);
                 for (const [id, r] of L.refs) refs.set(id, r);
             };
-            const own = () => buildClusters([...entries.values()].sort((a, b) => (a.id < b.id ? -1 : 1)), refs, rule).filter((c) => c.pages.some((p) => p.id === entryId));
+            const own = async () => (await buildClustersAsync([...entries.values()].sort((a, b) => (a.id < b.id ? -1 : 1)), refs, rule, yieldLoop)).filter((c) => c.pages.some((p) => p.id === entryId));
             const key = rule.groupByField && self.entries.length ? idsOf(workingData(self.entries[0], rule.includeDrafts)[rule.groupByField])[0] : undefined;
             const where = this.relationWhere(workspaceId, type, rule);
             if (!self.entries.length) return { clusters: [], entries, refs };
@@ -301,16 +308,17 @@ export class SimilarityService {
             // No relation rows to follow (no reference group field, or the index was never built): a sample of the type.
             if (!group || !total) {
                 add(await this.load(workspaceId, rule, { first: UNGROUPED_SAMPLE }));
-                return { clusters: own(), entries, refs };
+                return { clusters: await own(), entries, refs, sampled: true };
             }
             // Read on until enough members match (path prefix, draft group), a few batches at most.
             for (let after = "", batch = 0; batch < 8; batch++) {
                 const ids = await this.memberIds(group, CHUNK, after);
                 add(await this.load(workspaceId, rule, { ids }));
-                if (ids.length < CHUNK || (own()[0]?.pages.length ?? 0) > SIBLING_CAP) break;
+                // The loaded count says when to stop: building the cluster just to count it is the slow part.
+                if (ids.length < CHUNK || [...entries.values()].filter((e) => !rule.pathPrefix || e.path.startsWith(rule.pathPrefix)).filter((e) => idsOf(workingData(e, rule.includeDrafts)[rule.groupByField])[0] === key).length > SIBLING_CAP) break;
                 after = ids[ids.length - 1];
             }
-            return { clusters: own(), entries, refs, total };
+            return { clusters: await own(), entries, refs, total };
         });
     }
 
@@ -318,13 +326,15 @@ export class SimilarityService {
      *  one by one (`size` is how many pages that cluster really has). */
     private async *parts(workspaceId: string, rule: RuleLike, type: TypeFull | undefined, big: number): AsyncGenerator<{ entries: EntryRow[]; clusters: (ClusterInput & { size?: number })[] }> {
         const where = big && type ? this.relationWhere(workspaceId, type, rule) : null;
-        if (!where) {
+        const all = where ? await this.prisma.entryRelation.groupBy({ by: ["toId"], where, _count: { _all: true } }) : [];
+        // No relation rows to follow (no reference group field, or the index was never built): the first pages of the type.
+        if (!where || !all.length) {
             const { entries, refs } = await this.load(workspaceId, rule, big ? { first: SITE_CAP } : {});
             const clusters = await buildClustersAsync(entries, refs, rule, yieldLoop);
-            yield { entries, clusters: big ? clusters.map((c) => ({ ...c, size: c.pages.length, pages: c.pages.slice(0, CLUSTER_CAP) })) : clusters };
+            yield { entries, clusters: big ? clusters.map((c) => ({ ...c, pages: c.pages.slice(0, CLUSTER_CAP) })) : clusters };
             return;
         }
-        const groups = (await this.prisma.entryRelation.groupBy({ by: ["toId"], where, _count: { _all: true } }))
+        const groups = all
             .map((g) => ({ key: g.toId, size: g._count._all }))
             .filter((g) => g.size >= 2)
             .sort((a, b) => b.size - a.size || (a.key < b.key ? -1 : 1))
@@ -370,7 +380,7 @@ export class SimilarityService {
             const report = await this.prisma.similarityReport.findFirst({ where: { workspaceId, ruleKey: rule.key }, orderBy: { createdAt: "desc" } });
             const rc = (report?.result as { clusters?: { key: string; band: Band; meanPairwise: number; means?: Record<string, number> }[] } | null)?.clusters?.find((c) => c.key === cluster.key);
             const pages = L.total ?? cluster.pages.length;
-            return { ruleKey: rule.key, clusterKey: cluster.key, label: cluster.label, pages, band: rc?.band ?? null, clusterPercent: rc?.meanPairwise ?? null, stored: rc?.means?.[entryId] ?? null, scannedAt: report?.createdAt ?? null, ...gatePage({ ...live, sampled: live.sampled || pages - 1 > live.siblings }, full) };
+            return { ruleKey: rule.key, clusterKey: cluster.key, label: cluster.label, pages, band: rc?.band ?? null, clusterPercent: rc?.meanPairwise ?? null, stored: rc?.means?.[entryId] ?? null, scannedAt: report?.createdAt ?? null, ...gatePage({ ...live, sampled: live.sampled || !!L.sampled || pages - 1 > live.siblings }, full) };
         }
         return null;
     }

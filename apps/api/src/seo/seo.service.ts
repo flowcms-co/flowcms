@@ -109,6 +109,11 @@ export class SeoService {
     async linkTargets(workspaceId: string): Promise<{ enabled: boolean; maxLinks: number; targets: LinkTarget[] }> {
         const cfg = await this.linkSettings(workspaceId);
         if (!cfg.enabled) return { enabled: false, maxLinks: cfg.maxLinks, targets: [] };
+        // Every editor asks for this: concurrent requests share one read of the pages.
+        return this.flight(`seo:linktargets:${workspaceId}`, () => this.buildTargets(workspaceId, cfg));
+    }
+
+    private async buildTargets(workspaceId: string, cfg: LinkSettings) {
         const [pages, impressions, crawl] = await Promise.all([this.sitePages.pages(workspaceId), this.impressionsByPath(workspaceId), this.cache.get<SeoCacheResult>(this.crawlKey(workspaceId)).catch(() => null)]);
         return { enabled: true, maxLinks: cfg.maxLinks, targets: buildLinkTargets(this.withCrawl(pages, crawl), impressions, neverOf(cfg)), ...(pages.total ? { checked: pages.length, total: pages.total } : {}) };
     }
@@ -1172,7 +1177,10 @@ export class SeoService {
             this.sitePages.pages(workspaceId, undefined, false, true).catch(() => [] as SitePages),
         ]);
         // On a capped site a noindexed URL may belong to a page not in `mapped`: its type's URL prefix says it is meant.
-        const hidden = mapped.total ? (await this.sitePages.pageTypes(workspaceId)).map((t) => (t.schema ?? {}) as { noindexIntended?: unknown; routePattern?: unknown }).filter((s) => s.noindexIntended === true).map((s) => String(s.routePattern ?? "").split("{")[0]).filter((x) => x.length > 1) : [];
+        // A pattern that starts with a placeholder has no prefix, so then no unread page is called unexpected.
+        const hidden = mapped.total ? (await this.sitePages.pageTypes(workspaceId)).map((t) => (t.schema ?? {}) as { noindexIntended?: unknown; routePattern?: unknown }).filter((s) => s.noindexIntended === true).map((s) => String(s.routePattern ?? "").split("{")[0]) : [];
+        const read = new Set(mapped.map((p) => p.path.replace(/(.)\/+$/, "$1")));
+        const meant = (path: string) => hidden.some((h) => (h.length > 1 ? path.startsWith(h) : !read.has(path.replace(/(.)\/+$/, "$1"))));
         const gscTop = [...pageMap.entries()].sort((a, b) => b[1].impressions - a[1].impressions).map(([u]) => u).slice(0, 10);
         const seenType = new Set<string>();
         const perType = mapped.filter((p) => !seenType.has(p.typeId) && !!seenType.add(p.typeId)).map((p) => absoluteUrl(site, p.path));
@@ -1201,7 +1209,7 @@ export class SeoService {
         const pages = fetched
             .filter((f) => f.ok && f.html)
             .map((f) => this.parsePage(f.url, f.html, f.xRobots))
-            .map((p) => ({ ...p, noindexUnexpected: !p.indexable && !intended.has(p.path.replace(/(.)\/+$/, "$1")) && !hidden.some((h) => p.path.startsWith(h)) && !!rankSignal(p.path, signals) }));
+            .map((p) => ({ ...p, noindexUnexpected: !p.indexable && !intended.has(p.path.replace(/(.)\/+$/, "$1")) && !meant(p.path) && !!rankSignal(p.path, signals) }));
         const blocked = fetched.filter((f) => !f.ok).map((f) => ({ url: f.url, status: f.status }));
         const crawledAt = new Date().toISOString();
 
