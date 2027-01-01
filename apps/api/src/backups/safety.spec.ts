@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { AllExceptionsFilter } from "../common/all-exceptions.filter";
+import { BackupsService } from "./backups.service";
 import { ContentJobHandlers } from "../content/content-job.handlers";
 import { AssetsService } from "../assets/assets.service";
 
@@ -20,6 +21,33 @@ describe("a bulk delete whose safety backup fails", () => {
         const self = { backups: broken, trash, prisma: { media: { findMany: async () => ids.map((id) => ({ id })) } } };
         await expect(AssetsService.prototype.removeMany.call(self as never, "w", ids)).rejects.toThrow(/nothing was deleted/);
         expect(trash).not.toHaveBeenCalled();
+    });
+});
+
+describe("the daily backup", () => {
+    it("is tried minutes after a start, then hourly, and not after a stop", () => {
+        vi.useFakeTimers();
+        try {
+            const service = new BackupsService({} as never);
+            const daily = vi.spyOn(service, "daily").mockResolvedValue(0);
+            service.onModuleInit();
+            vi.advanceTimersByTime(60_000);
+            expect(daily).toHaveBeenCalledTimes(0);
+            vi.advanceTimersByTime(4 * 60_000);
+            expect(daily).toHaveBeenCalledTimes(1);
+            vi.advanceTimersByTime(3_600_000);
+            expect(daily).toHaveBeenCalledTimes(2);
+            service.onModuleDestroy();
+            const again = new BackupsService({} as never);
+            const stopped = vi.spyOn(again, "daily").mockResolvedValue(0);
+            again.onModuleInit();
+            again.onModuleDestroy();
+            vi.advanceTimersByTime(2 * 3_600_000);
+            expect(stopped).not.toHaveBeenCalled();
+            expect(daily).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });
 

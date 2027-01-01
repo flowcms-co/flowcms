@@ -13,6 +13,8 @@ import { dropNewer, emptyBin, freeApiIds, newerMedia, putBack, putLinks, readTab
 import { presentStored } from "../common/actor";
 
 const DAY_MS = 86_400_000;
+/** The first look for a due daily snapshot comes this long after a start. */
+const FIRST_TRY_MS = 3 * 60_000;
 /** Snapshots are kept 2 days, then deleted to save space (the newest one is
  *  always kept). Shorter than the 30-day bin, so every file a kept snapshot names
  *  is still in storage. */
@@ -72,6 +74,7 @@ function presentBackup<T extends { createdBy: string | null; createdById: string
 export class BackupsService implements OnModuleInit, OnModuleDestroy {
     private readonly logger = new Logger(BackupsService.name);
     private timer: ReturnType<typeof setInterval> | null = null;
+    private firstTry: ReturnType<typeof setTimeout> | null = null;
     /** One snapshot or rollback runs at a time, so two never stack up in memory. */
     private queue: Promise<unknown> = Promise.resolve();
     /** Backups being restored right now, which must not be pruned meanwhile. */
@@ -88,11 +91,15 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
     ) {}
 
     onModuleInit() {
+        // Soon after a start too: an app that restarts within the hour would never back up.
+        this.firstTry = setTimeout(() => void this.daily(), FIRST_TRY_MS);
+        this.firstTry.unref?.();
         this.timer = setInterval(() => void this.daily(), 3_600_000);
         this.timer.unref?.();
     }
 
     onModuleDestroy() {
+        if (this.firstTry) clearTimeout(this.firstTry);
         if (this.timer) clearInterval(this.timer);
     }
 
