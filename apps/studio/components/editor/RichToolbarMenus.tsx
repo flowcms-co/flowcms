@@ -355,7 +355,8 @@ export const ElementMenu = ({ editor, iconClass }: { editor: Editor; iconClass?:
     };
     /** Put an element (linked when `templateId` is given) in the document: replace the one at `pos`, or insert a new one. */
     const place = (element: string, values: Record<string, unknown>, templateId: string | null, pos: number | null) => {
-        if (pos !== null) editor.chain().focus().command(({ tr }) => { tr.setNodeMarkup(pos, undefined, { template: element, templateId, values }); return true; }).run();
+        // A replaced element keeps what the drawer does not edit, such as a calculator's opening choice.
+        if (pos !== null) editor.chain().focus().command(({ tr }) => { tr.setNodeMarkup(pos, undefined, { ...tr.doc.nodeAt(pos)?.attrs, template: element, templateId, values }); return true; }).run();
         else editor.chain().focus().insertContentAt(insertAt(), { type: "flowElement", attrs: { template: element, templateId, values } }).run();
     };
 

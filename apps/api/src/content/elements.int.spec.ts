@@ -71,6 +71,21 @@ describe.skipIf(!RUN)("elements (integration)", () => {
         expect(data.body).not.toContain("data-values");
     });
 
+    it("an opening choice is stored as written and applied on the public read", async () => {
+        const config = {
+            fields: [{ id: "kind", type: "choice", label: "Kind", display: "buttons", default: "Small", options: [{ label: "Small" }, { label: "Large" }] }],
+            result: { label: "Cost" },
+        };
+        const body = elementHtml("calculator", { preset: "builder", config }, undefined, { kind: "Large" });
+        const id = await draft(body);
+        await service.publish(workspaceId, id);
+        expect(((await service.get(workspaceId, id)).data as { body: string }).body).toBe(body);
+        const ct = await prisma.contentType.findUniqueOrThrow({ where: { id: typeId } });
+        const { data } = await pub.oneForType(ct, id, {});
+        expect(data.body).toContain('data-v="Large" aria-pressed="true"');
+        expect(data.body).not.toContain("data-open");
+    });
+
     it("saving delivered markup back is refused, on draft saves too", async () => {
         const id = await draft("<p>x</p>");
         const delivered = expandElements(cost());
