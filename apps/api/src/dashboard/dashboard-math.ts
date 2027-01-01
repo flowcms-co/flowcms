@@ -55,27 +55,39 @@ export function publishingStreak(publishDates: Date[], now: Date, tz: string): n
     return streak;
 }
 
+/** What one person's figures are built from: totals, and only the rows that are shown. */
+export type MyEntries = {
+    /** Newest first: at least the 6 newest of each status and the 5 last published. */
+    entries: LiteEntry[];
+    counts: Record<string, number>;
+    /** When pieces first went live over the last weeks, grouped: `n` at about `at`. */
+    firsts: { at: Date; n: number }[];
+    scheduledThisWeek: number;
+};
+
 /**
  * The signed-in person's own figures. "Published" output (this week, last week,
  * the streak and the weekly goal) counts a piece once, on the day it FIRST went
  * live in the studio: re-publishing edits doesn't count again, and imported
  * entries (no first-publish date) aren't anyone's output.
  */
-export function buildMy(mine: LiteEntry[], opts: { now: Date; tz: string; typeName: (id: string) => string; goalTarget: number; goalTopic: string | null; aiGenerations: number; wordsRecent: number }) {
+export function buildMy(mine: MyEntries, opts: { now: Date; tz: string; typeName: (id: string) => string; goalTarget: number; goalTopic: string | null; aiGenerations: number; wordsRecent: number; /** Only the newest pieces were counted. */ wordsCapped?: boolean }) {
     const { now, tz } = opts;
     const { weekStart, weekEnd, lastWeekStart } = weekBounds(now, tz);
     const between = (d: Date | null, from: Date, to: Date) => !!d && +d >= +from && +d < +to;
-    const of = (s: string) => mine.filter((e) => e.status === s);
+    const of = (s: string) => mine.entries.filter((e) => e.status === s);
+    const count = (s: string) => mine.counts[s] ?? 0;
     const drafts = of("DRAFT");
     const review = of("IN_REVIEW");
     const approved = of("APPROVED");
     const scheduled = of("SCHEDULED");
     const published = of("PUBLISHED");
 
-    const firsts = mine.map((e) => e.firstPublishedAt).filter((d): d is Date => !!d);
-    const publishedThisWeek = firsts.filter((d) => between(d, weekStart, weekEnd)).length;
-    const publishedLastWeek = firsts.filter((d) => between(d, lastWeekStart, weekStart)).length;
-    const scheduledThisWeek = scheduled.filter((e) => between(e.scheduledAt, weekStart, weekEnd)).length;
+    const firsts = mine.firsts.map((f) => f.at);
+    const firstIn = (from: Date, to: Date) => mine.firsts.reduce((t, f) => (between(f.at, from, to) ? t + f.n : t), 0);
+    const publishedThisWeek = firstIn(weekStart, weekEnd);
+    const publishedLastWeek = firstIn(lastWeekStart, weekStart);
+    const { scheduledThisWeek } = mine;
     const week = Array.from({ length: 7 }, (_, i) => {
         const from = zonedDayStart(weekStart, tz, i);
         const to = zonedDayStart(weekStart, tz, i + 1);
@@ -84,10 +96,10 @@ export function buildMy(mine: LiteEntry[], opts: { now: Date; tz: string; typeNa
 
     const lite = (e: LiteEntry) => ({ id: e.id, title: e.title || "Untitled", type: opts.typeName(e.contentTypeId), state: e.status, due: e.scheduledAt ?? e.updatedAt });
     return {
-        drafts: drafts.length,
-        awaitingReview: review.length,
-        approved: approved.length,
-        scheduled: scheduled.length,
+        drafts: count("DRAFT"),
+        awaitingReview: count("IN_REVIEW"),
+        approved: count("APPROVED"),
+        scheduled: count("SCHEDULED"),
         publishedThisWeek,
         publishedLastWeek,
         aiGenerations: opts.aiGenerations,
@@ -103,8 +115,8 @@ export function buildMy(mine: LiteEntry[], opts: { now: Date; tz: string; typeNa
             .slice(0, 5)
             .map((e) => ({ id: e.id, title: e.title || "Untitled", type: opts.typeName(e.contentTypeId), publishedAt: e.publishedAt, liveUrl: null as string | null })),
         // All-time split of this person's entries (the card says so).
-        contentMix: { published: published.length, inReview: review.length, approved: approved.length, drafts: drafts.length, scheduled: scheduled.length },
-        insights: { wordsRecent: opts.wordsRecent },
+        contentMix: { published: count("PUBLISHED"), inReview: count("IN_REVIEW"), approved: count("APPROVED"), drafts: count("DRAFT"), scheduled: count("SCHEDULED") },
+        insights: { wordsRecent: opts.wordsRecent, wordsCapped: opts.wordsCapped ?? false },
         weekly: {
             done: publishedThisWeek + scheduledThisWeek,
             published: publishedThisWeek,

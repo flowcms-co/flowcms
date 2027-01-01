@@ -6,6 +6,8 @@ import { decryptSecret, encryptSecret } from "@flowcms/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
 import { assertPublicUrl, safeFetch } from "../common/ssrf";
+import { utc } from "../common/utc";
+import { TaskQueue } from "../common/task-queue";
 
 /** Events an outbound webhook can subscribe to. */
 export const WEBHOOK_EVENTS = [
@@ -37,6 +39,16 @@ const WH_QUEUE = "flowcms-webhooks";
 const MAX_ATTEMPTS = 5; // total tries before giving up
 const BASE_BACKOFF_MS = 5_000; // exponential: 5s, 10s, 20s, 40s ...
 const IN_PROCESS_CAP_MS = 5 * 60_000; // cap the no-Redis fallback backoff
+const IN_PROCESS_CONCURRENCY = 10;
+/** Without Redis: past this many waiting, bulk jobs pause, and an endpoint that
+ *  keeps failing is left alone for a while instead of holding up the rest. */
+const BACKLOG = 2_000;
+const FAILING_AFTER = 25; // failures in a row
+const FAILING_PAUSE_MS = 60_000;
+/** Deliveries are kept this long. Each holds the whole entry, so they add up. */
+const KEEP_DELIVERIES_DAYS = 30;
+const PRUNE_EVERY_MS = 3_600_000;
+const PRUNE_BATCH = 5_000;
 
 type DeliveryJob = { webhookId: string; event: string; payload: unknown };
 
@@ -45,6 +57,10 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
     private readonly logger = new Logger(WebhooksService.name);
     private queue: Queue<DeliveryJob> | null = null;
     private worker: Worker<DeliveryJob> | null = null;
+    private readonly outbox = new TaskQueue(IN_PROCESS_CONCURRENCY, BACKLOG);
+    /** Failures in a row per webhook, and when to try a failing one again. */
+    private readonly failing = new Map<string, { times: number; until: number }>();
+    private pruner: ReturnType<typeof setInterval> | null = null;
 
     constructor(
         private readonly prisma: PrismaService,
@@ -52,6 +68,8 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
     ) {}
 
     onModuleInit() {
+        this.pruner = setInterval(() => void this.prune(), PRUNE_EVERY_MS);
+        this.pruner.unref?.();
         // When Redis is present, deliveries run through BullMQ with native retries
         // + exponential backoff (durable, multi-instance) — the same pattern the
         // jobs runner uses. Without Redis, dispatch() retries in-process instead.
@@ -77,8 +95,28 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
     }
 
     async onModuleDestroy() {
+        if (this.pruner) clearInterval(this.pruner);
         await this.worker?.close().catch(() => undefined);
         await this.queue?.close().catch(() => undefined);
+    }
+
+    /** Drop deliveries past their time, a few at a time so nothing waits on it. */
+    async prune(): Promise<number> {
+        let gone = 0;
+        try {
+            if (!(await this.redis.tryAcquire("sched:webhook-prune", PRUNE_EVERY_MS / 2))) return 0;
+            const before = new Date(Date.now() - KEEP_DELIVERIES_DAYS * 86_400_000);
+            for (let n = PRUNE_BATCH; n === PRUNE_BATCH; gone += n)
+                n = await this.prisma.$executeRaw`DELETE FROM "WebhookDelivery" WHERE "id" IN (SELECT "id" FROM "WebhookDelivery" WHERE "createdAt" < ${utc(before)} LIMIT ${PRUNE_BATCH})`;
+        } catch (e) {
+            this.logger.warn(`Pruning webhook deliveries failed: ${e instanceof Error ? e.message : e}`);
+        }
+        return gone;
+    }
+
+    /** Wait until deliveries have caught up enough. Bulk jobs call this between entries. */
+    room(): Promise<void> {
+        return this.outbox.room();
     }
 
     private shape(w: Webhook & { _count?: { deliveries: number } }) {
@@ -188,10 +226,12 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
         } catch (err) {
             responseBody = (err as Error).message;
         }
-        await this.prisma.webhookDelivery.create({
-            data: { webhookId: webhook.id, event, payload: payload as object, statusCode, success, responseBody, attempt },
-        });
+        await this.record(webhook.id, event, payload, { statusCode, success, responseBody, attempt });
         return { success, statusCode };
+    }
+
+    private record(webhookId: string, event: string, payload: unknown, outcome: { statusCode: number | null; success: boolean; responseBody: string; attempt: number }) {
+        return this.prisma.webhookDelivery.create({ data: { webhookId, event, payload: payload as object, ...outcome }, select: { id: true } });
     }
 
     /** Fire an event to all enabled webhooks subscribed to it, with retries. */
@@ -220,17 +260,25 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
         }
     }
 
-    /** No-Redis fallback: retry a delivery in-process with exponential backoff.
-     *  Best-effort (scheduled retries are lost on restart, like in-process jobs). */
+    /** No-Redis fallback: a few deliveries at a time, retried in-process with exponential
+     *  backoff. Best-effort (what is waiting is lost on restart, like in-process jobs). */
     private deliverWithRetry(webhook: Webhook, event: string, payload: unknown, attempt: number) {
-        void this.deliver(webhook, event, payload, attempt)
-            .then((res) => {
-                if (!res.success && attempt < MAX_ATTEMPTS) {
-                    const delay = Math.min(BASE_BACKOFF_MS * 2 ** (attempt - 1), IN_PROCESS_CAP_MS);
-                    setTimeout(() => this.deliverWithRetry(webhook, event, payload, attempt + 1), delay).unref?.();
-                }
-            })
-            .catch(() => {});
+        this.outbox.push(async () => {
+            const bad = this.failing.get(webhook.id);
+            if (bad && bad.until > Date.now() && this.outbox.size >= BACKLOG / 2) {
+                // Every one of thousands would wait 10 seconds to fail: say so and move on.
+                await this.record(webhook.id, event, payload, { statusCode: null, success: false, responseBody: "Not sent: this endpoint kept failing. Resend it once the endpoint works.", attempt });
+                return;
+            }
+            const res = await this.deliver(webhook, event, payload, attempt);
+            if (res.success) return void this.failing.delete(webhook.id);
+            const times = (bad?.times ?? 0) + 1;
+            this.failing.set(webhook.id, { times, until: times >= FAILING_AFTER ? Date.now() + FAILING_PAUSE_MS : 0 });
+            if (attempt < MAX_ATTEMPTS) {
+                const delay = Math.min(BASE_BACKOFF_MS * 2 ** (attempt - 1), IN_PROCESS_CAP_MS);
+                setTimeout(() => this.deliverWithRetry(webhook, event, payload, attempt + 1), delay).unref?.();
+            }
+        });
     }
 
     /** Send a sample ping to verify an endpoint. */

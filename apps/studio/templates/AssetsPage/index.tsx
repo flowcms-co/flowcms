@@ -283,7 +283,7 @@ const AssetsPage = () => {
     const usageMessage = (pages: { title: string }[]) => {
         const names = pages.slice(0, 5).map((p) => `• ${p.title}`);
         if (pages.length > 5) names.push(`…and ${pages.length - 5} more`);
-        return `Used on ${pages.length} page${pages.length === 1 ? "" : "s"}:\n${names.join("\n")}\n\nDeleting will leave a broken image on ${pages.length === 1 ? "it" : "them"}. This can’t be undone.`;
+        return `Used on ${pages.length >= 1000 ? "1,000 or more pages" : `${pages.length} page${pages.length === 1 ? "" : "s"}`}:\n${names.join("\n")}\n\nDeleting will leave a broken image on ${pages.length === 1 ? "it" : "them"}. This can’t be undone.`;
     };
 
     // Reload after deleting either way: removing one copy can clear the other's duplicate flag.

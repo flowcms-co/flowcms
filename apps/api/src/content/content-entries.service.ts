@@ -214,12 +214,20 @@ export class ContentEntriesService {
         void this.cache.delByPrefix(`dash:${workspaceId}:`);
     }
 
+    /** Wait for outgoing webhooks to catch up, between the entries of a bulk job. */
+    async room(): Promise<void> {
+        await this.webhooks.room?.();
+    }
+
     /** Published entries whose delivered output changed without a save (an element template they link to
      *  was edited or removed): send each the same `content.updated` event a normal update sends. */
     async announceChanged(workspaceId: string, ids: string[]) {
         if (!ids.length) return;
-        const rows = await this.prisma.contentEntry.findMany({ where: { workspaceId, id: { in: ids }, status: "PUBLISHED" }, include: { contentType: { select: CT_SELECT } } });
-        for (const e of rows) this.fire(workspaceId, "content.updated", this.shape(e));
+        for (let i = 0; i < ids.length; i += 500) {
+            const rows = await this.prisma.contentEntry.findMany({ where: { workspaceId, id: { in: ids.slice(i, i + 500) }, status: "PUBLISHED" }, include: { contentType: { select: CT_SELECT } } });
+            for (const e of rows) this.fire(workspaceId, "content.updated", this.shape(e));
+            await this.webhooks.room?.();
+        }
     }
 
     /** How many full-body version snapshots to retain per entry. Each stores a
@@ -790,12 +798,18 @@ export class ContentEntriesService {
      *  items, an empty trailing paragraph, `&amp;` for `&`): nobody typed them, and
      *  publishing one would ship `nofollow` on the page's internal links. */
     async formattingOnlyDrafts(workspaceId: string) {
-        const rows = await this.prisma.contentEntry.findMany({
-            where: { workspaceId, status: "PUBLISHED", draftData: { not: Prisma.DbNull } },
-            select: { id: true, title: true, slug: true, data: true, draftData: true, contentType: { select: { name: true } } },
-            orderBy: { id: "asc" },
-        });
-        return rows.filter((r) => sameContent(r.data, r.draftData)).map((r) => ({ id: r.id, title: r.title || "Untitled", slug: r.slug, type: r.contentType.name }));
+        const found: { id: string; title: string; slug: string | null; type: string }[] = [];
+        for (let after = ""; ; ) {
+            const rows = await this.prisma.contentEntry.findMany({
+                where: { workspaceId, status: "PUBLISHED", draftData: { not: Prisma.DbNull }, id: { gt: after } },
+                select: { id: true, title: true, slug: true, data: true, draftData: true, contentType: { select: { name: true } } },
+                orderBy: { id: "asc" },
+                take: 200,
+            });
+            for (const r of rows) if (sameContent(r.data, r.draftData)) found.push({ id: r.id, title: r.title || "Untitled", slug: r.slug, type: r.contentType.name });
+            if (rows.length < 200) return found;
+            after = rows[rows.length - 1].id;
+        }
     }
 
     /** Discard those drafts. Each is re-checked first, so a draft someone has really
@@ -845,7 +859,7 @@ export class ContentEntriesService {
         if (opts.authorId) and.push(authorWhere(opts.authorId, mode));
         // Search runs in the database, over every entry, not over one page of results.
         const q = opts.q?.trim();
-        if (q) and.push({ OR: [{ slug: { contains: q, mode: "insensitive" } }, { data: { path: ["title"], string_contains: q, mode: "insensitive" } }] });
+        if (q) and.push({ OR: [{ slug: { contains: q, mode: "insensitive" } }, { title: { contains: q, mode: "insensitive" } }] });
         if (and.length) where.AND = and;
         // advanced_rbac (Pro): scope a role to its allowed content types.
         const allowed = this.rbac && role ? await this.rbac.allowedTypeIds(role) : null;
@@ -1015,11 +1029,15 @@ export class ContentEntriesService {
         if (!contentTypeId || !t) return null;
         const slug = slugify(t) || null;
         const [hit] = await db.$queryRaw<{ id: string }[]>`
-            SELECT "id" FROM "ContentEntry"
-            WHERE "workspaceId" = ${workspaceId} AND "contentTypeId" = ${contentTypeId} AND "locale" = ${locale}
-              AND (lower(btrim("title")) = lower(${t}) OR "slug" = ${slug})
-            ORDER BY (lower(btrim("title")) = lower(${t})) DESC, "createdAt" ASC
-            LIMIT 1`;
+            SELECT "id" FROM (
+                -- As the title index has it: by status, on the first 200 characters.
+                SELECT "id", "createdAt", 0 AS "rank" FROM "ContentEntry"
+                WHERE "workspaceId" = ${workspaceId} AND "contentTypeId" = ${contentTypeId} AND "locale" = ${locale} AND "status" = ANY(enum_range(NULL::"ContentStatus"))
+                  AND lower(left(btrim("title"), 200)) = lower(left(${t}, 200)) AND lower(btrim("title")) = lower(${t})
+                UNION ALL
+                SELECT "id", "createdAt", 1 FROM "ContentEntry"
+                WHERE "workspaceId" = ${workspaceId} AND "contentTypeId" = ${contentTypeId} AND "locale" = ${locale} AND "slug" = ${slug}
+            ) x ORDER BY "rank", "createdAt" LIMIT 1`;
         if (!hit) return null;
         return db.contentEntry.findUnique({ where: { id: hit.id }, include: { contentType: { select: CT_SELECT } } });
     }

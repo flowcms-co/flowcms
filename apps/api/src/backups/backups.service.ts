@@ -1,6 +1,5 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional } from "@nestjs/common";
+import { BadRequestException, ConflictException, HttpException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional } from "@nestjs/common";
 import { createHash } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import { Prisma } from "@flowcms/db";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
@@ -9,7 +8,8 @@ import { CacheService } from "../cache/cache.service";
 import { AuditService } from "../audit/audit.service";
 import { currentActor } from "../common/request-context";
 import { duringRollback } from "../prisma/rollback-guard";
-import { BATCH, NewerSnapshotError, SECTIONS, readSnapshot, writeSnapshot, type Row, type Section } from "./snapshot-stream";
+import { NewerSnapshotError, SECTIONS, readSnapshot, writeSnapshot, type Section } from "./snapshot-stream";
+import { dropNewer, emptyBin, freeApiIds, newerMedia, putBack, putLinks, readTable, stage } from "./snapshot-tables";
 import { presentStored } from "../common/actor";
 
 const DAY_MS = 86_400_000;
@@ -21,11 +21,17 @@ const KEEP_MIN = 1;
 /** How long files removed by a rollback stay in Deleted items. */
 const BIN_DAYS = 30;
 
+/** Snapshots taken before bulk deletes that are kept, so a day of clearing out
+ *  doesn't fill the disk with copies. */
+const KEEP_BULK_DELETE = 5;
+
 /** Reading or restoring a very large workspace takes minutes, far past
  *  Prisma's 5 second default for a transaction. */
-const TX = { timeout: 30 * 60_000, maxWait: 30_000 };
-/** Ids per delete or lookup; Postgres takes 32,767 values in one statement. */
-const ID_CHUNK = 10_000;
+const TX = { timeout: 3 * 60 * 60_000, maxWait: 30_000 };
+/** Files moved to Deleted items per statement. */
+const MEDIA_CHUNK = 500;
+/** How long a request waits for a snapshot or rollback before it is told to check back. */
+const WAIT_MS = 10_000;
 type Kind = "daily" | "manual" | "pre-bulk-delete" | "pre-rollback";
 const SAVED = { id: true, kind: true, note: true, counts: true, sizeBytes: true, createdBy: true, createdById: true, createdAt: true } as const;
 /** Everything a rollback rewrites. Held against writes, in every workspace, from
@@ -38,33 +44,16 @@ function chunks<T>(all: T[], size: number): T[][] {
     return Array.from({ length: Math.ceil(all.length / size) }, (_, i) => all.slice(i * size, (i + 1) * size));
 }
 
-/** Every row of a table, a batch at a time, in id order. The ids are read once
- *  and each batch is fetched by primary key: paging with "id after the last one"
- *  re-sorts the whole workspace per batch until Postgres has fresh statistics,
- *  as it hasn't just after a large import. */
-async function* batched(section: Section, list: () => PromiseLike<{ id: string }[]>, load: (page: { where: { id: { in: string[] } }; orderBy: { id: "asc" } }) => PromiseLike<unknown[]>) {
-    const ids = (await list()).map((r) => r.id);
-    if (!ids.length) yield { section, rows: [] };
-    for (const part of chunks(ids, BATCH)) yield { section, rows: await load({ where: { id: { in: part } }, orderBy: { id: "asc" } }) };
-}
+/** A bulk delete of at least this many items takes a snapshot first. In a large
+ *  workspace, where a snapshot takes minutes, it is one in a thousand entries:
+ *  anything smaller is put back from Deleted items. */
+const BULK_DELETE_SNAPSHOT_AT = 5;
+const BULK_DELETE_SHARE = 1_000;
 
-/** Create the rows that are gone and update only those that differ, so putting
- *  back a mostly unchanged workspace stays quick. */
-async function restoreRows(
-    rows: Row[],
-    current: (ids: string[]) => Promise<{ id: string }[]>,
-    create: (data: Row[]) => Promise<unknown>,
-    update: (id: string, data: Row) => Promise<unknown>,
-    toData: (r: Row) => Row,
-) {
-    const now = new Map((await current(rows.map((r) => r.id))).map((r) => [r.id, JSON.parse(JSON.stringify(r)) as unknown]));
-    const gone = rows.filter((r) => !now.has(r.id));
-    if (gone.length) await create(gone.map(toData));
-    for (const r of rows) if (now.has(r.id) && !isDeepStrictEqual(now.get(r.id), toData(r))) await update(r.id, toData(r));
-}
-
-/** A bulk delete of at least this many items takes a snapshot first. */
-export const BULK_DELETE_SNAPSHOT_AT = 5;
+/** The snapshot or rollback running now. */
+type Running = { kind: "snapshot" | "rollback"; startedAt: Date; /** Rows read so far. */ rows: number };
+/** How the last one ended. */
+type Ended = { kind: Running["kind"]; ok: boolean; message: string | null; at: Date; result: unknown };
 
 /**
  * The safety net under everything else: whole-workspace snapshots of the content
@@ -87,6 +76,8 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
     private queue: Promise<unknown> = Promise.resolve();
     /** Backups being restored right now, which must not be pruned meanwhile. */
     private readonly restoring = new Set<string>();
+    private readonly running = new Map<string, Running>();
+    private readonly ended = new Map<string, Ended>();
 
     constructor(
         private readonly prisma: PrismaService,
@@ -112,8 +103,17 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
             if (this.redis && !(await this.redis.tryAcquire("sched:backups", 55 * 60_000))) return 0;
             const since = new Date(Date.now() - DAY_MS);
             const workspaces = await this.prisma.workspace.findMany({ where: { backups: { none: { kind: "daily", createdAt: { gte: since } } } }, select: { id: true } });
-            for (const w of workspaces) await this.create(w.id, "daily");
-            return workspaces.length;
+            let taken = 0;
+            for (const w of workspaces) {
+                // One workspace that fails must not cost the others their backup.
+                try {
+                    await this.create(w.id, "daily");
+                    taken++;
+                } catch (e) {
+                    this.logger.warn(`daily backup of workspace ${w.id} failed: ${e instanceof Error ? e.message : e}`);
+                }
+            }
+            return taken;
         } catch (e) {
             this.logger.warn(`daily backups failed: ${e instanceof Error ? e.message : e}`);
             return 0;
@@ -127,7 +127,56 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
     }
 
     /**
-     * Build a snapshot inside `tx`: read the workspace a batch at a time and store
+     * Start a snapshot or rollback for someone waiting on a screen. A small workspace
+     * is done within seconds and they get the answer; otherwise they get `running`, it
+     * carries on, and `status` says how it went.
+     */
+    private async background<T>(workspaceId: string, kind: Running["kind"], work: () => Promise<T>): Promise<T | { running: true }> {
+        if (this.running.has(workspaceId)) throw new ConflictException("A snapshot or rollback is already running. Wait for it to finish.");
+        this.running.set(workspaceId, { kind, startedAt: new Date(), rows: 0 });
+        this.ended.delete(workspaceId);
+        let waited = false;
+        const done = work().then(
+            (result) => {
+                this.ended.set(workspaceId, { kind, ok: true, message: null, at: new Date(), result });
+                return result;
+            },
+            (e: Error) => {
+                this.ended.set(workspaceId, { kind, ok: false, message: e instanceof HttpException ? e.message : "Something went wrong. Nothing was changed.", at: new Date(), result: null });
+                if (waited) this.logger.error(`${kind} failed: ${e.message}`);
+                throw e;
+            },
+        );
+        const settled = done.finally(() => this.running.delete(workspaceId));
+        settled.catch(() => undefined);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const patience = new Promise<{ running: true }>((resolve) => {
+            timer = setTimeout(() => {
+                waited = true;
+                resolve({ running: true });
+            }, WAIT_MS);
+        });
+        return Promise.race([settled, patience]).finally(() => clearTimeout(timer));
+    }
+
+    /** Take a snapshot now, asked for on screen. */
+    start(workspaceId: string, note?: string) {
+        return this.background(workspaceId, "snapshot", () => this.create(workspaceId, "manual", note));
+    }
+
+    status(workspaceId: string) {
+        return { running: this.running.get(workspaceId) ?? null, last: this.ended.get(workspaceId) ?? null };
+    }
+
+    /** Take a snapshot if deleting this many items calls for one. Throws if it fails. */
+    async beforeBulkDelete(workspaceId: string, items: number, what: "entries" | "files") {
+        if (items < BULK_DELETE_SNAPSHOT_AT) return;
+        if (items < (await this.prisma.contentEntry.count({ where: { workspaceId } })) / BULK_DELETE_SHARE) return;
+        await this.create(workspaceId, "pre-bulk-delete", `before deleting ${items} ${what}`);
+    }
+
+    /**
+     * Build a snapshot inside `tx`: read the workspace a few MB at a time and store
      * the compressed file in pieces as it goes. The row and its pieces appear
      * together when the transaction commits, so a half-written one is never seen.
      * A daily snapshot of an unchanged workspace is dropped, returning the last.
@@ -138,18 +187,14 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
             data: { workspaceId, kind, note: note ?? null, counts: {}, sizeBytes: 0, data: new Uint8Array(), createdById: who.userId, createdBy: who.name ?? (kind === "daily" ? "Daily backup" : null) },
             select: { id: true },
         });
-        const ws = { workspaceId };
-        const inOrder = { select: { id: true }, orderBy: { id: "asc" } } as const;
+        const running = this.running.get(workspaceId);
+        if (running) running.rows = 0;
         async function* all() {
-            yield* batched("types", () => tx.contentType.findMany({ where: ws, ...inOrder }), (p) => tx.contentType.findMany(p));
-            // The title column is generated by the database from data; never copied.
-            yield* batched("entries", () => tx.contentEntry.findMany({ where: ws, ...inOrder }), (p) => tx.contentEntry.findMany({ ...p, omit: { title: true } }));
-            yield* batched("reviews", () => tx.contentReview.findMany({ where: { entry: ws }, ...inOrder }), (p) => tx.contentReview.findMany(p));
-            yield* batched("relations", () => tx.entryRelation.findMany({ where: ws, ...inOrder }), (p) => tx.entryRelation.findMany(p));
-            yield* batched("selectorMaps", () => tx.selectorMap.findMany({ where: ws, ...inOrder }), (p) => tx.selectorMap.findMany(p));
-            yield* batched("media", () => tx.media.findMany({ where: ws, ...inOrder }), (p) => tx.media.findMany(p));
-            yield* batched("folders", () => tx.mediaFolder.findMany({ where: ws, ...inOrder }), (p) => tx.mediaFolder.findMany(p));
-            yield* batched("elementTemplates", () => tx.elementTemplate.findMany({ where: ws, ...inOrder }), (p) => tx.elementTemplate.findMany(p));
+            for (const section of SECTIONS)
+                for await (const batch of readTable(tx, section, workspaceId)) {
+                    if (running) running.rows += batch.rows.length;
+                    yield batch;
+                }
         }
         const file = await writeSnapshot(all(), (seq, data) => tx.workspaceBackupPiece.create({ data: { backupId: id, seq, data }, select: { seq: true } }));
         // Nothing changed since the last snapshot: a daily one would be a copy.
@@ -182,8 +227,11 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
 
     /** Drop snapshots past 2 days, always keeping the newest one. */
     private async prune(workspaceId: string) {
-        const keep = await this.prisma.workspaceBackup.findMany({ where: { workspaceId }, orderBy: { createdAt: "desc" }, take: KEEP_MIN, select: { id: true } });
-        await this.prisma.workspaceBackup.deleteMany({ where: { workspaceId, createdAt: { lt: new Date(Date.now() - KEEP_DAYS * DAY_MS) }, id: { notIn: [...keep.map((k) => k.id), ...this.restoring] } } });
+        const all = await this.prisma.workspaceBackup.findMany({ where: { workspaceId }, orderBy: { createdAt: "desc" }, select: { id: true, kind: true, createdAt: true } });
+        const old = Date.now() - KEEP_DAYS * DAY_MS;
+        const extra = new Set(all.filter((b) => b.kind === "pre-bulk-delete").slice(KEEP_BULK_DELETE));
+        const drop = all.slice(KEEP_MIN).filter((b) => (+b.createdAt < old || extra.has(b)) && !this.restoring.has(b.id));
+        if (drop.length) await this.prisma.workspaceBackup.deleteMany({ where: { id: { in: drop.map((b) => b.id) } } });
     }
 
     async list(workspaceId: string) {
@@ -217,11 +265,10 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
     }
 
     /**
-     * Read the whole file through before anything is touched: the bytes must be
-     * the ones stored, and the rows as many as were counted. Returns what the
-     * rollback needs to know up front.
+     * Copy the whole file into temporary tables before anything is touched: the bytes
+     * must be the ones stored, and the rows as many as were counted.
      */
-    private async check(id: string, size: number, fileHash: string | null, counts: Prisma.JsonValue) {
+    private async load(tx: Prisma.TransactionClient, id: string, size: number, fileHash: string | null, counts: Prisma.JsonValue) {
         const bytes = createHash("sha256");
         let read = 0;
         async function* hashed(from: AsyncIterable<Buffer>) {
@@ -231,21 +278,12 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
                 yield part;
             }
         }
-        const ids = { types: new Set<string>(), entries: new Set<string>(), media: new Set<string>() };
-        const apiIds = new Map<string, unknown>();
-        const found = Object.fromEntries(SECTIONS.map((s) => [s, 0])) as Record<Section, number>;
-        const has = new Set<Section>();
-        for await (const { section, rows } of readSnapshot(hashed(this.pieces(id, size)))) {
-            has.add(section);
-            found[section] += rows.length;
-            if (section === "types") for (const r of rows) apiIds.set(r.id, r.apiId);
-            if (section === "types" || section === "entries" || section === "media") for (const r of rows) ids[section].add(r.id);
-        }
+        const { counts: found, has } = await stage(tx, readSnapshot(hashed(this.pieces(id, size, tx))));
         const counted = (counts ?? {}) as Partial<Record<Section, number>>;
         if (typeof counted.types !== "number" || typeof counted.entries !== "number") throw new Error("No row counts.");
-        if (SECTIONS.some((s) => counted[s] !== undefined && counted[s] !== found[s])) throw new Error("Row counts differ.");
+        if (SECTIONS.some((s) => counted[s] !== undefined && counted[s] !== (found[s] ?? 0))) throw new Error("Row counts differ.");
         if (read !== size || (fileHash && bytes.digest("hex") !== fileHash)) throw new Error("The stored file has changed.");
-        return { ids, apiIds, has };
+        return { found, has };
     }
 
     /**
@@ -267,48 +305,46 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
         }
     }
 
+    /** Roll back, asked for on screen. */
+    startRollback(workspaceId: string, id: string, confirm: string) {
+        return this.background(workspaceId, "rollback", () => this.rollback(workspaceId, id, confirm));
+    }
+
     private async restore(workspaceId: string, id: string) {
         const b = await this.prisma.workspaceBackup.findFirst({ where: { id, workspaceId }, select: { id: true, kind: true, sizeBytes: true, fileHash: true, counts: true, createdAt: true } });
         if (!b) throw new NotFoundException("Backup not found.");
-        let checked: Awaited<ReturnType<BackupsService["check"]>>;
-        try {
-            checked = await this.check(b.id, b.sizeBytes, b.fileHash, b.counts);
-        } catch (e) {
-            if (e instanceof NewerSnapshotError) throw new BadRequestException("This backup was made by a newer version.");
-            this.logger.warn(`backup ${b.id} can't be read: ${e instanceof Error ? e.message : e}`);
-            throw new BadRequestException("This backup can't be read.");
-        }
-        const { ids, apiIds, has } = checked;
         const who = currentActor();
-        const ws = { workspaceId };
-        const byId = (list: string[]) => ({ id: { in: list } });
-
-        const apply = () => this.prisma.$transaction(
+        const apply = (refuse: () => void) => this.prisma.$transaction(
             async (tx) => {
+                // This transaction alone: sorts and joins over the whole workspace.
+                await tx.$executeRawUnsafe(`SET LOCAL work_mem = '128MB'`);
+                let loaded: Awaited<ReturnType<BackupsService["load"]>>;
+                try {
+                    loaded = await this.load(tx, b.id, b.sizeBytes, b.fileHash, b.counts);
+                } catch (e) {
+                    if (e instanceof NewerSnapshotError) throw new BadRequestException("This backup was made by a newer version.");
+                    this.logger.warn(`backup ${b.id} can't be read: ${e instanceof Error ? e.message : e}`);
+                    throw new BadRequestException("This backup can't be read.");
+                }
+                const { found, has } = loaded;
+                refuse();
                 // Saves already under way are waited for, longer than a save would wait.
                 await tx.$executeRawUnsafe(`SET LOCAL lock_timeout = '60s'`);
                 await tx.$executeRawUnsafe(LOCK_CONTENT);
                 // The state being replaced, taken with writes already held off.
                 const undo = await this.build(tx, workspaceId, "pre-rollback", `before rolling back to ${b.createdAt.toISOString()}`);
 
-                // Reviews, links, mappings and folders are replaced outright.
-                await tx.contentReview.deleteMany({ where: { entry: ws } });
-                await tx.entryRelation.deleteMany({ where: ws });
-                await tx.selectorMap.deleteMany({ where: ws });
-                if (has.has("elementTemplates")) await tx.elementTemplate.deleteMany({ where: ws });
-                await tx.mediaFolder.deleteMany({ where: ws });
-
-                // Gone from the snapshot's world: types and entries made since (their
-                // versions go with them by cascade).
-                const newTypes = (await tx.contentType.findMany({ where: ws, select: { id: true } })).filter((r) => !ids.types.has(r.id));
-                for (const part of chunks(newTypes.map((r) => r.id), ID_CHUNK)) await tx.contentType.deleteMany({ where: byId(part) });
-                const newEntries = (await tx.contentEntry.findMany({ where: ws, select: { id: true } })).filter((r) => !ids.entries.has(r.id));
-                for (const part of chunks(newEntries.map((r) => r.id), ID_CHUNK)) await tx.contentEntry.deleteMany({ where: byId(part) });
+                // Gone from the snapshot's world: links, types and entries made since (an
+                // entry's versions go with it by cascade).
+                const replaced: Section[] = ["selectorMaps", "folders", ...(has.has("elementTemplates") ? (["elementTemplates"] as const) : [])];
+                for (const s of ["relations", "reviews", "types", "entries"] as const) await dropNewer(tx, s, workspaceId);
+                await tx.selectorMap.deleteMany({ where: { workspaceId } });
+                await tx.mediaFolder.deleteMany({ where: { workspaceId } });
+                if (has.has("elementTemplates")) await tx.elementTemplate.deleteMany({ where: { workspaceId } });
 
                 // Files uploaded since go to Deleted items (their bytes stay in storage).
-                const newMedia = (await tx.media.findMany({ where: ws, select: { id: true } })).filter((r) => !ids.media.has(r.id));
-                for (const part of chunks(newMedia.map((r) => r.id), BATCH)) {
-                    const newer = await tx.media.findMany({ where: byId(part) });
+                for (const part of chunks((await newerMedia(tx, workspaceId)).map((r) => r.id), MEDIA_CHUNK)) {
+                    const newer = await tx.media.findMany({ where: { id: { in: part } } });
                     await tx.deletedItem.createMany({
                         data: newer.map((m) => ({
                             workspaceId,
@@ -322,87 +358,33 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
                             purgeAt: new Date(Date.now() + BIN_DAYS * DAY_MS),
                         })),
                     });
-                    await tx.media.deleteMany({ where: byId(part) });
+                    await tx.media.deleteMany({ where: { id: { in: part } } });
                 }
 
-                const own = (r: Row): Row => ({ ...r, workspaceId });
-                // Content types that swapped API ids would collide one at a time.
-                for (const t of await tx.contentType.findMany({ where: ws, select: { id: true, apiId: true } })) {
-                    if (apiIds.has(t.id) && apiIds.get(t.id) !== t.apiId) await tx.contentType.update({ where: { id: t.id }, data: { apiId: `__restore_${t.id}` } });
-                }
-
-                for await (const batch of readSnapshot(this.pieces(b.id, b.sizeBytes, tx))) {
-                    const { section } = batch;
-                    let { rows } = batch;
-                    // Rows pointing at something that no longer exists are left out.
-                    if (section === "reviews") {
-                        const reviewers = await tx.user.findMany({ where: { id: { in: rows.map((r) => r.reviewerId as string) } }, select: { id: true } });
-                        const here = new Set(reviewers.map((u) => u.id));
-                        rows = rows.filter((r) => here.has(r.reviewerId as string) && ids.entries.has(r.entryId as string));
-                    } else if (section === "relations") rows = rows.filter((r) => ids.entries.has(r.fromId as string) && ids.entries.has(r.toId as string));
-                    if (!rows.length) continue;
-                    // The rows were written by this service from these same tables.
-                    const many = { data: rows as never, skipDuplicates: true };
-                    if (section === "types")
-                        await restoreRows(
-                            rows,
-                            (list) => tx.contentType.findMany({ where: byId(list) }),
-                            (data) => tx.contentType.createMany({ data: data as never }),
-                            (rowId, data) => tx.contentType.update({ where: { id: rowId }, data: data as never }),
-                            own,
-                        );
-                    else if (section === "entries")
-                        await restoreRows(
-                            rows,
-                            (list) => tx.contentEntry.findMany({ where: byId(list), omit: { title: true } }),
-                            (data) => tx.contentEntry.createMany({ data: data.map((e) => ({ ...e, draftData: e.draftData ?? Prisma.DbNull })) as never }),
-                            (rowId, e) => tx.contentEntry.update({ where: { id: rowId }, data: { ...e, draftData: e.draftData ?? Prisma.DbNull } as never }),
-                            own,
-                        );
-                    else if (section === "media")
-                        await restoreRows(
-                            rows,
-                            (list) => tx.media.findMany({ where: byId(list) }),
-                            (data) => tx.media.createMany({ data: data as never }),
-                            (rowId, data) => tx.media.update({ where: { id: rowId }, data: data as never }),
-                            own,
-                        );
-                    else if (section === "reviews") await tx.contentReview.createMany(many);
-                    else if (section === "relations") await tx.entryRelation.createMany(many);
-                    else if (section === "selectorMaps") await tx.selectorMap.createMany(many);
-                    else if (section === "folders") await tx.mediaFolder.createMany(many);
-                    else if (section === "elementTemplates") await tx.elementTemplate.createMany(many);
-                }
-
-                // Entries that come back from Deleted items bring their version history.
-                const binned = await tx.deletedItem.findMany({ where: { ...ws, kind: "entry" }, select: { id: true, itemId: true } });
-                for (const part of chunks(binned.filter((d) => ids.entries.has(d.itemId)).map((d) => d.id), 100)) {
-                    for (const d of await tx.deletedItem.findMany({ where: byId(part) })) {
-                        const versions = ((d.payload as { versions?: Prisma.ContentVersionCreateManyInput[] }).versions ?? []).filter((v) => !!v);
-                        if (versions.length) await tx.contentVersion.createMany({ data: versions, skipDuplicates: true });
-                    }
-                    await tx.deletedItem.deleteMany({ where: byId(part) });
-                }
-                const binnedMedia = await tx.deletedItem.findMany({ where: { ...ws, kind: "media" }, select: { id: true, itemId: true } });
-                for (const part of chunks(binnedMedia.filter((d) => ids.media.has(d.itemId)).map((d) => d.id), ID_CHUNK)) await tx.deletedItem.deleteMany({ where: byId(part) });
-                return undo;
+                await freeApiIds(tx, workspaceId);
+                for (const s of ["types", "entries", "media", ...replaced] as Section[]) await putBack(tx, s, workspaceId);
+                // Links to something that no longer exists are left out.
+                const entry = (column: string) => `EXISTS (SELECT 1 FROM "ContentEntry" e WHERE e."id" = r."${column}" AND e."workspaceId" = $1)`;
+                await putLinks(tx, "reviews", workspaceId, `${entry("entryId")} AND EXISTS (SELECT 1 FROM "User" u WHERE u."id" = r."reviewerId")`);
+                await putLinks(tx, "relations", workspaceId, `${entry("fromId")} AND ${entry("toId")}`);
+                await emptyBin(tx, workspaceId);
+                return { undo, counts: { types: found.types ?? 0, entries: found.entries ?? 0, media: found.media ?? 0 } };
             },
             TX,
         );
-        const made = await duringRollback(async () => {
+        const made = await duringRollback(async (refuse) => {
             try {
-                return await apply();
+                return await apply(refuse);
             } catch (e) {
                 // Postgres ends one side of a deadlock; nothing was changed, so go again.
                 const { code, message } = e as { code?: string; message?: string };
                 if (code !== "P2034" && !/40P01|deadlock detected/i.test(message ?? "")) throw e;
                 this.logger.warn(`rollback hit a deadlock, trying once more`);
-                return apply();
+                return apply(refuse);
             }
         });
-        const undo = await this.saved(workspaceId, made);
-
-        const counts = { types: ids.types.size, entries: ids.entries.size, media: ids.media.size };
+        const undo = await this.saved(workspaceId, made.undo);
+        const { counts } = made;
         await this.audit?.log({ workspaceId, action: "workspace.restore", resource: "WorkspaceBackup", resourceId: b.id, title: `rollback to ${b.createdAt.toISOString()}`, metadata: { backupTakenAt: b.createdAt, kind: b.kind, counts, undoBackupId: undo.id } });
         void this.webhooks?.dispatch(workspaceId, "workspace.restored", { backupId: b.id, takenAt: b.createdAt, counts });
         void this.cache?.delByPrefix(`dash:${workspaceId}:`);

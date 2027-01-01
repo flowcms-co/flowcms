@@ -8,7 +8,9 @@ import { AiService } from "../ai/ai.service";
 import { AuditService } from "../audit/audit.service";
 import { WebhooksService } from "../webhooks/webhooks.service";
 import { RedisService } from "../redis/redis.service";
-import { BackupsService, BULK_DELETE_SNAPSHOT_AT } from "../backups/backups.service";
+import { eachLimit } from "../common/task-queue";
+import { BackupsService } from "../backups/backups.service";
+import { namesFile } from "../common/entry-uses";
 import { assertWritable, rollbackRunning } from "../prisma/rollback-guard";
 import { currentActor } from "../common/request-context";
 import { presentStored } from "../common/actor";
@@ -122,6 +124,9 @@ const imageGate = new Semaphore(Math.max(1, Number(process.env.MEDIA_PROCESS_CON
 // can't starve interactive uploads of the imageGate. Bounds total concurrent
 // decodes to imageGate + altGate.
 const altGate = new Semaphore(Math.max(1, Number(process.env.MEDIA_ALT_CONCURRENCY) || 1));
+
+/** Entries named per asset, at most, when saying where it is used. */
+const USAGE_MAX = 1_000;
 
 @Injectable()
 export class AssetsService implements OnModuleInit, OnModuleDestroy {
@@ -536,15 +541,14 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
         const oldKey = this.keyOf(existing);
         const affected = await this.usageOf(workspaceId, existing);
         const holds = `%${oldKey}%`;
+        const using = Prisma.sql`e."workspaceId" = ${workspaceId} ${namesFile([oldKey])} AND (e."data"::text LIKE ${holds} OR COALESCE(e."draftData"::text, '') LIKE ${holds})`;
         // Keys are random UUIDs, so a text replace of the key touches nothing else.
         // Gated like a save: it holds a pool connection while it waits for those locks.
         const [, m] = await lockedWrites.run(() => this.prisma.$transaction([
             // The same per-entry locks a save takes, so none writes the old file back from an earlier read.
             this.prisma.$executeRaw`
                 SELECT pg_advisory_xact_lock(hashtext('entry:' || s."id")) FROM (
-                    SELECT "id" FROM "ContentEntry"
-                    WHERE "workspaceId" = ${workspaceId} AND ("data"::text LIKE ${holds} OR COALESCE("draftData"::text, '') LIKE ${holds})
-                    ORDER BY "id") AS s`,
+                    SELECT e."id" FROM "ContentEntry" e WHERE ${using} ORDER BY e."id") AS s`,
             this.prisma.media.update({
                 where: { id },
                 data: {
@@ -559,12 +563,12 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
                 },
             }),
             this.prisma.$executeRaw`
-                UPDATE "ContentEntry" SET
+                UPDATE "ContentEntry" e SET
                     "data" = replace("data"::text, ${oldKey}, ${stored})::jsonb,
                     "draftData" = CASE WHEN "draftData" IS NULL THEN NULL ELSE replace("draftData"::text, ${oldKey}, ${stored})::jsonb END,
                     -- The page changed: a save that read it before this gets a 409.
                     "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
-                WHERE "workspaceId" = ${workspaceId} AND ("data"::text LIKE ${holds} OR COALESCE("draftData"::text, '') LIKE ${holds})`,
+                WHERE ${using}`,
         ]));
         const shaped = this.shape(m, (await this.duplicateIds(workspaceId)).has(m.id));
         await this.log(workspaceId, "media.replace", m, {
@@ -674,24 +678,21 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
      * Which content entries reference each asset, so the studio can warn before a
      * delete breaks a page. Entries store media as URL strings (fields and body
      * HTML, relative "/media/<key>" or an absolute CDN URL), so this matches the
-     * unique object key after a "/" in the live and draft JSON.
-     * ponytail: text scan of the workspace's entries per call; fine at CMS scale,
-     * a media↔entry link table would be the upgrade if it ever gets slow.
+     * unique object key after a "/" in the live and draft JSON. Names at most
+     * USAGE_MAX entries per asset: a logo can be on every page of a large site.
      */
     async usage(workspaceId: string, ids: string[]) {
         const rows = await this.prisma.media.findMany({ where: { workspaceId, id: { in: ids.slice(0, 500) } }, select: { id: true, url: true } });
         const out: Record<string, { id: string; title: string }[]> = {};
         if (!rows.length) return out;
-        const keys = rows.map((m) => ({ id: m.id, pattern: `%/${basename(m.url).replace(/[\\%_]/g, "\\$&")}%` }));
-        const hits = await this.prisma.$queryRaw<{ pattern: string; id: string; title: string | null }[]>`
-            SELECT k.pattern, e.id, e.data->>'title' AS title
-            FROM unnest(${keys.map((k) => k.pattern)}::text[]) AS k(pattern)
-            JOIN "ContentEntry" e ON e."workspaceId" = ${workspaceId}
-             AND (e.data::text LIKE k.pattern OR COALESCE(e."draftData"::text, '') LIKE k.pattern)`;
-        for (const k of keys) {
-            const used = hits.filter((h) => h.pattern === k.pattern).map((h) => ({ id: h.id, title: h.title || "Untitled" }));
-            if (used.length) out[k.id] = used;
-        }
+        await eachLimit(rows, 4, async (m) => {
+            const key = basename(m.url);
+            const pattern = `%/${key.replace(/[\\%_]/g, "\\$&")}%`;
+            const used = await this.prisma.$queryRaw<{ id: string; title: string | null }[]>`
+                SELECT e.id, e.title FROM "ContentEntry" e WHERE e."workspaceId" = ${workspaceId} ${namesFile([key])}
+                  AND (e.data::text LIKE ${pattern} OR COALESCE(e."draftData"::text, '') LIKE ${pattern}) LIMIT ${USAGE_MAX}`;
+            if (used.length) out[m.id] = used.map((h) => ({ id: h.id, title: h.title || "Untitled" }));
+        });
         return out;
     }
 
@@ -703,8 +704,8 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
         const rows = await this.prisma.$queryRaw<{ id: string; slug: string | null; title: string | null; status: string; data: unknown; draftData: unknown; type: string; typeName: string }[]>`
             SELECT e.id, e.slug, e.data->>'title' AS title, e.status::text AS status, e.data, e."draftData", t."apiId" AS type, t.name AS "typeName"
             FROM "ContentEntry" e JOIN "ContentType" t ON t.id = e."contentTypeId"
-            WHERE e."workspaceId" = ${workspaceId}
-              AND (e.data::text LIKE ${pattern} OR COALESCE(e."draftData"::text, '') LIKE ${pattern})`;
+            WHERE e."workspaceId" = ${workspaceId} ${namesFile([key])}
+              AND (e.data::text LIKE ${pattern} OR COALESCE(e."draftData"::text, '') LIKE ${pattern}) LIMIT ${USAGE_MAX}`;
         return rows.map((r) => ({
             id: r.id,
             type: r.type,
@@ -746,10 +747,10 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
         if (f.tag) and.push({ tags: { has: f.tag.trim().toLowerCase() } });
         if (f.missingAlt) and.push({ mimeType: { startsWith: "image/" } }, { OR: [{ alt: null }, { alt: "" }] });
         if (f.unused) {
-            // ponytail: one text scan of the workspace's entries; a link table if it gets slow.
             const used = await this.prisma.$queryRaw<{ id: string }[]>`
                 SELECT m.id FROM "Media" m WHERE m."workspaceId" = ${workspaceId} AND EXISTS (
                     SELECT 1 FROM "ContentEntry" e WHERE e."workspaceId" = m."workspaceId"
+                      AND flowcms_entry_uses(e.data, e."draftData") @> ARRAY[regexp_replace(m.url, '^.*/', '')]
                       AND (e.data::text LIKE '%/' || regexp_replace(m.url, '^.*/', '') || '%'
                            OR COALESCE(e."draftData"::text, '') LIKE '%/' || regexp_replace(m.url, '^.*/', '') || '%'))`;
             and.push({ id: { notIn: used.map((u) => u.id) } });
@@ -824,11 +825,9 @@ export class AssetsService implements OnModuleInit, OnModuleDestroy {
         assertWritable();
         const rows = await this.prisma.media.findMany({ where: { workspaceId, id: { in: ids.slice(0, 500) } } });
         // A big delete takes a workspace snapshot first (master rollback point).
-        if (rows.length >= BULK_DELETE_SNAPSHOT_AT) {
-            await this.backups?.create(workspaceId, "pre-bulk-delete", `before deleting ${rows.length} files`).catch(() => {
-                throw new InternalServerErrorException("The safety backup failed, so nothing was deleted.");
-            });
-        }
+        await this.backups?.beforeBulkDelete(workspaceId, rows.length, "files").catch(() => {
+            throw new InternalServerErrorException("The safety backup failed, so nothing was deleted.");
+        });
         for (const m of rows) await this.trash(workspaceId, m, await this.usageOf(workspaceId, m));
         return { ok: true, deleted: rows.length };
     }

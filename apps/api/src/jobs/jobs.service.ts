@@ -14,6 +14,7 @@ export interface JobRow {
     type: string;
     label: string;
     payload: unknown;
+    total: number;
 }
 
 /** Helpers a handler uses to report progress as it processes items. */
@@ -44,6 +45,15 @@ export const isFastJob = (type: string, total = 0) => type.startsWith("content."
 const STALE_JOB_MS = 3 * 3600 * 1000;
 /** A running job touches its row this often, so a long quiet stretch (a pause, a wait) is not mistaken for death. */
 const HEARTBEAT_MS = 5 * 60 * 1000;
+/** Progress is saved and shown at most this often: a job over a million entries
+ *  would otherwise spend its time writing its own row. */
+const PROGRESS_MS = 400;
+
+/** A job without its input, which can hold thousands of ids and no screen shows. */
+function shown<T extends { payload?: unknown }>({ payload: _payload, ...job }: T) {
+    void _payload;
+    return job;
+}
 
 /**
  * Runs bulk/heavy work in the background so the app is never locked. The DB `Job`
@@ -156,7 +166,7 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
             (fast ? this.fastPending : this.pending).push(job.id);
             this.pump();
         }
-        return job;
+        return shown(job);
     }
 
     /** Finish a job row that never finished by itself (only while it is still active). */
@@ -206,20 +216,30 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
             return;
         }
         await this.prisma.job.update({ where: { id: jobId }, data: { status: "RUNNING" } });
-        this.emit(job.workspaceId, job.userId, "job:update", { ...job, status: "RUNNING" });
+        this.emit(job.workspaceId, job.userId, "job:update", { ...shown(job), status: "RUNNING" });
 
-        const row: JobRow = { id: job.id, workspaceId: job.workspaceId, userId: job.userId, type: job.type, label: job.label, payload: job.payload };
+        const row: JobRow = { id: job.id, workspaceId: job.workspaceId, userId: job.userId, type: job.type, label: job.label, payload: job.payload, total: job.total };
         let total = job.total;
+        let latest: { completed: number; failed: number; note?: string } | null = null;
+        let savedAt = 0;
+        const save = async () => {
+            if (!latest) return;
+            const { completed, failed, note } = latest;
+            latest = null;
+            savedAt = Date.now();
+            const progress = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
+            await this.prisma.job.update({ where: { id: jobId }, data: { completed, failed, progress }, select: { id: true } });
+            this.emit(job.workspaceId, job.userId, "job:update", { id: jobId, completed, failed, progress, note, total });
+        };
         const helpers: JobHelpers = {
             setTotal: async (n) => {
                 total = n;
-                await this.prisma.job.update({ where: { id: jobId }, data: { total: n } });
+                await this.prisma.job.update({ where: { id: jobId }, data: { total: n }, select: { id: true } });
                 this.emit(job.workspaceId, job.userId, "job:update", { id: jobId, total: n });
             },
             progress: async (completed, failed = 0, note) => {
-                const progress = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
-                await this.prisma.job.update({ where: { id: jobId }, data: { completed, failed, progress } });
-                this.emit(job.workspaceId, job.userId, "job:update", { id: jobId, completed, failed, progress, note, total });
+                latest = { completed, failed, note };
+                if (Date.now() - savedAt >= PROGRESS_MS) await save();
             },
         };
 
@@ -227,7 +247,8 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
         const beat = setInterval(() => void this.prisma.job.updateMany({ where: { id: jobId, status: "RUNNING" }, data: { status: "RUNNING" } }).catch(() => undefined), HEARTBEAT_MS);
         try {
             const out = (await handler(row, helpers)) ?? {};
-            const fresh = await this.prisma.job.findUnique({ where: { id: jobId } });
+            await save();
+            const fresh = await this.prisma.job.findUnique({ where: { id: jobId }, select: { completed: true, failed: true } });
             const failed = fresh?.failed ?? 0;
             const status = failed > 0 && (fresh?.completed ?? 0) > 0 ? "PARTIAL" : failed > 0 && (fresh?.completed ?? 0) === 0 ? "FAILED" : "SUCCEEDED";
             await this.finish(jobId, job.workspaceId, job.userId, out.summary ?? job.label, status, { result: out.result });
@@ -236,6 +257,7 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
             await this.finish(jobId, job.workspaceId, job.userId, job.label, "FAILED", { error: e instanceof Error ? e.message.slice(0, 300) : "Job failed" });
         } finally {
             clearInterval(beat);
+            await save().catch(() => undefined);
         }
     }
 
@@ -253,7 +275,7 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
                 finishedAt: new Date(),
             },
         });
-        this.emit(workspaceId, userId, "job:done", job);
+        this.emit(workspaceId, userId, "job:done", shown(job));
         // Bell history (the durable half of the toast). When the handler reported
         // per-item failures, list WHICH items failed and WHY so the history is
         // actionable (the NotificationsPage renders this multi-line).
@@ -289,10 +311,11 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
             where: { workspaceId, userId },
             orderBy: { createdAt: "desc" },
             take: 20,
+            omit: { payload: true },
         });
     }
 
     async get(workspaceId: string, id: string) {
-        return this.prisma.job.findFirst({ where: { id, workspaceId } });
+        return this.prisma.job.findFirst({ where: { id, workspaceId }, omit: { payload: true } });
     }
 }

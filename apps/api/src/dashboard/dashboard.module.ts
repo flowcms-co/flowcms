@@ -1,10 +1,11 @@
 import { Module } from "@nestjs/common";
 import { DashboardController } from "./dashboard.controller";
 import { DashboardService } from "./dashboard.service";
+import { ContentModule } from "../content/content.module";
 import { SeoModule } from "../seo/seo.module";
 
 @Module({
-    imports: [SeoModule],
+    imports: [ContentModule, SeoModule],
     controllers: [DashboardController],
     providers: [DashboardService],
 })

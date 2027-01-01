@@ -61,6 +61,6 @@ import { BackupsModule } from "../backups/backups.module";
         AgentTokenGuard,
         ContentJobHandlers,
     ],
-    exports: [ContentTypesService, ContentEntriesService],
+    exports: [ContentTypesService, ContentEntriesService, ContentListService],
 })
 export class ContentModule {}

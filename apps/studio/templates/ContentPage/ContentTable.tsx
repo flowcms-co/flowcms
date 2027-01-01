@@ -161,6 +161,14 @@ const ContentTable = ({ lockedTypeId }: { lockedTypeId?: string } = {}) => {
     const [page, setPage] = useState(() => Math.max(1, Math.floor(Number(param("page"))) || 1));
     const [skelVisible, setSkelVisible] = useState(false);
     const [selected, setSelected] = useState<Set<string>>(new Set());
+    // "Select all" over more entries than can be listed by id: the filters themselves
+    // are the selection, and the server works through whatever matches them.
+    const [everything, setEverything] = useState<EntryPageQuery | null>(null);
+    const clearSelection = () => {
+        setSelected(new Set());
+        setEverything(null);
+    };
+    const [totalIsMinimum, setTotalIsMinimum] = useState(false);
     const [historyId, setHistoryId] = useState<string | null>(null);
     const [translate, setTranslate] = useState<EntryRow | null>(null);
     const [bulkBusy, setBulkBusy] = useState(false);
@@ -238,6 +246,7 @@ const ContentTable = ({ lockedTypeId }: { lockedTypeId?: string } = {}) => {
             if (seq !== loadSeq.current) return; // a newer request is on its way
             setRows(res.items.map(mapEntry));
             setTotal(res.total);
+            setTotalIsMinimum(!!res.totalIsMinimum);
             setStats(res.stats ?? {});
             setAuthorOptions([...(res.authors ?? [])].sort((a, b) => (a.id === "none" ? 1 : b.id === "none" ? -1 : a.name.localeCompare(b.name))));
             // The last page emptied (rows deleted or moved): step back to the new last page.
@@ -254,6 +263,12 @@ const ContentTable = ({ lockedTypeId }: { lockedTypeId?: string } = {}) => {
         // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on change; state is set after the request resolves
         void load();
     }, [load]);
+
+    // "Everything" means everything in the view it was picked in.
+    useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setEverything(null);
+    }, [matching]);
 
     useEffect(() => {
         api<{ id: string; name: string; pageType?: string }[]>("/content-types")
@@ -288,17 +303,17 @@ const ContentTable = ({ lockedTypeId }: { lockedTypeId?: string } = {}) => {
     };
     const bulkAction = async (action: BulkAction) => {
         const ids = [...selected];
-        if (!ids.length) return;
+        if (!ids.length && !everything) return;
         // Every bulk action runs as a background job, so the app stays usable however
         // many items are selected. Scheduling asks for a date/time first.
         if (action === "schedule") {
             setScheduleIds(ids);
             return;
         }
-        if (action === "delete" && !(await confirm({ title: `Delete ${ids.length} item${ids.length === 1 ? "" : "s"}?`, message: "This can't be undone.", confirmLabel: "Delete", tone: "danger" }))) return;
+        if (action === "delete" && !(await confirm({ title: `Delete ${everything ? `all ${totalLabel} items` : `${ids.length} item${ids.length === 1 ? "" : "s"}`}?`, message: "This can't be undone.", confirmLabel: "Delete", tone: "danger" }))) return;
         setBulkBusy(true);
         try {
-            if (action === "duplicate" && duplicatesDirectly(ids.length)) {
+            if (action === "duplicate" && !everything && duplicatesDirectly(ids.length)) {
                 // A few items: copy straight away and show the new rows at once, no queue.
                 setSelected(new Set());
                 const { done, failed } = await duplicateMany(ids, (id) => api<ApiEntry>(`/entries/${id}/duplicate`, { method: "POST" }), (e) => {
@@ -309,8 +324,8 @@ const ContentTable = ({ lockedTypeId }: { lockedTypeId?: string } = {}) => {
                 if (failed.length) await notice({ title: `Duplicated ${done} of ${ids.length}`, message: `${failed.length} could not be copied: ${failed[0].reason}` });
                 return;
             }
-            await enqueue(`/entries/bulk/${action}`, { ids });
-            setSelected(new Set());
+            await enqueue(`/entries/bulk/${action}`, everything ? { query: everything } : { ids });
+            clearSelection();
             setTimeout(() => void load(), 1500);
         } finally {
             setBulkBusy(false);
@@ -319,15 +334,16 @@ const ContentTable = ({ lockedTypeId }: { lockedTypeId?: string } = {}) => {
     /** Apply the chosen publish time to every queued id (a row or the bulk set). */
     const doSchedule = async (iso: string) => {
         const ids = scheduleIds ?? [];
+        const all = !ids.length ? everything : null; // opened from the bar with everything selected
         setScheduleIds(null);
-        if (!ids.length) return;
+        if (!ids.length && !all) return;
         setBulkBusy(true);
         try {
             // More than one item: a background job, like every other bulk action. A
             // single row is scheduled directly, so a problem shows up straight away.
-            if (ids.length > 1) {
-                await enqueue("/entries/bulk/schedule", { ids, scheduledAt: iso });
-                setSelected(new Set());
+            if (all || ids.length > 1) {
+                await enqueue("/entries/bulk/schedule", { ...(all ? { query: all } : { ids }), scheduledAt: iso });
+                clearSelection();
                 setTimeout(() => void load(), 1500);
                 return;
             }
@@ -368,14 +384,17 @@ const ContentTable = ({ lockedTypeId }: { lockedTypeId?: string } = {}) => {
 
     // "Select all" means every entry the list is showing, on every page. The page's
     // own rows can be picked separately with "Select this page".
-    const pageSelected = rows.length > 0 && rows.every((r) => selected.has(r.id));
-    const allSelected = pageSelected && selected.size >= total;
-    const someSelected = selected.size > 0;
+    const totalLabel = `${total.toLocaleString()}${totalIsMinimum ? "+" : ""}`;
+    const pageSelected = !!everything || (rows.length > 0 && rows.every((r) => selected.has(r.id)));
+    const allSelected = !!everything || (pageSelected && selected.size >= total);
+    const someSelected = !!everything || selected.size > 0;
     const [selecting, setSelecting] = useState(false);
     const selectAllMatching = async () => {
         setSelecting(true);
         try {
-            setSelected(new Set(await fetchEntryIds(matching)));
+            const { ids, more } = await fetchEntryIds(matching);
+            setSelected(new Set(more ? [] : ids));
+            setEverything(more ? matching : null);
         } catch {
             void notice({ title: "Could not select everything", message: "Please try again.", tone: "danger" });
         } finally {
@@ -383,14 +402,18 @@ const ContentTable = ({ lockedTypeId }: { lockedTypeId?: string } = {}) => {
         }
     };
     const selectPage = () => setSelected((prev) => new Set([...prev, ...rows.map((r) => r.id)]));
-    const toggleAll = (checked: boolean) => (checked ? void selectAllMatching() : setSelected(new Set()));
-    const toggleOne = (id: string, checked: boolean) =>
+    const toggleAll = (checked: boolean) => (checked ? void selectAllMatching() : clearSelection());
+    const toggleOne = (id: string, checked: boolean) => {
+        // Unticking one of "everything" leaves the rest of this page ticked.
+        const from = everything ? new Set(rows.map((r) => r.id)) : null;
+        setEverything(null);
         setSelected((prev) => {
-            const next = new Set(prev);
+            const next = new Set(from ?? prev);
             if (checked) next.add(id);
             else next.delete(id);
             return next;
         });
+    };
     const setSortKey = (key: SortKey) => {
         setPage(1);
         setSort((prev) => (prev.key === key ? { key, dir: prev.dir === "asc" ? "desc" : "asc" } : { key, dir: "desc" }));
@@ -492,18 +515,18 @@ const ContentTable = ({ lockedTypeId }: { lockedTypeId?: string } = {}) => {
             {!loading && total > 0 && (
                 <div className="-mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-caption-1">
                     <span className="text-grey">
-                        {selected.size > 0 ? `${selected.size.toLocaleString()} of ${total.toLocaleString()} selected` : "Select"}
+                        {everything ? `All ${totalLabel} selected` : selected.size > 0 ? `${selected.size.toLocaleString()} of ${totalLabel} selected` : "Select"}
                     </span>
                     <button type="button" onClick={() => void selectAllMatching()} disabled={selecting || allSelected} className="font-semibold text-primary transition-opacity hover:opacity-70 disabled:opacity-40 dark:text-lilac">
-                        {selecting ? "Selecting…" : `All ${total.toLocaleString()}`}
+                        {selecting ? "Selecting…" : `All ${totalLabel}`}
                     </button>
                     {total > rows.length && (
                         <button type="button" onClick={selectPage} disabled={pageSelected} className="font-semibold text-primary transition-opacity hover:opacity-70 disabled:opacity-40 dark:text-lilac">
                             This page ({rows.length})
                         </button>
                     )}
-                    {selected.size > 0 && (
-                        <button type="button" onClick={() => setSelected(new Set())} className="font-semibold text-grey transition-colors hover:text-black dark:hover:text-white">
+                    {someSelected && (
+                        <button type="button" onClick={clearSelection} className="font-semibold text-grey transition-colors hover:text-black dark:hover:text-white">
                             Clear
                         </button>
                     )}
@@ -514,7 +537,7 @@ const ContentTable = ({ lockedTypeId }: { lockedTypeId?: string } = {}) => {
             <Card className="!p-0 overflow-hidden">
                 {/* Header */}
                 <div className="hidden md:grid grid-cols-[auto_2.2fr_1fr_1.1fr_0.7fr_1fr_1fr_2rem] items-center gap-4 px-5 py-3 border-b border-grey-light text-caption-2 text-grey dark:border-grey-light/10">
-                    <Checkbox checked={allSelected} indeterminate={!allSelected && someSelected} onChange={toggleAll} aria-label={`Select all ${total.toLocaleString()}`} />
+                    <Checkbox checked={allSelected} indeterminate={!allSelected && someSelected} onChange={toggleAll} aria-label={`Select all ${totalLabel}`} />
                     <SortHeader label="Title" active={sort.key === "title"} dir={sort.dir} onClick={() => setSortKey("title")} />
                     <span>Status</span>
                     <span>Author</span>
@@ -540,7 +563,7 @@ const ContentTable = ({ lockedTypeId }: { lockedTypeId?: string } = {}) => {
                             <Row
                                 key={row.id}
                                 row={row}
-                                selected={selected.has(row.id)}
+                                selected={!!everything || selected.has(row.id)}
                                 onSelect={(c) => toggleOne(row.id, c)}
                                 onDuplicate={() => void duplicate(row.id)}
                                 onMoveToDraft={() => void moveToDraft(row.id)}
@@ -565,7 +588,7 @@ const ContentTable = ({ lockedTypeId }: { lockedTypeId?: string } = {}) => {
             {!loading && (
                 <div className="flex flex-wrap items-center justify-between gap-3 text-caption-1 text-grey">
                     <span>
-                        Showing {total === 0 ? 0 : (current - 1) * PAGE_SIZE + 1}&ndash;{Math.min(current * PAGE_SIZE, total)} of {total.toLocaleString()}
+                        Showing {total === 0 ? 0 : (current - 1) * PAGE_SIZE + 1}&ndash;{Math.min(current * PAGE_SIZE, total)} of {totalLabel}
                     </span>
                     {totalPages > 1 && (
                         <Pagination page={current} totalPages={totalPages} onChange={setPage} />
@@ -573,7 +596,7 @@ const ContentTable = ({ lockedTypeId }: { lockedTypeId?: string } = {}) => {
                 </div>
             )}
 
-            <BulkActionBar count={selected.size} onClear={() => setSelected(new Set())} onAction={bulkAction} busy={bulkBusy} canSchedule={canSchedule} />
+            <BulkActionBar count={everything ? total : selected.size} onClear={clearSelection} onAction={bulkAction} busy={bulkBusy} canSchedule={canSchedule} />
 
             <ScheduleModal open={!!scheduleIds} value={scheduleIds?.length === 1 ? pagedRows.find((r) => r.id === scheduleIds[0] && r.status === "scheduled")?.scheduledAt : null} onClose={() => setScheduleIds(null)} onSchedule={(_label, iso) => void doSchedule(iso)} />
 

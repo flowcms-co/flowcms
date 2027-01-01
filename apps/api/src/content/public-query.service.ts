@@ -24,6 +24,9 @@ export type QueryOpts = {
     limit?: number;
     offset?: number;
     sort?: string; // "field:asc" | "field:desc"
+    /** Read the whole collection in steps: "" to start, then each answer's `meta.nextCursor`
+     *  until it is null. Goes in id order; `sort`, `offset` and the total don't apply. */
+    cursor?: string;
     locale?: string;
     /** Project these data keys (+ always id/slug/meta). `ref.field` projects a
      *  referenced entry: `guides.title,guides.slug` delivers only those of each guide. */
@@ -72,6 +75,12 @@ export function projectRef(shaped: Record<string, unknown>, field: string, proj:
 
 /** Columns that can be sorted on (JSON data fields can't be ordered in SQL portably). */
 const SORTABLE = new Set(["publishedAt", "createdAt", "updatedAt", "slug", "id"]);
+/** Keys of a delivered entry that are columns, not part of its body. */
+const COLUMNS = new Set(["id", "slug", "locale", "publishedAt", "createdAt", "updatedAt"]);
+/** Entries per call when walking a collection with `cursor` and `fields`. */
+const WALK_MAX = 1000;
+/** An entry id, as scale_indexes' flowcms_entry_uses() finds them in a body. */
+const ENTRY_ID = /^c[a-z0-9]{20,}$/;
 
 const coerce = (v: string): string | number | boolean => {
     if (v === "true") return true;
@@ -361,6 +370,11 @@ export class PublicQueryService {
         };
     }
 
+    private sortOf(sort?: string): { by: Prisma.Sql; dir: Prisma.Sql } {
+        const [[field, dir]] = Object.entries(this.orderBy(sort)) as [string, string][];
+        return { by: Prisma.raw(`e."${field}"`), dir: dir === "asc" ? Prisma.sql`ASC` : Prisma.sql`DESC` }; // field is one of SORTABLE
+    }
+
     private orderBy(sort?: string): Prisma.ContentEntryOrderByWithRelationInput {
         if (sort) {
             const [field, dir] = sort.split(":");
@@ -369,17 +383,72 @@ export class PublicQueryService {
         return { publishedAt: "desc" };
     }
 
+    /** The same conditions as `where`, in SQL over `e`, for lists. */
+    private conditions(ct: ContentType, opts: QueryOpts): Prisma.Sql {
+        const and = [Prisma.sql`e."workspaceId" = ${ct.workspaceId}`, Prisma.sql`e."contentTypeId" = ${ct.id}`];
+        if (!opts.preview) and.push(Prisma.sql`e."status" = 'PUBLISHED'`);
+        if (opts.locale) and.push(Prisma.sql`e."locale" = ${opts.locale}`);
+        const ids: string[] = [];
+        for (const [k, raw] of Object.entries(opts.filters ?? {})) {
+            const v = String(raw);
+            if (k === "slug") {
+                and.push(Prisma.sql`e."slug" = ${v}`);
+                continue;
+            }
+            const value = coerce(v);
+            and.push(Prisma.sql`e."data" -> ${k} = ${JSON.stringify(value)}::jsonb`);
+            if (k === "title" && typeof value === "string") and.push(Prisma.sql`e."title" = ${v}`);
+            if (ENTRY_ID.test(v)) ids.push(v);
+        }
+        // Entries pointing at another entry (a page's service, its city) are found through
+        // the index of everything a body names, not by opening every body of the type.
+        if (ids.length) and.push(Prisma.sql`flowcms_entry_uses(e."data", e."draftData") @> ${ids}::text[]`);
+        return Prisma.join(and, " AND ");
+    }
+
+    /** How many entries a list has in all. Kept a few seconds where it takes a while to count. */
+    private async total(ct: ContentType, opts: QueryOpts): Promise<number> {
+        const key = `dash:${ct.workspaceId}:total:${ct.id}:${JSON.stringify([!!opts.preview, opts.locale, opts.filters])}`;
+        const hit = await this.cache.get<number>(key);
+        if (hit !== null && hit !== undefined) return hit;
+        const began = Date.now();
+        const [{ n }] = await this.prisma.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS "n" FROM "ContentEntry" e WHERE ${this.conditions(ct, opts)}`;
+        if (Date.now() - began > 50) await this.cache.set(key, Number(n), 10);
+        return Number(n);
+    }
+
+    /** Entries by id, in that order. Bodies are left unread when only an entry's own columns were asked for. */
+    private async rowsOf(ids: string[], columnsOnly: boolean): Promise<ContentEntry[]> {
+        const where = { id: { in: ids } };
+        const rows = columnsOnly
+            ? ((await this.prisma.contentEntry.findMany({ where, omit: { data: true, draftData: true } })) as unknown as ContentEntry[])
+            : await this.prisma.contentEntry.findMany({ where });
+        const byId = new Map(rows.map((r) => [r.id, r]));
+        return ids.flatMap((id) => byId.get(id) ?? []);
+    }
+
     async listForType(ct: ContentType, opts: QueryOpts) {
-        const take = Math.min(Math.max(opts.limit ?? 25, 1), 100);
+        const top = projectionOf(opts).top;
+        const columnsOnly = !!top?.length && top.every((f) => COLUMNS.has(f));
+        // Walking a whole collection (a sitemap): id order, from where the last call ended, so
+        // the last page costs the same as the first and an edit meanwhile skips nothing.
+        const walk = opts.cursor !== undefined;
+        const take = Math.min(Math.max(opts.limit ?? 25, 1), walk && top?.length ? WALK_MAX : 100);
         const skip = Math.max(opts.offset ?? 0, 0);
-        const where = this.where(ct, opts);
-        const [rows, total] = await Promise.all([
-            this.prisma.contentEntry.findMany({ where, orderBy: this.orderBy(opts.sort), take, skip }),
-            this.prisma.contentEntry.count({ where }),
+        const { by, dir } = this.sortOf(opts.sort);
+        const where = this.conditions(ct, opts);
+        const [found, total] = await Promise.all([
+            walk
+                ? this.prisma.$queryRaw<{ id: string }[]>`SELECT e."id" FROM "ContentEntry" e WHERE ${where} AND e."id" > ${opts.cursor} ORDER BY e."id" LIMIT ${take}`
+                : // Entries that share a date (a bulk publish) keep one order, so no page repeats or skips one.
+                  this.prisma.$queryRaw<{ id: string }[]>`SELECT e."id" FROM "ContentEntry" e WHERE ${where} ORDER BY ${by} ${dir}, e."id" ${dir} LIMIT ${take} OFFSET ${skip}`,
+            walk ? undefined : this.total(ct, opts),
         ]);
-        const alt = rows.length ? await this.altCtx(ct.workspaceId, rows) : undefined;
-        const data = rows.map((e) => this.shape(e, projectionOf(opts).top, ct.schema, alt));
+        const rows = await this.rowsOf(found.map((r) => r.id), columnsOnly);
+        const alt = rows.length && !columnsOnly ? await this.altCtx(ct.workspaceId, rows) : undefined;
+        const data = rows.map((e) => this.shape(e, top, ct.schema, alt));
         await this.populateRefs(ct, data, opts);
+        if (walk) return { data, meta: { limit: take, nextCursor: found.length === take ? found[found.length - 1].id : null } };
         return { data, meta: { total, limit: take, offset: skip } };
     }
 

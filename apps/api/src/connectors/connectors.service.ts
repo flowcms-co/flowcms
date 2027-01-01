@@ -4,6 +4,7 @@ import { decryptSecret, encryptSecret } from "@flowcms/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { LicenseService } from "../license/license.service";
 import { assertPublicUrl, safeFetch } from "../common/ssrf";
+import { TaskQueue } from "../common/task-queue";
 
 /** Content events a connector can relay. */
 export const CONNECTOR_EVENTS = [
@@ -32,6 +33,9 @@ const PROVIDER_META: Record<ConnectorProvider, { name: string; feature: string |
         defaultEvents: ["content.created", "content.updated", "content.published", "content.scheduled", "content.unpublished", "content.deleted"],
     },
 };
+
+/** Messages waiting to go out, at most. */
+const MAX_WAITING = 2_000;
 
 const VERB: Record<string, string> = {
     "content.created": "created",
@@ -72,6 +76,7 @@ function sanitize(i: Integration) {
 @Injectable()
 export class ConnectorsService {
     private readonly logger = new Logger(ConnectorsService.name);
+    private readonly outbox = new TaskQueue(4, MAX_WAITING);
 
     constructor(
         private readonly prisma: PrismaService,
@@ -170,8 +175,10 @@ export class ConnectorsService {
             });
             const targets = rows.filter((r) => ((r.config as ConnectorConfig)?.events ?? []).includes(event));
             if (!targets.length) return;
-            await Promise.all(
-                targets.map(async (r) => {
+            for (const r of targets) {
+                // A notice, not a record: a flood of them is dropped rather than queued up for hours.
+                if (this.outbox.size >= MAX_WAITING) continue;
+                this.outbox.push(async () => {
                     // A workspace that lost its Pro license shouldn't keep firing Slack.
                     const meta = PROVIDER_META[r.provider as ConnectorProvider];
                     if (meta?.feature && !(await this.license.has(meta.feature))) return;
@@ -183,9 +190,9 @@ export class ConnectorsService {
                         this.logger.warn(`Connector ${r.id} has an unreadable URL; skipping.`);
                         return;
                     }
-                    await this.post(r.provider, url, this.format(r.provider as ConnectorProvider, event, entry)).catch(() => {});
-                }),
-            );
+                    await this.post(r.provider, url, this.format(r.provider as ConnectorProvider, event, entry));
+                });
+            }
         } catch (err) {
             this.logger.error(`Connector dispatch failed for ${event}`, err as Error);
         }

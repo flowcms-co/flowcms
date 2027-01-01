@@ -95,7 +95,7 @@ const EditorOverview = () => {
             <div className="reveal-up grid grid-cols-1 gap-6 xl:grid-cols-3">
                 <RecentlyPublished items={my.recentlyPublished} />
                 <ContentActivity mix={my.contentMix} />
-                <WritingInsights wordsRecent={my.insights.wordsRecent} aiGenerations={my.aiGenerations} />
+                <WritingInsights wordsRecent={my.insights.wordsRecent} wordsCapped={my.insights.wordsCapped} aiGenerations={my.aiGenerations} />
             </div>
         </div>
     );
@@ -538,7 +538,7 @@ const ContentActivity = ({ mix }: { mix: DashboardSummary["my"]["contentMix"] })
 
 /* ---------------- Writing insights ---------------- */
 
-const WritingInsights = ({ wordsRecent, aiGenerations }: { wordsRecent: number; aiGenerations: number }) => {
+const WritingInsights = ({ wordsRecent, wordsCapped, aiGenerations }: { wordsRecent: number; wordsCapped?: boolean; aiGenerations: number }) => {
     const fmt = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}K` : `${n}`);
     // Only real, currently-available signals: the size of the pieces this person
     // edited in the last 30 days (all text fields; not words typed, no edit history
@@ -547,7 +547,7 @@ const WritingInsights = ({ wordsRecent, aiGenerations }: { wordsRecent: number; 
     // (avg. writing time / AI assistance rate / pieces improved) until those are
     // actually tracked.
     const rows = [
-        { icon: PATHS.pen, color: "#3B82F6", value: fmt(wordsRecent), label: "Words in pieces you edited" },
+        { icon: PATHS.pen, color: "#3B82F6", value: `${fmt(wordsRecent)}${wordsCapped ? "+" : ""}`, label: "Words in pieces you edited" },
         { icon: PATHS.sparkles, color: "#6C5CE7", value: fmt(aiGenerations), label: "AI generations" },
     ];
     const empty = wordsRecent === 0 && aiGenerations === 0;

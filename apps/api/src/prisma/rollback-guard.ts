@@ -22,13 +22,18 @@ export function assertWritable() {
 
 export const rollbackRunning = () => running > 0;
 
-/** Refuse other saves until `work` settles; `work` itself may write. */
-export async function duringRollback<T>(work: () => Promise<T>): Promise<T> {
-    running++;
+/** Run `work`, which may write. Other saves are refused from when it calls `refuse`
+ *  (reading a large backup first takes a while, and holds nobody up) until it settles. */
+export async function duringRollback<T>(work: (refuse: () => void) => Promise<T>): Promise<T> {
+    let refusing = false;
+    const refuse = () => {
+        if (!refusing) running++;
+        refusing = true;
+    };
     try {
-        return await own.run(true, async () => await work());
+        return await own.run(true, async () => await work(refuse));
     } finally {
-        running--;
+        if (refusing) running--;
     }
 }
 

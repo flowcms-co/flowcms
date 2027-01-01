@@ -4,10 +4,14 @@ import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
 import { WebhooksService } from "../webhooks/webhooks.service";
 import { CacheService } from "../cache/cache.service";
+import { eachLimit } from "../common/task-queue";
 import { CONTENT_RULES_PORT, activeRules, type ContentRulesPort } from "./content-rules.port";
+import { RelationSyncService } from "./relation-sync.service";
 import { fieldsOf, validateEntryData, type ComponentMap } from "./entry-validation";
 
 const TICK_MS = 60_000; // check every minute
+const BATCH = 200;
+const CONCURRENCY = 8;
 const LOCK_MS = TICK_MS / 2; // well under a tick, so the boot pass can never make the first interval tick skip
 
 /**
@@ -29,6 +33,7 @@ export class ContentSchedulerService implements OnModuleInit, OnModuleDestroy {
         private readonly cache: CacheService,
         // EE `content_rules`; absent (rules never checked) in Community.
         @Optional() @Inject(CONTENT_RULES_PORT) private readonly contentRules?: ContentRulesPort,
+        @Optional() private readonly relations?: RelationSyncService,
     ) {}
 
     onModuleInit() {
@@ -80,7 +85,7 @@ export class ContentSchedulerService implements OnModuleInit, OnModuleDestroy {
     private async publishOne(
         e: {
             id: string; slug: string | null; title: string | null; data: unknown; draftData: unknown; workspaceId: string;
-            scheduledAt: Date | null; publishedAt: Date | null; firstPublishedAt: Date | null; contentType: { apiId: string; schema: unknown };
+            contentTypeId: string; scheduledAt: Date | null; publishedAt: Date | null; firstPublishedAt: Date | null; contentType: { apiId: string; schema: unknown };
         },
         now: Date,
     ): Promise<boolean> {
@@ -102,6 +107,8 @@ export class ContentSchedulerService implements OnModuleInit, OnModuleDestroy {
                 ...(hasDraft ? { data: e.draftData as object, draftData: Prisma.DbNull, draftApproved: false } : {}),
             },
         });
+        // The links of the edits that just went live, as Publish does.
+        if (hasDraft) await this.relations?.syncEntry(e.workspaceId, e.id, e.contentTypeId, e.contentType.schema, live as Record<string, unknown>);
         // Who set the schedule: the latest schedule row for this entry in the activity log.
         const scheduler = await Promise.resolve()
             .then(() =>
@@ -159,22 +166,29 @@ export class ContentSchedulerService implements OnModuleInit, OnModuleDestroy {
             // so a scheduled entry doesn't fire its content.published webhook twice.
             if (!(await this.redis.tryAcquire("sched:content-publish", LOCK_MS))) return 0;
             const now = new Date();
-            const due = await this.prisma.contentEntry.findMany({
-                where: { status: "SCHEDULED", scheduledAt: { not: null, lte: now } },
-                select: { id: true, slug: true, title: true, data: true, draftData: true, workspaceId: true, scheduledAt: true, publishedAt: true, firstPublishedAt: true, contentType: { select: { apiId: true, schema: true } } },
+            // A few hundred at a time: a launch can put thousands on the same minute.
+            const batch = (failed: string[]) => this.prisma.contentEntry.findMany({
+                where: { status: "SCHEDULED", scheduledAt: { not: null, lte: now }, ...(failed.length ? { id: { notIn: failed } } : {}) },
+                orderBy: { scheduledAt: "asc" },
+                take: BATCH,
+                select: { id: true, slug: true, title: true, data: true, draftData: true, workspaceId: true, contentTypeId: true, scheduledAt: true, publishedAt: true, firstPublishedAt: true, contentType: { select: { apiId: true, schema: true } } },
             });
-            if (due.length === 0) return 0;
             let published = 0;
-            await Promise.all(
-                due.map(async (e) => {
+            const failed: string[] = [];
+            while (failed.length < BATCH) {
+                const due = await batch(failed);
+                await eachLimit(due, CONCURRENCY, async (e) => {
                     try {
                         if (await this.publishOne(e, now)) published++;
                     } catch (err) {
                         // One bad entry must not stop the rest; it is retried on the next tick.
+                        failed.push(e.id);
                         this.logger.error(`Scheduled entry ${e.id} could not be published`, err as Error);
                     }
-                }),
-            );
+                });
+                if (due.length < BATCH) break;
+                await this.webhooks.room?.();
+            }
             if (published) this.logger.log(`Auto-published ${published} scheduled ${published === 1 ? "entry" : "entries"}.`);
             return published;
         } catch (err) {

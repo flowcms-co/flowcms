@@ -1,11 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { buildActivity, buildMy, publishingStreak, weekBounds, type LiteEntry } from "./dashboard-math";
+import { buildActivity, buildMy, publishingStreak, weekBounds, type LiteEntry, type MyEntries } from "./dashboard-math";
 
 // Wednesday 2026-10-07, midday UTC.
 const now = new Date("2026-10-07T12:00:00Z");
 const tz = "UTC";
 const d = (iso: string) => new Date(iso);
 const entry = (over: Partial<LiteEntry>): LiteEntry => ({ id: "e", title: "T", status: "DRAFT", contentTypeId: "t1", publishedAt: null, firstPublishedAt: null, scheduledAt: null, updatedAt: now, ...over });
+/** The figures the service reads from the database, from a list of entries. */
+const from = (entries: LiteEntry[]): MyEntries => {
+    const { weekStart, weekEnd } = weekBounds(now, tz);
+    const counts: Record<string, number> = {};
+    for (const e of entries) counts[e.status] = (counts[e.status] ?? 0) + 1;
+    return {
+        entries,
+        counts,
+        firsts: entries.flatMap((e) => (e.firstPublishedAt ? [{ at: e.firstPublishedAt, n: 1 }] : [])),
+        scheduledThisWeek: entries.filter((e) => e.status === "SCHEDULED" && !!e.scheduledAt && +e.scheduledAt >= +weekStart && +e.scheduledAt < +weekEnd).length,
+    };
+};
 const opts = { now, tz, typeName: () => "Blog", goalTarget: 3, goalTopic: null, aiGenerations: 0, wordsRecent: 0 };
 
 describe("weekBounds", () => {
@@ -33,7 +45,7 @@ describe("publishingStreak", () => {
 describe("buildMy", () => {
     it("counts a piece once, when it first went live, and never counts imports", () => {
         const my = buildMy(
-            [
+            from([
                 // First published last week, edits re-published today: last week's piece.
                 entry({ id: "a", status: "PUBLISHED", publishedAt: d("2026-10-07T10:00:00Z"), firstPublishedAt: d("2026-09-30T10:00:00Z") }),
                 // New this week.
@@ -41,7 +53,7 @@ describe("buildMy", () => {
                 // Imported this week: live, but nobody's output.
                 entry({ id: "c", status: "PUBLISHED", publishedAt: d("2026-10-06T11:00:00Z"), firstPublishedAt: null }),
                 entry({ id: "d", status: "SCHEDULED", scheduledAt: d("2026-10-09T09:00:00Z") }),
-            ],
+            ]),
             opts,
         );
         expect(my.publishedThisWeek).toBe(1);
@@ -52,11 +64,22 @@ describe("buildMy", () => {
     });
 
     it("lists review items as awaiting review and gives approved entries a group", () => {
-        const my = buildMy([entry({ id: "r", status: "IN_REVIEW" }), entry({ id: "ok", status: "APPROVED" }), entry({ id: "s", status: "SCHEDULED", scheduledAt: now })], opts);
+        const my = buildMy(from([entry({ id: "r", status: "IN_REVIEW" }), entry({ id: "ok", status: "APPROVED" }), entry({ id: "s", status: "SCHEDULED", scheduledAt: now })]), opts);
         expect(my.awaitingReview).toBe(1);
         expect(my.work.awaitingReview.map((w) => w.id)).toEqual(["r"]);
         expect(my.work.approved.map((w) => w.id)).toEqual(["ok"]);
         expect(my.approved).toBe(1);
+    });
+});
+
+describe("buildMy totals", () => {
+    it("shows totals far larger than the rows it is given", () => {
+        const my = buildMy({ entries: [entry({ id: "r" })], counts: { DRAFT: 1_500_000, PUBLISHED: 500_000 }, firsts: [{ at: d("2026-10-06T10:00:00Z"), n: 4000 }], scheduledThisWeek: 7 }, { ...opts, wordsCapped: true });
+        expect(my.drafts).toBe(1_500_000);
+        expect(my.contentMix.published).toBe(500_000);
+        expect(my.publishedThisWeek).toBe(4000);
+        expect(my.weekly).toMatchObject({ done: 4007, streakDays: 1 });
+        expect(my.insights.wordsCapped).toBe(true);
     });
 });
 

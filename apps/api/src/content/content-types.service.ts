@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
-import { ContentType } from "@flowcms/db";
+import { ContentType, Prisma } from "@flowcms/db";
 import { PrismaService } from "../prisma/prisma.service";
 import { CacheService } from "../cache/cache.service";
 import { CreateContentTypeDto, UpdateContentTypeDto } from "./dto";
@@ -11,6 +11,9 @@ import { migrateRepeatable, repeatableFlipped } from "./component-shape";
 import { CONTENT_RULES_PORT, type ContentRulesPort } from "./content-rules.port";
 import { configProblems, type ContentRules, type RuleField } from "@flowcms/shared";
 import type { SchemaField } from "./entry-validation";
+
+/** Entries named in an answer about many of them. */
+const MAX_NAMED = 200;
 
 @Injectable()
 export class ContentTypesService {
@@ -309,25 +312,27 @@ export class ContentTypesService {
         const newF = dto.schema !== undefined ? (data.schema as { fields?: SchemaField[] }).fields : undefined;
         const shapeChanged = !!newF && repeatableFlipped(oldF, newF);
         if ((keyRemap.changed || shapeChanged) && existing.kind !== "COMPONENT") {
-            const entries = await this.prisma.contentEntry.findMany({
-                where: { workspaceId, contentTypeId: id },
-                select: { id: true, title: true, data: true, draftData: true },
-            });
             // Blocks would be dropped: refuse until the caller has seen which entries
             // lose what and said so (the studio asks; the dropped blocks stay in each
             // entry's version history).
             if (shapeChanged && !dto.acknowledgeDataLoss) {
-                const affected = entries.flatMap((e) =>
-                    [e.data, e.draftData]
-                        .filter((d) => d != null)
-                        .flatMap((d) => migrateRepeatable(oldF, newF, d).losses)
-                        .filter((l, i, all) => all.findIndex((x) => x.field === l.field) === i)
-                        .map((l) => ({ id: e.id, title: e.title || "Untitled", field: l.field, blocks: l.blocks })),
-                );
-                if (affected.length) {
+                const affected: { id: string; title: string; field: string; blocks: number }[] = [];
+                let losing = 0;
+                for await (const rows of this.bodies(this.prisma, workspaceId, id)) {
+                    const lost = rows.flatMap((e) =>
+                        [e.data, e.draftData]
+                            .filter((d) => d != null)
+                            .flatMap((d) => migrateRepeatable(oldF, newF, d).losses)
+                            .filter((l, i, all) => all.findIndex((x) => x.field === l.field) === i)
+                            .map((l) => ({ id: e.id, title: e.title || "Untitled", field: l.field, blocks: l.blocks })),
+                    );
+                    losing += lost.length;
+                    affected.push(...lost.slice(0, MAX_NAMED - affected.length));
+                }
+                if (losing) {
                     throw new ConflictException({
                         code: "DATA_LOSS",
-                        message: `${affected.length} entr${affected.length === 1 ? "y has" : "ies have"} more than one block in a field that is becoming single. Only the first block would be kept.`,
+                        message: `${losing} entr${losing === 1 ? "y has" : "ies have"} more than one block in a field that is becoming single. Only the first block would be kept.`,
                         affected,
                     });
                 }
@@ -335,27 +340,39 @@ export class ContentTypesService {
             const warnings: string[] = [];
             const migrate = (d: unknown) => {
                 const r = migrateRepeatable(oldF, newF, keyRemap.remap(d));
-                warnings.push(...r.warnings);
+                warnings.push(...r.warnings.slice(0, MAX_NAMED - warnings.length));
                 return r.data as object;
             };
-            await this.prisma.$transaction([
-                this.prisma.contentType.update({ where: { id }, data }),
-                ...entries.map((e) =>
-                    this.prisma.contentEntry.update({
-                        where: { id: e.id },
-                        data: {
-                            data: migrate(e.data),
-                            ...(e.draftData != null ? { draftData: migrate(e.draftData) } : {}),
-                        },
-                    }),
-                ),
-            ]);
+            await this.prisma.$transaction(
+                async (tx) => {
+                    await tx.contentType.update({ where: { id }, data });
+                    for await (const rows of this.bodies(tx, workspaceId, id, true)) {
+                        const next = rows.map((e) => ({ id: e.id, data: migrate(e.data), draft: e.draftData != null ? migrate(e.draftData) : null }));
+                        await tx.$executeRaw`
+                            UPDATE "ContentEntry" e SET "data" = v -> 'data', "draftData" = CASE WHEN e."draftData" IS NULL THEN NULL ELSE v -> 'draft' END, "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
+                            FROM jsonb_array_elements(${JSON.stringify(next)}::jsonb) v WHERE e."id" = v ->> 'id'`;
+                    }
+                },
+                { timeout: 60 * 60_000, maxWait: 30_000 },
+            );
             if (warnings.length) this.logger.warn(`Schema change on ${existing.apiId} trimmed repeatable blocks: ${warnings.slice(0, 5).join(" | ")}${warnings.length > 5 ? ` (+${warnings.length - 5} more)` : ""}`);
             return { ...this.shape(await this.prisma.contentType.findUniqueOrThrow({ where: { id } })), ...(warnings.length ? { warnings } : {}) };
         }
 
         const t = await this.prisma.contentType.update({ where: { id }, data });
         return this.shape(t);
+    }
+
+    /** A type's entries with their bodies, a batch at a time; `lock` holds each until the transaction ends. */
+    private async *bodies(db: Prisma.TransactionClient, workspaceId: string, typeId: string, lock = false) {
+        for (let after = ""; ; ) {
+            const rows = await db.$queryRaw<{ id: string; title: string | null; data: unknown; draftData: unknown }[]>`
+                SELECT "id", "title", "data", "draftData" FROM "ContentEntry" WHERE "workspaceId" = ${workspaceId} AND "contentTypeId" = ${typeId} AND "id" > ${after}
+                ORDER BY "id" LIMIT 300 ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty}`;
+            if (rows.length) yield rows;
+            if (rows.length < 300) return;
+            after = rows[rows.length - 1].id;
+        }
     }
 
     /** A type or component by apiId or id (the agent model API accepts either). */
@@ -371,14 +388,12 @@ export class ContentTypesService {
 
     /** How many of a type's entries hold a value (published or draft) under each top-level key. */
     async entriesWithValue(typeId: string, keys: string[]): Promise<Record<string, number>> {
-        const out: Record<string, number> = {};
-        for (const k of new Set(keys)) {
-            const [{ n }] = await this.prisma.$queryRaw<{ n: number }[]>`
-                SELECT count(*)::int AS n FROM "ContentEntry" WHERE "contentTypeId" = ${typeId}
-                AND (coalesce("data" -> ${k}, 'null'::jsonb) <> 'null'::jsonb OR coalesce("draftData" -> ${k}, 'null'::jsonb) <> 'null'::jsonb)`;
-            out[k] = n;
-        }
-        return out;
+        const wanted = [...new Set(keys)];
+        // Every key in one read of the type's entries.
+        const rows = await this.prisma.$queryRaw<{ key: string; n: number }[]>`
+            SELECT k."key", count(*)::int AS n FROM "ContentEntry" CROSS JOIN unnest(${wanted}::text[]) AS k("key") WHERE "contentTypeId" = ${typeId}
+            AND (coalesce("data" -> k."key", 'null'::jsonb) <> 'null'::jsonb OR coalesce("draftData" -> k."key", 'null'::jsonb) <> 'null'::jsonb) GROUP BY 1`;
+        return Object.fromEntries(wanted.map((k) => [k, rows.find((r) => r.key === k)?.n ?? 0]));
     }
 
     async remove(workspaceId: string, id: string, confirm = false) {

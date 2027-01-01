@@ -1,7 +1,9 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import { Prisma, type ElementTemplate } from "@flowcms/db";
 import { elementTemplate } from "@flowcms/shared";
 import { PrismaService } from "../prisma/prisma.service";
+import { linksTemplate } from "../common/entry-uses";
+import { eachLimit } from "../common/task-queue";
 import { AuditService } from "../audit/audit.service";
 import { ContentEntriesService } from "../content/content-entries.service";
 
@@ -15,9 +17,9 @@ const sorted = (v: unknown): unknown =>
     Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, sorted(x)])) : v;
 const same = (a: unknown, b: unknown) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 
-/** The stored body holds `data-template=\"<id>\"` (a quote is escaped inside jsonb text). */
-const LINK = 'data-template=\\"';
-const LINK_ID = /data-template=\\"([\w-]+)\\"/g;
+/** Entries named, and counted, per template at most: one can be on every page of a large site. */
+const USED_ON_MAX = 500;
+const PAGES_MAX = 10_000;
 
 function cleanName(v: unknown): string {
     const n = typeof v === "string" ? v.trim() : "";
@@ -39,30 +41,25 @@ const dto = (t: ElementTemplate) => ({ id: t.id, name: t.name, element: t.elemen
 
 @Injectable()
 export class ElementTemplatesService {
+    private readonly logger = new Logger(ElementTemplatesService.name);
+
     constructor(
         private readonly prisma: PrismaService,
         private readonly entries: ContentEntriesService,
         @Optional() private readonly audit?: AuditService,
     ) {}
 
-    /**
-     * Entries whose stored body links a template: all of them for `id` omitted (id to pages), else only that id.
-     * ponytail: a text search over the body JSON; add an index table if a workspace ever has tens of thousands of linked pages.
-     */
-    private async usage(workspaceId: string, id?: string, liveOnly = false): Promise<Map<string, Usage[]>> {
-        const pat = id ? `${LINK}${id}\\"` : LINK;
-        const rows = await this.prisma.$queryRaw<(Usage & { body: string })[]>(Prisma.sql`
-            SELECT id, title, slug, status::text AS status, data::text || ' ' || CASE WHEN ${liveOnly} THEN '' ELSE COALESCE("draftData"::text, '') END AS body
-            FROM "ContentEntry"
-            WHERE "workspaceId" = ${workspaceId}
-              AND (strpos(data::text, ${pat}) > 0 OR (NOT ${liveOnly} AND strpos(COALESCE("draftData"::text, ''), ${pat}) > 0))
-              ${liveOnly ? Prisma.sql`AND status = 'PUBLISHED'` : Prisma.empty}`);
-        const out = new Map<string, Usage[]>();
-        for (const r of rows) {
-            const ids = new Set([...r.body.matchAll(LINK_ID)].map((m) => m[1]));
-            for (const tid of ids) if (!id || tid === id) out.set(tid, [...(out.get(tid) ?? []), { id: r.id, title: r.title, slug: r.slug, status: r.status }]);
-        }
-        return out;
+    /** Entries whose stored body links a template, found by index. At most `take` of them. */
+    private usage(workspaceId: string, id: string, take = USED_ON_MAX): Promise<Usage[]> {
+        return this.prisma.$queryRaw<Usage[]>`
+            SELECT e.id, e.title, e.slug, e.status::text AS status FROM "ContentEntry" e WHERE e."workspaceId" = ${workspaceId} AND ${linksTemplate(id)} LIMIT ${take}`;
+    }
+
+    /** How many entries link a template, counted up to PAGES_MAX. */
+    private async pages(workspaceId: string, id: string): Promise<number> {
+        const [{ n }] = await this.prisma.$queryRaw<{ n: bigint }[]>`
+            SELECT count(*) AS n FROM (SELECT 1 FROM "ContentEntry" e WHERE e."workspaceId" = ${workspaceId} AND ${linksTemplate(id)} LIMIT ${PAGES_MAX}) x`;
+        return Number(n);
     }
 
     private async find(workspaceId: string, id: string) {
@@ -77,9 +74,19 @@ export class ElementTemplatesService {
 
     /** Tell subscriber sites the pages using this template now deliver differently. */
     private async announce(workspaceId: string, id: string) {
-        const pages = (await this.usage(workspaceId, id, true)).get(id) ?? [];
-        await this.entries.announceChanged(workspaceId, pages.map((p) => p.id));
-        return pages.length;
+        const live = await this.prisma.$queryRaw<{ id: string }[]>`
+            SELECT e.id FROM "ContentEntry" e WHERE e."workspaceId" = ${workspaceId} AND e.status = 'PUBLISHED' AND ${linksTemplate(id)}
+              -- in the live copy, not only the draft; a quote is escaped inside jsonb text
+              AND strpos(e.data::text, ${`data-template=\\"${id}\\"`}) > 0`;
+        await this.tell(workspaceId, live.map((p) => p.id));
+        return live.length;
+    }
+
+    /** Thousands of pages go out in the background: nobody waits on a screen for that. */
+    private async tell(workspaceId: string, ids: string[]) {
+        const sent = this.entries.announceChanged(workspaceId, ids);
+        if (ids.length <= 500) return sent;
+        sent.catch((e: Error) => this.logger.warn(`telling the site about changed pages failed: ${e.message}`));
     }
 
     /** Insert and catch a name clash as a plain 409. */
@@ -93,14 +100,16 @@ export class ElementTemplatesService {
     }
 
     async list(workspaceId: string) {
-        const [rows, used] = await Promise.all([this.prisma.elementTemplate.findMany({ where: { workspaceId }, orderBy: { name: "asc" } }), this.usage(workspaceId)]);
-        return rows.map((t) => ({ ...dto(t), pages: used.get(t.id)?.length ?? 0 }));
+        const rows = await this.prisma.elementTemplate.findMany({ where: { workspaceId }, orderBy: { name: "asc" } });
+        const pages = new Map<string, number>();
+        await eachLimit(rows, 4, async (t) => pages.set(t.id, await this.pages(workspaceId, t.id)));
+        return rows.map((t) => ({ ...dto(t), pages: pages.get(t.id) ?? 0 }));
     }
 
     async get(workspaceId: string, id: string) {
         const t = await this.find(workspaceId, id);
-        const pages = (await this.usage(workspaceId, id)).get(id) ?? [];
-        return { ...dto(t), pages: pages.length, usedOn: pages };
+        const [pages, usedOn] = await Promise.all([this.pages(workspaceId, id), this.usage(workspaceId, id)]);
+        return { ...dto(t), pages, usedOn };
     }
 
     async create(workspaceId: string, body: { name?: unknown; element?: unknown; values?: unknown }, userId: string) {
@@ -128,7 +137,7 @@ export class ElementTemplatesService {
             throw e;
         }
         await this.log(workspaceId, "update", row, { renamedFrom: row.name !== t.name ? t.name : undefined, valuesChanged });
-        const pages = valuesChanged ? await this.announce(workspaceId, id) : (await this.usage(workspaceId, id)).get(id)?.length ?? 0;
+        const pages = valuesChanged ? await this.announce(workspaceId, id) : await this.pages(workspaceId, id);
         return { ...dto(row), pages };
     }
 
@@ -142,13 +151,14 @@ export class ElementTemplatesService {
     /** Refuses while pages link to it (409 naming them) unless forced. A forced delete leaves those pages on their stored snapshot. */
     async remove(workspaceId: string, id: string, force: boolean) {
         const t = await this.find(workspaceId, id);
-        const pages = (await this.usage(workspaceId, id)).get(id) ?? [];
-        if (pages.length && !force)
-            throw new ConflictException({ statusCode: 409, message: `“${t.name}” is used on ${pages.length} ${pages.length === 1 ? "page" : "pages"}. Delete it anyway and they keep their last saved values.`, entries: pages });
+        const pages = await this.pages(workspaceId, id);
+        if (pages && !force)
+            throw new ConflictException({ statusCode: 409, message: `“${t.name}” is used on ${pages.toLocaleString("en-US")}${pages === PAGES_MAX ? " or more" : ""} ${pages === 1 ? "page" : "pages"}. Delete it anyway and they keep their last saved values.`, entries: await this.usage(workspaceId, id) });
+        const linked = pages ? await this.usage(workspaceId, id, 2_000_000) : [];
         await this.prisma.elementTemplate.delete({ where: { id } });
-        await this.log(workspaceId, "delete", t, { forced: force && pages.length > 0, pages: pages.length });
-        if (pages.length) await this.entries.announceChanged(workspaceId, pages.map((p) => p.id));
-        return { ok: true, pages: pages.length };
+        await this.log(workspaceId, "delete", t, { forced: force && pages > 0, pages });
+        if (linked.length) await this.tell(workspaceId, linked.map((p) => p.id));
+        return { ok: true, pages };
     }
 
     async export(workspaceId: string): Promise<TemplateInput[]> {

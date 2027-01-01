@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import express from "express";
 import { brotliCompressSync, brotliDecompressSync } from "node:zlib";
-import { PrismaClient } from "@flowcms/db";
+import { Prisma, PrismaClient } from "@flowcms/db";
 import { HealthController } from "../health/health.controller";
 import { guardWrites, rollbackRunning } from "../prisma/rollback-guard";
 import { BackupsController } from "./backups.controller";
@@ -165,13 +165,12 @@ describe.skipIf(!RUN)("workspace backups and master rollback (integration)", () 
         let wrote = false;
         const during = prisma.$extends({
             query: {
-                contentType: {
-                    async findMany({ args, query }) {
+                async $queryRawUnsafe({ args, query }) {
                         const rows = await query(args);
+                        if (!String(args[0]).includes('"snapshot_types"')) return rows;
                         if (!wrote) await prisma.contentEntry.create({ data: { workspaceId, contentTypeId: type.id, slug: "mid-backup", data: {} } });
                         wrote = true;
                         return rows;
-                    },
                 },
             },
         });
@@ -189,15 +188,13 @@ describe.skipIf(!RUN)("workspace backups and master rollback (integration)", () 
         let ran = false;
         const during = client.$extends({
             query: {
-                contentEntry: {
-                    async findMany({ args, query }) {
-                        const rows = await query(args);
-                        if (!ran && rollbackRunning()) {
-                            ran = true;
-                            await meanwhile();
-                        }
-                        return rows;
-                    },
+                async $queryRawUnsafe({ args, query }) {
+                    const rows = await query(args);
+                    if (!ran && rollbackRunning() && String(args[0]).includes('"snapshot_entries"')) {
+                        ran = true;
+                        await meanwhile();
+                    }
+                    return rows;
                 },
             },
         });
@@ -353,6 +350,66 @@ describe.skipIf(!RUN)("workspace backups and master rollback (integration)", () 
         expect((await backups.create(workspaceId, "daily")).id).toBe(b.id);
         expect(await pieces()).toBe(n);
     });
+
+    it("restores every kind of value exactly, and brings binned entries back with their versions", async () => {
+        const type = await aType();
+        const body = { title: "Odd \u2028 \"one\" \\ \u00e9 \ud83d\ude00", none: null, big: 12345678901234, small: 0.1, list: [[], {}, [null, "a\nb"]] };
+        const all = await prisma.contentEntry.create({
+            data: { workspaceId, contentTypeId: type.id, slug: "odd", locale: "fr", data: body, draftData: { title: "x", at: null }, draftApproved: true, status: "SCHEDULED", scheduledAt: new Date("2027-03-04T05:06:07.089Z"), firstPublishedAt: new Date("1999-12-31T23:59:59.999Z") },
+        });
+        const nulls = await prisma.contentEntry.create({ data: { workspaceId, contentTypeId: type.id, data: Prisma.JsonNull } });
+        const gone = await add("binned");
+        await prisma.entryRelation.create({ data: { workspaceId, fromId: all.id, fromField: "city", fromTypeId: type.id, toId: nulls.id } });
+        await prisma.media.create({ data: { workspaceId, filename: "tags.png", mimeType: "image/png", size: 3, url: "/media/tags.png", tags: ["a b", 'c"d'] } });
+        const state = async () => ({
+            entries: await entryState(),
+            relations: await prisma.entryRelation.findMany({ where: { workspaceId }, orderBy: { id: "asc" } }),
+            media: await prisma.media.findMany({ where: { workspaceId }, orderBy: { id: "asc" } }),
+            types: await prisma.contentType.findMany({ where: { workspaceId }, orderBy: { id: "asc" } }),
+        });
+        const before = await state();
+        const snap = await backups.create(workspaceId, "manual");
+
+        await prisma.contentEntry.update({ where: { id: all.id }, data: { data: { title: "broken" }, draftData: Prisma.DbNull, status: "DRAFT", scheduledAt: null } });
+        await prisma.contentEntry.delete({ where: { id: nulls.id } });
+        const version = { id: `v${uniq()}`, entryId: gone.id, data: { title: "was" }, status: "DRAFT", versionNumber: 4, createdAt: new Date().toISOString() };
+        await prisma.contentEntry.delete({ where: { id: gone.id } });
+        await prisma.deletedItem.create({ data: { workspaceId, kind: "entry", itemId: gone.id, title: "binned", purgeAt: new Date(Date.now() + 1e9), payload: { versions: [version, null] } } });
+        await prisma.media.updateMany({ where: { workspaceId, filename: "tags.png" }, data: { tags: [] } });
+
+        await backups.rollback(workspaceId, snap.id, name);
+        expect(await state()).toEqual(before);
+        expect(await prisma.contentVersion.findMany({ where: { entryId: gone.id } })).toMatchObject([{ id: version.id, versionNumber: 4, label: "published", data: { title: "was" } }]);
+        expect(await prisma.deletedItem.count({ where: { workspaceId, kind: "entry" } })).toBe(0);
+    }, 60_000);
+
+    it("answers a screen at once, one at a time, and says how it ended", async () => {
+        const first = backups.start(workspaceId, "asked");
+        expect(backups.status(workspaceId).running).toMatchObject({ kind: "snapshot" });
+        await expect(backups.start(workspaceId)).rejects.toThrow(/already running/);
+        expect(await first).toMatchObject({ kind: "manual", note: "asked" });
+        expect(backups.status(workspaceId)).toMatchObject({ running: null, last: { ok: true, kind: "snapshot" } });
+        await expect(backups.startRollback(workspaceId, "nope", name)).rejects.toThrow(/not found/);
+        expect(backups.status(workspaceId).last).toMatchObject({ ok: false, message: "Backup not found." });
+    });
+
+    it("backs up the other workspaces when one fails", async () => {
+        const other = await prisma.workspace.create({ data: { name: "Other", slug: `ws-${uniq()}` } });
+        const service = new BackupsService(prisma as never);
+        const create = service.create.bind(service);
+        service.create = (id, ...rest) => (id === workspaceId ? Promise.reject(new Error("disk full")) : create(id, ...rest));
+        await prisma.workspaceBackup.deleteMany({ where: { workspaceId, kind: "daily" } });
+        await service.daily();
+        expect(await prisma.workspaceBackup.count({ where: { workspaceId: other.id, kind: "daily" } })).toBe(1);
+        await prisma.workspace.delete({ where: { id: other.id } });
+    });
+
+    it("keeps only the newest five snapshots taken before bulk deletes", async () => {
+        for (let i = 0; i < 7; i++) await backups.beforeBulkDelete(workspaceId, 100, "entries");
+        expect(await prisma.workspaceBackup.count({ where: { workspaceId, kind: "pre-bulk-delete" } })).toBe(5);
+        await backups.beforeBulkDelete(workspaceId, 4, "entries"); // too few to need one
+        expect((await backups.list(workspaceId))[0].note).toBe("before deleting 100 entries");
+    }, 60_000);
 
     it("rolls back more rows than one statement can name (32,767)", async () => {
         const type = await aType();

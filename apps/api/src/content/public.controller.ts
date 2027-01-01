@@ -37,6 +37,7 @@ export function parseOpts(req: TokenReq, query: Record<string, unknown>): QueryO
         // A non-number is ignored (the default applies) instead of reaching Prisma as NaN.
         limit: Number.isFinite(Number(query.limit)) && query.limit ? Number(query.limit) : undefined,
         offset: Number.isFinite(Number(query.offset)) && query.offset ? Number(query.offset) : undefined,
+        cursor: typeof query.cursor === "string" ? query.cursor : undefined,
         sort: typeof query.sort === "string" ? query.sort : undefined,
         locale: typeof query.locale === "string" ? query.locale : undefined,
         fields: typeof query.fields === "string" ? query.fields.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
@@ -49,7 +50,8 @@ export function parseOpts(req: TokenReq, query: Record<string, unknown>): QueryO
 /**
  * Public read API for external sites — authenticated by a content API token.
  * Supports pagination, ?sort, ?fields (including `ref.field` to project referenced
- * entries), ?populate (none | field,field), ?locale and ?filters[key]=value, plus
+ * entries), ?populate (none | field,field), ?locale, ?filters[key]=value and ?cursor
+ * (walk a whole collection, up to 1,000 a call with ?fields), plus
  * single-type content. PREVIEW/ADMIN tokens also see unpublished (draft) content.
  */
 @Controller("public")

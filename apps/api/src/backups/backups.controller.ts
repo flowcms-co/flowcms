@@ -32,10 +32,18 @@ export class BackupsController {
         return this.backups.list(user.workspaceId);
     }
 
+    /** Whether a snapshot or rollback is running, and how the last one ended. */
+    @Get("status")
+    status(@CurrentUser() user: AuthUser) {
+        requireSuperAdmin(user);
+        return this.backups.status(user.workspaceId);
+    }
+
+    /** The snapshot, or `{ running: true }` when it takes more than a few seconds. */
     @Post()
     create(@CurrentUser() user: AuthUser, @Body() dto: CreateBackupDto) {
         requireSuperAdmin(user);
-        return this.backups.create(user.workspaceId, "manual", dto.note?.trim() || undefined);
+        return this.backups.start(user.workspaceId, dto.note?.trim() || undefined);
     }
 
     @Get(":id/download")
@@ -57,6 +65,6 @@ export class BackupsController {
     @Post(":id/rollback")
     async rollback(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() dto: RollbackDto) {
         requireSuperAdmin(user);
-        return this.backups.rollback(user.workspaceId, id, dto.confirm);
+        return this.backups.startRollback(user.workspaceId, id, dto.confirm);
     }
 }

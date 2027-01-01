@@ -34,7 +34,7 @@ export type DashboardSummary = {
         };
         recentlyPublished: { id: string; title: string; type: string; publishedAt: string; liveUrl?: string | null }[];
         contentMix: { published: number; inReview: number; approved: number; drafts: number; scheduled: number };
-        insights: { wordsRecent: number };
+        insights: { wordsRecent: number; /** More pieces than were counted: the figure is a minimum. */ wordsCapped?: boolean };
         weekly: { done: number; published: number; scheduled: number; target: number; topic: string | null; streakDays: number; week: boolean[] };
     };
 };

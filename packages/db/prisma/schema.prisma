@@ -417,7 +417,12 @@ model ContentEntry {
   relationsFrom EntryRelation[]  @relation("RelationFrom")
   relationsTo   EntryRelation[]  @relation("RelationTo")
 
-  @@index([workspaceId, contentTypeId, status])
+  // More indexes (lists, search, calendar, author, file use) use expressions or
+  // conditions Prisma can't describe: see the scale_indexes migration.
+  @@index([workspaceId, contentTypeId, status, updatedAt(sort: Desc), id(sort: Desc)], map: "ContentEntry_list_updated_idx")
+  @@index([workspaceId, contentTypeId, status, publishedAt(sort: Desc), id(sort: Desc)], map: "ContentEntry_list_published_idx")
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "ContentEntry_title_search_idx")
+  @@index([slug(ops: raw("gin_trgm_ops"))], type: Gin, map: "ContentEntry_slug_search_idx")
   @@index([workspaceId, slug])
   @@index([workspaceId, status, updatedAt])
   @@index([workspaceId, updatedAt(sort: Desc), id(sort: Desc)])

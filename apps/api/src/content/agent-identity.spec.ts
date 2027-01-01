@@ -84,10 +84,11 @@ describe("agent identity in what the API returns", () => {
     });
 
     it("content list: an entry with no person as author is the agent's", async () => {
-        const raw = [[{ id: "e1", authorId: null }], [{ total: 1n }]];
-        const prisma = { workspace: { findUnique: async () => ({ authorMode: "creator" }) }, $queryRaw: async () => raw.shift() };
+        const rows: [RegExp, unknown[]][] = [[/FROM "ContentType"/, [{ id: "t1" }]], [/GROUP BY/, [{ typeId: "t1", status: "DRAFT", n: 1n }]], [/LATERAL/, [{ id: "e1" }]], [/"typeName"/, [{ id: "e1", authorId: null }]]];
+        const prisma = { workspace: { findUnique: async () => ({ authorMode: "creator" }) }, $queryRaw: async (sql: TemplateStringsArray) => rows.find(([re]) => re.test(sql.join("?")))?.[1] ?? [] };
         const page = await new ContentListService(prisma as never).page("w", {});
         expect(page.items[0].author).toMatchObject({ id: null, kind: "agent", name: "Flow Agent" });
+        expect(page.total).toBe(1);
     });
 
     it("dashboard: no person's id or picture on a token's change", () => {

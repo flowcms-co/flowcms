@@ -13,6 +13,7 @@ type Endpoint = { method: string; path: string; desc: string };
 
 const DELIVERY: Endpoint[] = [
     { method: "GET", path: "/public/:type", desc: "List published entries (limit, offset, sort, fields, locale, filters[k]=v)" },
+    { method: "GET", path: "/public/:type?fields=slug,updatedAt&cursor=", desc: "Walk every entry, up to 1,000 a call with fields: pass each answer's meta.nextCursor as cursor until it is null. For sitemaps" },
     { method: "GET", path: "/public/:type/:idOrSlug", desc: "Fetch one published entry by id or slug" },
     { method: "POST", path: "/graphql", desc: "GraphQL: entries / entry / single queries" },
 ];

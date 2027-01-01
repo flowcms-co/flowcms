@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { DashboardService } from "./dashboard.service";
+import { Prisma } from "@flowcms/db";
 import type { AuthUser } from "../auth/types";
 
 const user = (permissions: string[], allowedTypeIds: string[] = []) =>
@@ -13,15 +14,16 @@ function setup(rbacAllowed: string[] | null = null) {
         usageRecord: { count: vi.fn().mockResolvedValue(0) },
         auditLog: { findMany: vi.fn().mockResolvedValue([]) },
         contentEntry: {
-            // total entries, then approved drafts of live pages
-            count: vi.fn().mockResolvedValueOnce(10).mockResolvedValueOnce(2),
+            // approved drafts of live pages
+            count: vi.fn().mockResolvedValueOnce(2),
             findMany: vi.fn().mockResolvedValue([]),
-            groupBy: vi.fn().mockResolvedValue([{ status: "APPROVED", _count: { _all: 1 } }, { status: "PUBLISHED", _count: { _all: 7 } }]),
         },
+        $queryRaw: vi.fn().mockResolvedValue([]),
     };
     const cache = { wrap: (_k: string, _t: number, fn: () => unknown) => fn() };
+    const lists = { statusCounts: vi.fn().mockResolvedValue({ APPROVED: 1, PUBLISHED: 7 }) };
     const rbac = { allowedTypeIds: vi.fn().mockResolvedValue(rbacAllowed), stripLockedFields: vi.fn() };
-    return { prisma, service: new DashboardService(prisma as never, cache as never, rbac as never) };
+    return { prisma, lists, service: new DashboardService(prisma as never, cache as never, lists as never, rbac as never) };
 }
 
 describe("DashboardService.summary", () => {
@@ -29,7 +31,7 @@ describe("DashboardService.summary", () => {
         const { service, prisma } = setup();
         const s = await service.summary(user(["content.read", "content.publish"]));
         expect(s.pipeline).toEqual({ draft: 0, review: 0, approved: 3, scheduled: 0, published: 7 });
-        expect(prisma.contentEntry.count).toHaveBeenLastCalledWith({ where: { workspaceId: "w1", status: "PUBLISHED", draftApproved: true } });
+        expect(prisma.contentEntry.count).toHaveBeenLastCalledWith({ where: { workspaceId: "w1", status: "PUBLISHED", draftData: { not: Prisma.DbNull }, draftApproved: true } });
         expect(s.perLocale).toBe(true);
     });
 
@@ -43,23 +45,22 @@ describe("DashboardService.summary", () => {
     });
 
     it("limits every query to the content types the role allows", async () => {
-        const { service, prisma } = setup(["t1"]);
+        const { service, prisma, lists } = setup(["t1"]);
         await service.summary(user(["*"], ["t1"]));
         const scoped = { in: ["t1"] };
-        expect(prisma.contentEntry.groupBy.mock.calls[0][0].where.contentTypeId).toEqual(scoped);
+        expect(lists.statusCounts).toHaveBeenCalledWith("w1", ["t1"]);
         expect(prisma.contentEntry.count.mock.calls[0][0].where.contentTypeId).toEqual(scoped);
-        for (const [arg] of prisma.contentEntry.findMany.mock.calls) {
-            const where = arg.where.AND ? arg.where.AND[0] : arg.where;
-            expect(where.contentTypeId).toEqual(scoped);
-        }
+        // The person's own figures are raw SQL: each one carries the allowed types.
+        for (const [, ...values] of prisma.$queryRaw.mock.calls) expect(JSON.stringify(values)).toContain('["t1"]');
+        for (const [arg] of prisma.contentEntry.findMany.mock.calls) if (!arg.where.id) expect(arg.where.contentTypeId).toEqual(scoped);
     });
 
     it("asks the database for this week's calendar only", async () => {
         const { service, prisma } = setup();
         await service.summary(user(["*"]));
-        const cal = prisma.contentEntry.findMany.mock.calls.map(([a]) => a.where).find((w) => w.OR?.[0]?.scheduledAt);
-        expect(cal.OR[0].scheduledAt.gte).toBeInstanceOf(Date);
-        expect(+cal.OR[0].scheduledAt.lt - +cal.OR[0].scheduledAt.gte).toBe(7 * 86_400_000);
-        expect(cal.OR[1]).toMatchObject({ status: "PUBLISHED" });
+        const [due, out] = prisma.contentEntry.findMany.mock.calls.map(([a]) => a.where).filter((w) => w.scheduledAt || w.publishedAt);
+        expect(due.scheduledAt.gte).toBeInstanceOf(Date);
+        expect(+due.scheduledAt.lt - +due.scheduledAt.gte).toBe(7 * 86_400_000);
+        expect(out).toMatchObject({ status: "PUBLISHED", publishedAt: due.scheduledAt });
     });
 });

@@ -198,7 +198,7 @@ describe("agent API and bulk publish go through the same lock", () => {
     it("bulk publish reports the formatted sentence as the reason and publishes nothing", async () => {
         const { service, update } = setup();
         const jobs = { register: vi.fn() };
-        const handlers = new ContentJobHandlers(jobs as never, service, { contentEntry: { findFirst: vi.fn(async () => ({ data: { title: "Water" }, slug: "w" })) } } as never, {} as never);
+        const handlers = new ContentJobHandlers(jobs as never, service, { contentEntry: { findFirst: vi.fn(async () => ({ data: { title: "Water" }, slug: "w" })) } } as never, {} as never, {} as never);
         handlers.onModuleInit();
         const bulk = jobs.register.mock.calls.find((c) => c[0] === "content.bulkPublish")![1] as (j: unknown, h: unknown) => Promise<{ result: { done: number; failed: number; failures: { reason: string }[] } }>;
         const out = await bulk({ workspaceId: "w1", userId: "u1", payload: { ids: ["e1"] } }, { setTotal: vi.fn(), progress: vi.fn() });
@@ -212,7 +212,7 @@ describe("agent API and bulk publish go through the same lock", () => {
     it("bulk schedule is blocked the same way", async () => {
         const { service, update } = setup();
         const jobs = { register: vi.fn() };
-        const handlers = new ContentJobHandlers(jobs as never, service, { contentEntry: { findFirst: vi.fn(async () => null) } } as never, {} as never);
+        const handlers = new ContentJobHandlers(jobs as never, service, { contentEntry: { findFirst: vi.fn(async () => null) } } as never, {} as never, {} as never);
         handlers.onModuleInit();
         const bulk = jobs.register.mock.calls.find((c) => c[0] === "content.bulkSchedule")![1] as (j: unknown, h: unknown) => Promise<{ result: { failed: number } }>;
         const out = await bulk({ workspaceId: "w1", userId: "u1", payload: { ids: ["e1"], scheduledAt: "2030-01-01T00:00:00Z" } }, { setTotal: vi.fn(), progress: vi.fn() });
@@ -398,7 +398,7 @@ describe("tidy all", () => {
     it("the bulk job tidies each entry and publishes none", async () => {
         const { service, update } = setup({ status: "PUBLISHED", data: dirty });
         const jobs = { register: vi.fn() };
-        new ContentJobHandlers(jobs as never, service, { contentEntry: { findFirst: vi.fn(async () => null) } } as never, {} as never).onModuleInit();
+        new ContentJobHandlers(jobs as never, service, { contentEntry: { findFirst: vi.fn(async () => null) } } as never, {} as never, {} as never).onModuleInit();
         const bulk = jobs.register.mock.calls.find((c) => c[0] === "content.bulkTidy")![1] as (j: unknown, h: unknown) => Promise<{ result: { done: number; failed: number } }>;
         const out = await bulk({ workspaceId: "w1", userId: "u1", payload: { ids: ["e1"] } }, { setTotal: vi.fn(), progress: vi.fn() });
         expect(out.result).toMatchObject({ done: 1, failed: 0 });

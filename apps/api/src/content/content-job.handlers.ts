@@ -1,14 +1,23 @@
 import { HttpException, Injectable, OnModuleInit } from "@nestjs/common";
 import { PERMISSIONS } from "@flowcms/shared";
 import { JobsService, type JobRow, type JobHelpers } from "../jobs/jobs.service";
+import { eachLimit } from "../common/task-queue";
 import { ContentEntriesService } from "./content-entries.service";
-import { BackupsService, BULK_DELETE_SNAPSHOT_AT } from "../backups/backups.service";
+import { ContentListService, type EntryPageQuery } from "./content-list.service";
+import { BackupsService } from "../backups/backups.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { assertWritable } from "../prisma/rollback-guard";
 import { altBackfillPatch } from "./alt-backfill";
 import { fieldsOf } from "./entry-validation";
 
-type BulkPayload = { ids: string[] };
+/** Some entries by id, or every entry a list showed: its filters, the types the
+ *  person may see, and when they asked (entries made since are left out). */
+type BulkPayload = { ids?: string[]; query?: EntryPageQuery; allowed?: string[] | null; before?: string };
+
+/** Entries worked on at once. */
+const CONCURRENCY = 4;
+/** Failures listed in the result; past this only the number is kept. */
+const MAX_FAILURES = 200;
 
 /**
  * Registers the content bulk-operation job handlers (publish / unpublish /
@@ -24,6 +33,7 @@ export class ContentJobHandlers implements OnModuleInit {
         private readonly entries: ContentEntriesService,
         private readonly prisma: PrismaService,
         private readonly backups: BackupsService,
+        private readonly lists: ContentListService,
     ) {}
 
     onModuleInit() {
@@ -45,14 +55,13 @@ export class ContentJobHandlers implements OnModuleInit {
         });
         this.jobs.register("content.bulkDelete", async (j, h) => {
             // A big delete takes a workspace snapshot first (master rollback point).
-            const ids = (j.payload as { ids?: string[] })?.ids ?? [];
+            const { ids, query } = j.payload as BulkPayload;
+            const count = query ? j.total : (ids?.length ?? 0);
             // Not queued behind a rollback to delete from what it puts back.
             assertWritable();
-            if (ids.length >= BULK_DELETE_SNAPSHOT_AT) {
-                await this.backups.create(j.workspaceId, "pre-bulk-delete", `before deleting ${ids.length} entries`).catch(() => {
-                    throw new Error("The safety backup failed, so nothing was deleted.");
-                });
-            }
+            await this.backups.beforeBulkDelete(j.workspaceId, count, "entries").catch(() => {
+                throw new Error("The safety backup failed, so nothing was deleted.");
+            });
             return this.run(j, h, (ws, id, uid) => this.entries.remove(ws, id, uid), "Deleted");
         });
         this.jobs.register("content.fillAltFromAssets", (j, h) => this.fillAltFromAssets(j, h));
@@ -72,17 +81,14 @@ export class ContentJobHandlers implements OnModuleInit {
         // Match on the unique object key, so relative /media/<key> and CDN URLs both resolve.
         const altFor = (url: string) => altByKey.get(url.split(/[?#]/)[0].split("/").pop() ?? "");
 
-        const entries = await this.prisma.contentEntry.findMany({
-            where: { workspaceId: ws },
-            select: { id: true, status: true, data: true, draftData: true, contentType: { select: { schema: true } } },
-        });
         const components = await this.entries.componentMap(ws);
-        await helpers.setTotal(entries.length);
+        await helpers.setTotal(await this.prisma.contentEntry.count({ where: { workspaceId: ws } }));
 
         let updated = 0;
         let checked = 0;
         const failures: { id: string; label: string; reason: string }[] = [];
-        for (const e of entries) {
+        let failed = 0;
+        for await (const e of this.bodies(ws)) {
             // A live page's edits stage onto its pending draft, so fill from that copy.
             const source = ((e.status === "PUBLISHED" ? e.draftData ?? e.data : e.data) ?? {}) as Record<string, unknown>;
             const patch = altByKey.size ? altBackfillPatch(fieldsOf(e.contentType.schema), source, components, altFor) : {};
@@ -91,14 +97,25 @@ export class ContentJobHandlers implements OnModuleInit {
                     await this.entries.update(ws, e.id, { data: patch }, job.userId);
                     updated++;
                 } catch (err) {
-                    failures.push({ id: e.id, label: await this.entryLabel(ws, e.id), reason: err instanceof Error ? err.message : "Failed" });
+                    failed++;
+                    if (failures.length < MAX_FAILURES) failures.push({ id: e.id, label: await this.entryLabel(ws, e.id), reason: err instanceof Error ? err.message : "Failed" });
                 }
             }
             checked++;
-            await helpers.progress(checked - failures.length, failures.length, failures.at(-1)?.reason);
+            await helpers.progress(checked - failed, failed, failures.at(-1)?.reason);
         }
-        const summary = `Filled alt text on ${updated} page${updated === 1 ? "" : "s"}${failures.length ? `, ${failures.length} failed` : ""}`;
-        return { summary, result: { done: updated, failed: failures.length, failures } };
+        const summary = `Filled alt text on ${updated} page${updated === 1 ? "" : "s"}${failed ? `, ${failed} failed` : ""}`;
+        return { summary, result: { done: updated, failed, failures } };
+    }
+
+    /** Every entry with its body, a batch at a time. */
+    private async *bodies(workspaceId: string) {
+        for (let after = ""; ; ) {
+            const ids = (await this.prisma.$queryRaw<{ id: string }[]>`SELECT "id" FROM "ContentEntry" WHERE "workspaceId" = ${workspaceId} AND "id" > ${after} ORDER BY "id" LIMIT 200`).map((r) => r.id);
+            if (!ids.length) return;
+            yield* await this.prisma.contentEntry.findMany({ where: { id: { in: ids } }, select: { id: true, status: true, data: true, draftData: true, contentType: { select: { schema: true } } } });
+            after = ids[ids.length - 1];
+        }
     }
 
     private async run(
@@ -107,22 +124,40 @@ export class ContentJobHandlers implements OnModuleInit {
         op: (workspaceId: string, id: string, userId: string) => Promise<unknown>,
         verb: string,
     ) {
-        const ids = (job.payload as BulkPayload)?.ids ?? [];
-        await helpers.setTotal(ids.length);
+        const { ids, query } = (job.payload ?? {}) as BulkPayload;
+        await helpers.setTotal(query ? job.total : (ids?.length ?? 0));
         let done = 0;
         const failures: { id: string; label: string; reason: string }[] = [];
-        for (const id of ids) {
-            try {
-                await op(job.workspaceId, id, job.userId);
-                done++;
-            } catch (e) {
-                failures.push({ id, label: await this.entryLabel(job.workspaceId, id), reason: this.reasonOf(e) });
-            }
-            await helpers.progress(done, failures.length, failures.at(-1)?.reason);
+        let failed = 0;
+        for await (const ids of this.targets(job)) {
+            await eachLimit(ids, CONCURRENCY, async (id) => {
+                try {
+                    await op(job.workspaceId, id, job.userId);
+                    done++;
+                } catch (e) {
+                    failed++;
+                    if (failures.length < MAX_FAILURES) failures.push({ id, label: await this.entryLabel(job.workspaceId, id), reason: this.reasonOf(e) });
+                }
+                await helpers.progress(done, failed, failures.at(-1)?.reason);
+                await this.entries.room?.();
+            });
         }
-        const failed = failures.length;
         const summary = `${verb} ${done} item${done === 1 ? "" : "s"}${failed ? `, ${failed} failed` : ""}`;
         return { summary, result: { done, failed, failures } };
+    }
+
+    /** What a bulk job works on: the ids it was given, or everything that matches its filters. */
+    private async *targets(job: JobRow): AsyncGenerator<string[]> {
+        const { ids, query, allowed, before } = (job.payload ?? {}) as BulkPayload;
+        if (!query) return void (yield ids ?? []);
+        // Dates come back out of the stored payload as text.
+        const q = { ...query, from: query.from && new Date(query.from), to: query.to && new Date(query.to) };
+        for (let after = ""; ; ) {
+            const next = await this.lists.idsAfter(job.workspaceId, q, allowed ?? null, after, new Date(before ?? Date.now()), 500);
+            if (!next.length) return;
+            yield next;
+            after = next[next.length - 1];
+        }
     }
 
     /** Why an entry failed, naming the field when validation stopped it

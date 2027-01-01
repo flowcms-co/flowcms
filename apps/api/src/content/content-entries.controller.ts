@@ -1,6 +1,7 @@
 import { parseScheduledAt } from "./slug-rules";
-import { Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
-import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsDateString, IsIn, IsOptional, IsString, MaxLength } from "class-validator";
+import { Prisma } from "@flowcms/db";
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
+import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsDateString, IsIn, IsObject, IsOptional, IsString, MaxLength, ValidateIf } from "class-validator";
 import { PERMISSIONS, can } from "@flowcms/shared";
 import { AuditService } from "../audit/audit.service";
 import { CurrentUser, RequirePermissions } from "../auth/decorators";
@@ -16,8 +17,14 @@ class ReviewDto {
     @IsOptional() @IsString() @MaxLength(2000) note?: string;
 }
 
+/** What GET /entries/page filters on, apart from paging and order. */
+const BULK_FILTERS = new Set(["q", "typeId", "status", "author", "locale", "ids", "from", "to", "scope"]);
+
 class BulkIdsDto {
-    @IsArray() @ArrayNotEmpty() @IsString({ each: true }) ids!: string[];
+    /** The entries, or leave out and send `query`. */
+    @ValidateIf((o: BulkIdsDto) => !o.query) @IsArray() @ArrayNotEmpty() @ArrayMaxSize(100_000) @IsString({ each: true }) ids?: string[];
+    /** Every entry a list shows: the same filters as GET /entries/page. */
+    @IsOptional() @IsObject() query?: Record<string, string | undefined>;
 }
 
 class BulkScheduleDto extends BulkIdsDto {
@@ -117,43 +124,59 @@ export class ContentEntriesController {
         return this.entries.discardFormattingOnlyDrafts(user.workspaceId);
     }
 
+    /** Queue a bulk job over the chosen entries, or over all that match the list's filters. */
+    private async bulk(user: AuthUser, dto: BulkIdsDto, type: string, label: (items: string) => string, extra: Record<string, string> = {}) {
+        const items = (n: number) => `${n.toLocaleString("en-US")} item${n === 1 ? "" : "s"}`;
+        if (!dto.query) return this.jobs.enqueue(user.workspaceId, user.id, type, label(items(dto.ids!.length)), { ids: dto.ids!, ...extra }, dto.ids!.length);
+        // A filter that is misspelled or can't be read would widen the job to more than was asked for.
+        const unknown = Object.keys(dto.query).filter((k) => !BULK_FILTERS.has(k));
+        if (unknown.length) throw new BadRequestException(`Unknown filter: ${unknown.join(", ")}.`);
+        for (const k of ["from", "to"]) if (dto.query[k] && Number.isNaN(Date.parse(String(dto.query[k])))) throw new BadRequestException(`"${k}" is not a date.`);
+        const filters = Object.fromEntries(Object.entries(dto.query).map(([k, v]) => [k, v == null ? undefined : String(v)]));
+        const query = this.pageQuery(user, filters);
+        const allowed = await this.lists.allowedTypes(user.role);
+        const total = await this.lists.countAll(user.workspaceId, query, allowed);
+        const payload = JSON.parse(JSON.stringify({ query, allowed, before: new Date(), ...extra })) as Prisma.InputJsonObject;
+        return this.jobs.enqueue(user.workspaceId, user.id, type, label(items(total)), payload, total);
+    }
+
     // ── Bulk actions → background jobs (so the app is never locked). Declared
     //    before the `:id` routes so `/entries/bulk/*` isn't matched as `:id`. ──────
     @Post("bulk/publish")
     @RequirePermissions(PERMISSIONS.CONTENT_PUBLISH)
     bulkPublish(@CurrentUser() user: AuthUser, @Body() dto: BulkIdsDto) {
-        return this.jobs.enqueue(user.workspaceId, user.id, "content.bulkPublish", `Publish ${dto.ids.length} item${dto.ids.length === 1 ? "" : "s"}`, { ids: dto.ids }, dto.ids.length);
+        return this.bulk(user, dto, "content.bulkPublish", (n) => `Publish ${n}`);
     }
 
     @Post("bulk/unpublish")
     @RequirePermissions(PERMISSIONS.CONTENT_PUBLISH)
     bulkUnpublish(@CurrentUser() user: AuthUser, @Body() dto: BulkIdsDto) {
-        return this.jobs.enqueue(user.workspaceId, user.id, "content.bulkUnpublish", `Unpublish ${dto.ids.length} item${dto.ids.length === 1 ? "" : "s"}`, { ids: dto.ids }, dto.ids.length);
+        return this.bulk(user, dto, "content.bulkUnpublish", (n) => `Unpublish ${n}`);
     }
 
     @Post("bulk/draft")
     @RequirePermissions(PERMISSIONS.CONTENT_UPDATE)
     bulkDraft(@CurrentUser() user: AuthUser, @Body() dto: BulkIdsDto) {
-        return this.jobs.enqueue(user.workspaceId, user.id, "content.bulkDraft", `Move ${dto.ids.length} item${dto.ids.length === 1 ? "" : "s"} to draft`, { ids: dto.ids }, dto.ids.length);
+        return this.bulk(user, dto, "content.bulkDraft", (n) => `Move ${n} to draft`);
     }
 
     @Post("bulk/schedule")
     @RequirePermissions(PERMISSIONS.CONTENT_PUBLISH)
     bulkSchedule(@CurrentUser() user: AuthUser, @Body() dto: BulkScheduleDto) {
         parseScheduledAt(dto.scheduledAt);
-        return this.jobs.enqueue(user.workspaceId, user.id, "content.bulkSchedule", `Schedule ${dto.ids.length} item${dto.ids.length === 1 ? "" : "s"}`, { ids: dto.ids, scheduledAt: dto.scheduledAt }, dto.ids.length);
+        return this.bulk(user, dto, "content.bulkSchedule", (n) => `Schedule ${n}`, { scheduledAt: dto.scheduledAt });
     }
 
     @Post("bulk/duplicate")
     @RequirePermissions(PERMISSIONS.CONTENT_CREATE)
     bulkDuplicate(@CurrentUser() user: AuthUser, @Body() dto: BulkIdsDto) {
-        return this.jobs.enqueue(user.workspaceId, user.id, "content.bulkDuplicate", `Duplicate ${dto.ids.length} item${dto.ids.length === 1 ? "" : "s"}`, { ids: dto.ids }, dto.ids.length);
+        return this.bulk(user, dto, "content.bulkDuplicate", (n) => `Duplicate ${n}`);
     }
 
     @Post("bulk/delete")
     @RequirePermissions(PERMISSIONS.CONTENT_DELETE)
     bulkDelete(@CurrentUser() user: AuthUser, @Body() dto: BulkIdsDto) {
-        return this.jobs.enqueue(user.workspaceId, user.id, "content.bulkDelete", `Delete ${dto.ids.length} item${dto.ids.length === 1 ? "" : "s"}`, { ids: dto.ids }, dto.ids.length);
+        return this.bulk(user, dto, "content.bulkDelete", (n) => `Delete ${n}`);
     }
 
     /** "Tidy all flagged": the save-time tidy on each entry, saved as a normal edit (drafts for live pages). Never publishes. */
@@ -162,7 +185,7 @@ export class ContentEntriesController {
     @RequireFeature("content_rules")
     @RequirePermissions(PERMISSIONS.CONTENT_UPDATE)
     bulkTidy(@CurrentUser() user: AuthUser, @Body() dto: BulkIdsDto) {
-        return this.jobs.enqueue(user.workspaceId, user.id, "content.bulkTidy", `Tidy formatting on ${dto.ids.length} item${dto.ids.length === 1 ? "" : "s"}`, { ids: dto.ids }, dto.ids.length);
+        return this.bulk(user, dto, "content.bulkTidy", (n) => `Tidy formatting on ${n}`);
     }
 
     /** Backfill image alt text on existing pages from the asset library. */

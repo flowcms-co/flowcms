@@ -8,15 +8,16 @@ import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createBrotliCompress, createBrotliDecompress, constants as z } from "node:zlib";
 
-export type Row = Record<string, unknown> & { id: string };
-
 export const SECTIONS = ["types", "entries", "reviews", "relations", "selectorMaps", "media", "folders", "elementTemplates"] as const;
 export type Section = (typeof SECTIONS)[number];
+/** Some rows of one section, each as JSON text. */
+export type SnapshotBatch = { section: Section; rows: string[] };
 /** Every snapshot ever written has these; element templates came later. */
 const REQUIRED: Section[] = SECTIONS.filter((s) => s !== "elementTemplates");
 
-/** Rows handled per database round trip. */
-export const BATCH = 500;
+/** The most rows, and about the most text, handed on at a time. */
+const BATCH = 1_000;
+const BATCH_BYTES = 2 << 20;
 /** How much of the file is passed to or from the database at a time. */
 export const PIECE = 2 << 20;
 
@@ -29,7 +30,7 @@ const BROTLI = { [z.BROTLI_PARAM_QUALITY]: 4, [z.BROTLI_PARAM_LGWIN]: 22, [z.BRO
  * time. `hash` covers the rows only (not the time taken), so an unchanged
  * workspace hashes the same every day; `fileHash` covers the bytes stored.
  */
-export async function writeSnapshot(batches: AsyncIterable<{ section: Section; rows: unknown[] }>, store: (seq: number, piece: Buffer<ArrayBuffer>) => Promise<unknown>) {
+export async function writeSnapshot(batches: AsyncIterable<SnapshotBatch>, store: (seq: number, piece: Buffer<ArrayBuffer>) => Promise<unknown>) {
     const hash = createHash("sha256");
     const fileHash = createHash("sha256");
     const counts = Object.fromEntries(SECTIONS.map((s) => [s, 0])) as Record<Section, number>;
@@ -43,7 +44,7 @@ export async function writeSnapshot(batches: AsyncIterable<{ section: Section; r
                 open = section;
             }
             if (!rows.length) continue;
-            const lines = rows.map((r) => JSON.stringify(r)).join(",\n");
+            const lines = rows.join(",\n");
             hash.update(lines);
             yield (counts[section] ? ",\n" : "") + lines;
             counts[section] += rows.length;
@@ -89,7 +90,7 @@ const BACKSLASH = 92;
  * damaged, cut off or missing a section. Reads any layout of the JSON, so
  * snapshots written as one long line (before 2.4.11) read the same way.
  */
-export async function* readSnapshot(pieces: AsyncIterable<Buffer>): AsyncGenerator<{ section: Section; rows: Row[] }> {
+export async function* readSnapshot(pieces: AsyncIterable<Buffer>): AsyncGenerator<SnapshotBatch> {
     const source = Readable.from(pieces, { objectMode: true, highWaterMark: 1 });
     const plain = createBrotliDecompress();
     source.on("error", (e) => plain.destroy(e));
@@ -97,7 +98,8 @@ export async function* readSnapshot(pieces: AsyncIterable<Buffer>): AsyncGenerat
 
     const seen = new Set<string>();
     let section: Section | null = null;
-    let rows: Row[] = [];
+    let rows: string[] = [];
+    let bytes = 0;
     let depth = 0;
     let inString = false;
     let escaped = false;
@@ -171,10 +173,13 @@ export async function* readSnapshot(pieces: AsyncIterable<Buffer>): AsyncGenerat
                 } else if (c === 125 /* } */ || c === 93 /* ] */) {
                     depth--;
                     if (depth === 2 && c === 125 && held) {
-                        rows.push(JSON.parse(take(chunk, i + 1)) as Row);
-                        if (rows.length === BATCH) {
+                        const row = take(chunk, i + 1);
+                        rows.push(row);
+                        bytes += row.length;
+                        if (rows.length === BATCH || bytes >= BATCH_BYTES) {
                             yield { section: section!, rows };
                             rows = [];
+                            bytes = 0;
                         }
                     } else if (depth === 1 && section) {
                         yield { section, rows };
