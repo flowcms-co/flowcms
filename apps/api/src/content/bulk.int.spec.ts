@@ -402,4 +402,59 @@ describe.skipIf(!RUN)("API tokens: bulk jobs, and no mail (integration)", () => 
         expect(patched.slug).toBe("plumbing-dallas-tx-02");
         typeId = pageType;
     });
+
+    it("keeps a scheduled page's pending edit when only some fields are sent", async () => {
+        const schema = { fields: [{ name: "title", type: "Text" }, { name: "body", type: "LongText" }, { name: "extra", type: "Text" }] };
+        const schedType = (await prisma.contentType.create({ data: { workspaceId, name: "Sched", apiId: "sched", pluralApiId: "scheds", kind: "COLLECTION", schema } })).id;
+        const pageType = typeId;
+        typeId = schedType;
+        const at = new Date(Date.now() + 86_400_000);
+        const make = async (slug: string) => {
+            const e = await entries.create(workspaceId, userId, { contentTypeId: schedType, slug, title: slug, data: { body: "old" } });
+            await prisma.contentEntry.update({ where: { id: e.id }, data: { status: "SCHEDULED", scheduledAt: at, draftData: { title: slug, body: "their pending words" } } });
+            return e.id;
+        };
+        const [byBulk, bySingle] = [await make("sc-bulk"), await make("sc-single")];
+        const same = await make("sc-same");
+
+        const up = await job({ action: "upsert" }, [{ slug: "sc-bulk", data: { extra: "new" } }, { slug: "sc-same", data: { body: "their pending words" } }]);
+        expect(up.status.counts).toEqual({ updated: 1, unchanged: 1 });
+        await entries.update(workspaceId, bySingle, { data: { extra: "new" } } as never, userId);
+        for (const id of [byBulk, bySingle]) {
+            const e = await prisma.contentEntry.findUniqueOrThrow({ where: { id } });
+            expect(e).toMatchObject({ status: "SCHEDULED", scheduledAt: at, draftData: null, data: { body: "their pending words", extra: "new" } });
+        }
+        // Nothing new was sent: the pending edit stays where it is.
+        expect((await prisma.contentEntry.findUniqueOrThrow({ where: { id: same } })).draftData).toMatchObject({ body: "their pending words" });
+        // It is still someone else's work.
+        expect((await job({ action: "publish", fromJob: up.id })).status.counts).toEqual({ skipped: 2 });
+        typeId = pageType;
+    });
+
+    it("updates pages that link to each other without a deadlock", async () => {
+        const pageType = typeId;
+        const webType = (await prisma.contentType.create({ data: { workspaceId, name: "Web", apiId: "web", pluralApiId: "webs", kind: "COLLECTION", schema: { fields: [{ name: "title", type: "Text" }] } } })).id;
+        await prisma.contentType.update({ where: { id: webType }, data: { schema: { fields: [{ name: "title", type: "Text" }, { name: "to", type: "Reference", referencedTypeId: webType }] } } });
+        typeId = webType;
+        const slugs = Array.from({ length: 500 }, (_, i) => `web-${i}`);
+        await job({ action: "upsert" }, slugs.map((slug) => ({ slug, title: slug, data: {} })));
+        const ids = new Map((await prisma.contentEntry.findMany({ where: { workspaceId, contentTypeId: webType } })).map((e) => [e.slug, e.id]));
+        const warn = vi.spyOn((bulk as unknown as { logger: { warn: (m: string) => void } }).logger, "warn");
+        const out = await job({ action: "upsert" }, slugs.map((slug, i) => ({ slug, data: { to: ids.get(slugs[(i + 250) % 500]) } })));
+        expect(out.status.counts).toEqual({ updated: 500 });
+        expect(warn).not.toHaveBeenCalled();
+        warn.mockRestore();
+        typeId = pageType;
+    });
+
+    it("says DONE only once the next job can start", async () => {
+        const { id } = await bulk.create(token, { type: "page", action: "upsert" });
+        await bulk.upload(token, id, request([page("next-1")]));
+        dispatch.mockImplementationOnce(() => new Promise<void>((r) => setTimeout(r, 300)));
+        await bulk.start(token, id);
+        while ((await bulk.status(token, id)).status === "RUNNING") await new Promise((r) => setTimeout(r, 5));
+        const next = await bulk.create(token, { type: "page", action: "publish", fromJob: id });
+        await expect(bulk.start(token, next.id)).resolves.toMatchObject({ pending: 1 });
+        while ((await bulk.status(token, next.id)).status === "RUNNING") await new Promise((r) => setTimeout(r, 20));
+    });
 });

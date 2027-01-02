@@ -1207,8 +1207,11 @@ export class ContentEntriesService {
         // advanced_rbac (Pro): block editing disallowed types + ignore writes to
         // fields the role can't edit (existing values are preserved).
         let incoming = (dto.data ?? {}) as Record<string, unknown>;
+        // The working copy: a pending edit, or else `data`. A page that isn't live is edited
+        // from it into `data`; a live page's status change keeps its draft as it is.
+        const current = (existing.status === "PUBLISHED" ? existing.data : (existing.draftData ?? existing.data)) ?? {};
         // Keep a stored data.slug in step with the slug column.
-        if (dto.slug !== undefined && ("slug" in incoming || "slug" in ((existing.data ?? {}) as object))) incoming = { ...incoming, slug: dto.slug };
+        if (dto.slug !== undefined && ("slug" in incoming || "slug" in (current as object))) incoming = { ...incoming, slug: dto.slug };
         // Reverse-relation fields are derived, not stored: keep the submitted values to
         // propagate onto the owning entries after save, but strip them from the blob.
         const submittedReverse = { ...(dto.data ?? {}) };
@@ -1216,7 +1219,7 @@ export class ContentEntriesService {
         // A component field stored in the other shape than its schema (a list under a
         // single field) shows as one empty block in the editor; saving that must not
         // wipe the stored blocks. Only an empty, wrong-shaped value is put back.
-        incoming = keepStoredShape(fieldsOf(existing.contentType.schema), existing.status === "PUBLISHED" ? (existing.draftData ?? existing.data) : existing.data, incoming);
+        incoming = keepStoredShape(fieldsOf(existing.contentType.schema), existing.draftData ?? existing.data, incoming);
         if (this.rbac && role) {
             const allowed = await this.rbac.allowedTypeIds(role);
             if (allowed && !allowed.includes(existing.contentTypeId)) throw new ForbiddenException("Your role can't edit content of this type.");
@@ -1281,11 +1284,6 @@ export class ContentEntriesService {
         }
 
         const data: Prisma.ContentEntryUpdateInput = {};
-        // A page that isn't live has no pending draft: one left behind would be published over this edit.
-        if (existing.status !== "PUBLISHED" && existing.draftData != null && (dto.data !== undefined || dto.title !== undefined)) {
-            data.draftData = Prisma.DbNull;
-            data.draftApproved = false;
-        }
         if (dto.slug !== undefined) data.slug = dto.slug;
         if (dto.status !== undefined) data.status = dto.status;
         if (dto.scheduledAt !== undefined) data.scheduledAt = dto.scheduledAt ? scheduledAt! : null;
@@ -1293,13 +1291,13 @@ export class ContentEntriesService {
         else if (existing.status === "SCHEDULED" && dto.status !== undefined && dto.status !== "SCHEDULED") data.scheduledAt = null;
 
         // Merged view of the data after this update (for validation).
-        let merged = { ...((existing.data ?? {}) as Record<string, unknown>), ...incoming };
+        let merged = { ...(current as Record<string, unknown>), ...incoming };
         if (dto.title !== undefined) merged.title = dto.title;
         const dataChanged = dto.data !== undefined || dto.title !== undefined;
         // Same rule for entries edited in place: content sent back unchanged, with no
         // slug, status or schedule change alongside, writes nothing.
         const structural = (dto.slug !== undefined && dto.slug !== existing.slug) || (dto.status !== undefined && dto.status !== existing.status) || dto.scheduledAt !== undefined;
-        if (dataChanged && !structural && data.draftData === undefined && !this.changed(existing.data, merged)) return this.unchanged(workspaceId, id);
+        if (dataChanged && !structural && !this.changed(current, merged)) return this.unchanged(workspaceId, id);
 
         const targetStatus = (dto.status ?? existing.status) as ContentStatus;
         const targetSlug = dto.slug !== undefined ? dto.slug : existing.slug;
@@ -1312,7 +1310,7 @@ export class ContentEntriesService {
             dto.status !== undefined && dto.status !== existing.status && REQUIRE_COMPLETE.has(dto.status as ContentStatus);
         const tidy = dataChanged ? await this.tidied(workspaceId, existing.contentType.schema, merged) : { data: merged, note: null };
         merged = tidy.data;
-        if (tidy.note && !structural && data.draftData === undefined && !this.changed(existing.data, merged)) return this.unchanged(workspaceId, id);
+        if (tidy.note && !structural && !this.changed(current, merged)) return this.unchanged(workspaceId, id);
         validateEntryData(fieldsOf(existing.contentType.schema), merged, {
             enforceRequired: enteringComplete,
             slug: targetSlug,
@@ -1327,13 +1325,18 @@ export class ContentEntriesService {
         // Re-run plugin hooks when the content body/title changes.
         if (dataChanged) {
             merged = await this.plugins.runBeforeSave(workspaceId, { data: merged, title: String(merged.title ?? ""), status: targetStatus });
-            this.syncMetaTitle(merged, (existing.data ?? {}) as Record<string, unknown>);
+            this.syncMetaTitle(merged, current as Record<string, unknown>);
             data.data = merged as Prisma.InputJsonValue;
+            // A draft left beside a page that isn't live would be published over this edit.
+            if (existing.status !== "PUBLISHED" && existing.draftData != null) {
+                data.draftData = Prisma.DbNull;
+                data.draftApproved = false;
+            }
             if (patterned) {
                 const derived = await this.derivedSlug(workspaceId, existing.contentTypeId, existing.contentType.schema, merged, existing.locale, id);
                 if (derived && derived !== existing.slug) data.slug = derived;
             }
-            if (actorId && this.changed(existing.data, merged)) data.lastEditorId = actorId;
+            if (actorId && this.changed(current, merged)) data.lastEditorId = actorId;
         }
 
         const e = await this.prisma.contentEntry.update({
@@ -1353,7 +1356,7 @@ export class ContentEntriesService {
             await this.prisma.contentReview.deleteMany({ where: { entryId: id } });
         }
         const versions = await this.snapshot(e.id, merged, targetStatus, actorId);
-        const changes = dataChanged ? draftDiff(existing.data, merged) : [];
+        const changes = dataChanged ? draftDiff(current, merged) : [];
         const rescheduled = targetStatus === "SCHEDULED" && existing.status === "SCHEDULED" && dto.scheduledAt !== undefined && e.scheduledAt?.getTime() !== existing.scheduledAt?.getTime();
         if (targetStatus !== existing.status) {
             // Who scheduled it and for when is the point of a schedule row; the person comes from the request.
@@ -1413,8 +1416,8 @@ export class ContentEntriesService {
         let updated = 0;
         let skipped = 0;
         for (const r of rows) {
-            // The working copy: a live entry's pending draft, or else its data.
-            const base = (r.status === "PUBLISHED" ? (r.draftData ?? r.data) : r.data) as Record<string, unknown>;
+            // The working copy: the pending draft, or else the data.
+            const base = (r.draftData ?? r.data) as Record<string, unknown>;
             const changes = paths
                 .map((path) => ({ path, old: getPath(base, path) ?? null, new: opts.set[path] }))
                 .filter((c) => JSON.stringify(c.old) !== JSON.stringify(c.new));
