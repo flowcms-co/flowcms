@@ -1207,9 +1207,10 @@ export class ContentEntriesService {
         // advanced_rbac (Pro): block editing disallowed types + ignore writes to
         // fields the role can't edit (existing values are preserved).
         let incoming = (dto.data ?? {}) as Record<string, unknown>;
-        // The working copy: a pending edit, or else `data`. A page that isn't live is edited
-        // from it into `data`; a live page's status change keeps its draft as it is.
-        const current = (existing.status === "PUBLISHED" ? existing.data : (existing.draftData ?? existing.data)) ?? {};
+        // What this save starts from. Editing a page that isn't live starts from its pending
+        // edit, if any, and lands in `data`. A status change alone is about `data` only.
+        const editing = dto.data !== undefined || dto.title !== undefined;
+        const current = (existing.status !== "PUBLISHED" && editing ? (existing.draftData ?? existing.data) : existing.data) ?? {};
         // Keep a stored data.slug in step with the slug column.
         if (dto.slug !== undefined && ("slug" in incoming || "slug" in (current as object))) incoming = { ...incoming, slug: dto.slug };
         // Reverse-relation fields are derived, not stored: keep the submitted values to

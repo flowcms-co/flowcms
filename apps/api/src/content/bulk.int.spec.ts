@@ -431,6 +431,22 @@ describe.skipIf(!RUN)("API tokens: bulk jobs, and no mail (integration)", () => 
         typeId = pageType;
     });
 
+    it("a status change alone checks and records `data`, not the pending edit", async () => {
+        const make = async (slug: string, data: object) => {
+            const e = await entries.create(workspaceId, userId, { contentTypeId: typeId, slug, title: slug, data: { body: "old" } });
+            await prisma.contentEntry.update({ where: { id: e.id }, data: { status: "SCHEDULED", scheduledAt: new Date(Date.now() + 86_400_000), data: { title: slug, ...data }, draftData: { title: slug, body: "pending" } } });
+            return e.id;
+        };
+        const publish = (id: string) => entries.update(workspaceId, id, { status: "PUBLISHED" } as never, userId, undefined, ["content.publish"]);
+        const ok = await make("status-only", { body: "old" });
+        await publish(ok);
+        const e = await prisma.contentEntry.findUniqueOrThrow({ where: { id: ok }, include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } } });
+        expect(e).toMatchObject({ status: "PUBLISHED", data: { body: "old" }, draftData: { body: "pending" } });
+        expect(e.versions[0].data).toEqual(e.data);
+        // Required `body` is only in the pending edit: the page that would go live lacks it.
+        await expect(publish(await make("status-incomplete", {}))).rejects.toThrow(/Validation failed/);
+    });
+
     it("updates pages that link to each other without a deadlock", async () => {
         const pageType = typeId;
         const webType = (await prisma.contentType.create({ data: { workspaceId, name: "Web", apiId: "web", pluralApiId: "webs", kind: "COLLECTION", schema: { fields: [{ name: "title", type: "Text" }] } } })).id;
