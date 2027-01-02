@@ -37,6 +37,7 @@ const JOB = "content.agentBulk";
 /** Entries worked on in one transaction. Each takes at most two advisory locks, and
  *  Postgres has room for a few thousand at once. */
 const BATCH = 250;
+const ANALYZE_FIRST = 1_000;
 const ANALYZE_EVERY = 20_000;
 /** ...and this much stored or sent JSON (as text, its size once read), because a batch is
  *  held several times over: rows, versions, activity and the statements that write them. */
@@ -474,7 +475,8 @@ export class BulkService implements OnModuleInit {
                 else done++;
             }
             await helpers.progress(done, failed);
-            if (done + failed - analyzed >= ANALYZE_EVERY) {
+            // Early once, while a new type still looks empty to the database.
+            if (done + failed - analyzed >= (analyzed ? ANALYZE_EVERY : ANALYZE_FIRST)) {
                 analyzed = done + failed;
                 await this.analyze(`ANALYZE (SKIP_LOCKED) "ContentEntry" ("workspaceId", "contentTypeId", "locale", "slug")`);
             }

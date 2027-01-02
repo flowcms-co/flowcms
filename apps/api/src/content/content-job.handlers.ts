@@ -89,8 +89,8 @@ export class ContentJobHandlers implements OnModuleInit {
         const failures: { id: string; label: string; reason: string }[] = [];
         let failed = 0;
         for await (const e of this.bodies(ws)) {
-            // A live page's edits stage onto its pending draft, so fill from that copy.
-            const source = ((e.status === "PUBLISHED" ? e.draftData ?? e.data : e.data) ?? {}) as Record<string, unknown>;
+            // A pending edit is the working copy, whatever the page's status.
+            const source = ((e.draftData ?? e.data) ?? {}) as Record<string, unknown>;
             const patch = altByKey.size ? altBackfillPatch(fieldsOf(e.contentType.schema), source, components, altFor) : {};
             if (Object.keys(patch).length) {
                 try {

@@ -680,7 +680,7 @@ export class ContentEntriesService {
         if (!existing) throw new NotFoundException("Entry not found.");
         const rules = await this.rulesOf(existing.contentType.schema);
         if (!rules || rules.tidy === false) return { id, changed: false, note: null as string | null };
-        const source = ((existing.status === "PUBLISHED" ? (existing.draftData ?? existing.data) : existing.data) ?? {}) as Record<string, unknown>;
+        const source = ((existing.draftData ?? existing.data) ?? {}) as Record<string, unknown>;
         const r = tidyEntryData(rules, fieldsOf(existing.contentType.schema), await this.componentMap(workspaceId), source);
         const note = tidyNote(r.counts);
         if (!note || !this.changed(source, r.data)) return { id, changed: false, note: null as string | null };

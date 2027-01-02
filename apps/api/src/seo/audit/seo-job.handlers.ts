@@ -148,8 +148,8 @@ export class SeoJobHandlers implements OnModuleInit {
         }
         for (const p of noindexPages) {
             try {
-                const e = await this.prisma.contentEntry.findFirst({ where: { id: p.id!, workspaceId: job.workspaceId }, select: { data: true } });
-                const robots = String((e?.data as Record<string, unknown> | null)?.robots ?? "").replace(/noindex/gi, "").replace(/\s+/g, " ").trim();
+                const e = await this.prisma.contentEntry.findFirst({ where: { id: p.id!, workspaceId: job.workspaceId }, select: { data: true, draftData: true } });
+                const robots = String(((e?.draftData ?? e?.data) as Record<string, unknown> | null)?.robots ?? "").replace(/noindex/gi, "").replace(/\s+/g, " ").trim();
                 await this.entries.update(job.workspaceId, p.id!, { data: { robots } }, job.userId);
                 done++;
             } catch { failed++; }
@@ -183,8 +183,8 @@ export class SeoJobHandlers implements OnModuleInit {
     }
 
     private async fixOne(workspaceId: string, userId: string, fix: string, key: string, id: string, url: string) {
-        const e = await this.prisma.contentEntry.findFirst({ where: { id, workspaceId }, select: { data: true } });
-        const d = (e?.data ?? {}) as Record<string, unknown>;
+        const e = await this.prisma.contentEntry.findFirst({ where: { id, workspaceId }, select: { data: true, draftData: true } });
+        const d = (e?.draftData ?? e?.data ?? {}) as Record<string, unknown>;
         const title = String(d.title ?? "");
         const patch: Record<string, unknown> = {};
 

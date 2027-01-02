@@ -10,6 +10,7 @@ import { AuditService } from "../audit/audit.service";
 import { JobsService } from "../jobs/jobs.service";
 import { PluginsService } from "../plugins/plugins.service";
 import { ContentEntriesService } from "./content-entries.service";
+import { ContentJobHandlers } from "./content-job.handlers";
 import { ContentSchedulerService } from "./content-scheduler.service";
 import { RelationSyncService } from "./relation-sync.service";
 import { BulkService, type BulkToken } from "./bulk.service";
@@ -39,7 +40,7 @@ describe.skipIf(!RUN)("API tokens: bulk jobs, and no mail (integration)", () => 
             if (blockUnapproved && next === "PUBLISHED" && !["APPROVED", "SCHEDULED", "PUBLISHED"].includes(e.status)) throw new Error("needs approval");
         },
     };
-    const entries = new ContentEntriesService(prisma as never, cache as never, notifications, webhooks as never, { dispatch: noop } as never, plugins, relations, approvals, undefined, audit);
+    const entries = new ContentEntriesService(prisma as never, cache as never, notifications, webhooks as never, { dispatch: noop } as never, plugins, relations, approvals, undefined, audit, { rulesFor: async (s: unknown) => (s as { contentRules?: never }).contentRules ?? null } as never);
     const jobs = new JobsService(prisma as never, redis as never, realtime as never, notifications);
     let workspaceId = "";
     let typeId = "";
@@ -445,6 +446,33 @@ describe.skipIf(!RUN)("API tokens: bulk jobs, and no mail (integration)", () => 
         expect(e.versions[0].data).toEqual(e.data);
         // Required `body` is only in the pending edit: the page that would go live lacks it.
         await expect(publish(await make("status-incomplete", {}))).rejects.toThrow(/Validation failed/);
+    });
+
+    it("Tidy all and Fill alt text keep a scheduled page's pending edit", async () => {
+        const schema = { contentRules: { fields: {} }, fields: [{ name: "title", type: "Text" }, { name: "body", type: "Rich text" }] };
+        const altType = (await prisma.contentType.create({ data: { workspaceId, name: "Tidied", apiId: "tidied", pluralApiId: "tidieds", kind: "COLLECTION", schema } })).id;
+        const key = `${uniq()}.webp`;
+        await prisma.media.create({ data: { workspaceId, filename: key, url: `/media/${key}`, mimeType: "image/webp", size: 1, alt: "A red square" } });
+        const img = `<img src="/media/${key}">`;
+        const make = async (slug: string) => {
+            const e = await entries.create(workspaceId, userId, { contentTypeId: altType, slug, title: slug, data: { body: "<p>old</p>" } });
+            const at = { status: "SCHEDULED" as const, scheduledAt: new Date(Date.now() + 86_400_000) };
+            await prisma.contentEntry.update({ where: { id: e.id }, data: { ...at, data: { title: slug, body: `<p>old</p>${img}` }, draftData: { title: slug, body: `<p>pending  words</p><p>&nbsp;</p>${img}` } } });
+            return e.id;
+        };
+        const body = async (id: string) => {
+            const e = await prisma.contentEntry.findUniqueOrThrow({ where: { id } });
+            expect(e).toMatchObject({ status: "SCHEDULED", draftData: null });
+            return (e.data as { body: string }).body;
+        };
+        const tidied = await make("tidy-me");
+        expect(await entries.tidyEntry(workspaceId, tidied, userId)).toMatchObject({ changed: true });
+        expect(await body(tidied)).toContain("<p>pending words</p>");
+
+        const filled = await make("alt-me");
+        const handlers = new ContentJobHandlers(jobs, entries, prisma as never, {} as never, {} as never);
+        await (handlers as unknown as { fillAltFromAssets: (j: object, h: object) => Promise<unknown> }).fillAltFromAssets({ workspaceId, userId }, { setTotal: noop, progress: noop });
+        expect(await body(filled)).toMatch(/pending.*A red square/);
     });
 
     it("updates pages that link to each other without a deadlock", async () => {

@@ -1282,7 +1282,7 @@ export class SeoAuditService {
     async missingAlt(workspaceId: string, entryId: string): Promise<string[]> {
         const entry = await this.prisma.contentEntry.findFirst({ where: { id: entryId, workspaceId } });
         if (!entry) throw new NotFoundException("Entry not found.");
-        const data = ((entry.status === "PUBLISHED" ? entry.draftData ?? entry.data : entry.data) ?? {}) as Record<string, unknown>;
+        const data = ((entry.draftData ?? entry.data) ?? {}) as Record<string, unknown>;
         const images = entryToCanonicalContent({ data }, { altFor: await this.altLookup(workspaceId) }).images;
         return [...new Set(images.filter((i) => i.src && !i.alt?.trim()).map((i) => i.src))];
     }
@@ -1294,7 +1294,7 @@ export class SeoAuditService {
     async altPatch(workspaceId: string, entryId: string, alts: { src: string; alt: string }[]) {
         const entry = await this.prisma.contentEntry.findFirst({ where: { id: entryId, workspaceId }, include: { contentType: { select: { schema: true } } } });
         if (!entry) throw new NotFoundException("Entry not found.");
-        const data = ((entry.status === "PUBLISHED" ? entry.draftData ?? entry.data : entry.data) ?? {}) as Record<string, unknown>;
+        const data = ((entry.draftData ?? entry.data) ?? {}) as Record<string, unknown>;
         const altFor = altLookupFrom(alts.filter((a) => a.alt?.trim()).map((a) => ({ url: a.src, alt: a.alt })));
         return altBackfillPatch(fieldsOf(entry.contentType.schema), data, await this.entries.componentMap(workspaceId), altFor);
     }
